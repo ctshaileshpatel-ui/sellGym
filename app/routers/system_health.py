@@ -292,7 +292,10 @@ async def get_system_health(
         select(Office365Account, Inbox).join(Inbox, Office365Account.inbox_id == Inbox.id).order_by(Office365Account.created_at.desc())
     )
     smtp_rows = await db.execute(
-        select(SmtpAccount, Inbox).join(Inbox, SmtpAccount.inbox_id == Inbox.id).order_by(SmtpAccount.created_at.desc())
+        select(SmtpAccount, Inbox)
+        .join(Inbox, SmtpAccount.inbox_id == Inbox.id)
+        .where(Inbox.provider == "smtp")
+        .order_by(SmtpAccount.created_at.desc())
     )
     inbox_rows = await db.execute(select(Inbox).order_by(Inbox.id))
     ai_settings_rows = await db.execute(select(AppSetting).where(AppSetting.key.like("ai_%")))
@@ -306,6 +309,22 @@ async def get_system_health(
     # Health lookups for SMTP inboxes (used by both the smtp and inbox sections).
     smtp_by_inbox: dict[int, SmtpAccount] = {sa.inbox_id: sa for sa, _inbox in smtp_rows_list}
     inbox_list = list(inbox_rows.scalars().all())
+
+    # Auto-refresh expired Gmail access tokens before probing so valid
+    # refresh tokens don't flash "Token expired" every 60 minutes.
+    if gmail_rows_list and google_client_id and google_client_secret:
+        from app.routers.gmail_oauth import refresh_access_token
+
+        refreshed_any = False
+        for ga, _ in gmail_rows_list:
+            if ga.refresh_token and _gmail_token_status(ga.token_expiry) == "expired":
+                new_tok = await asyncio.to_thread(
+                    refresh_access_token, ga, google_client_id, google_client_secret
+                )
+                if new_tok:
+                    refreshed_any = True
+        if refreshed_any:
+            await db.commit()
 
     gmail_probe_results = []
     o365_probe_results = []

@@ -129,6 +129,8 @@ def sync_scheduled_backup_job(schedule: AsyncIOScheduler | None, cfg: dict) -> N
         trigger=trigger,
         id=SCHEDULED_BACKUP_JOB_ID,
         replace_existing=True,
+        misfire_grace_time=300,
+        coalesce=True,
     )
     log.info("Scheduled PostgreSQL backup registered: %s", expr)
 

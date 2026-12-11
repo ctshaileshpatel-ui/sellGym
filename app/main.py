@@ -95,7 +95,12 @@ async def lifespan(app: FastAPI):
     async with leads_mcp_lifespan():
         # Build the job store (Postgres when available, memory for SQLite/tests)
         jobstores = scheduler_mod.build_jobstores(db_url)
-        schedule = AsyncIOScheduler(jobstores=jobstores)
+        # Allow a generous misfire grace window so remote DB/CPU jitter
+        # (e.g. PaaS + managed Postgres) does not skip slot_scan or durable jobs.
+        schedule = AsyncIOScheduler(
+            jobstores=jobstores,
+            job_defaults={"misfire_grace_time": 120, "coalesce": True},
+        )
 
         # Register the scheduler singleton so routers can reach it.
         scheduler_mod.set_scheduler(schedule)
@@ -109,6 +114,8 @@ async def lifespan(app: FastAPI):
             second=10,
             id="unibox_sync",
             replace_existing=True,
+            misfire_grace_time=120,
+            coalesce=True,
         )
         schedule.add_job(
             office365_webhook_router.renew_expiring_subscriptions,
@@ -116,6 +123,8 @@ async def lifespan(app: FastAPI):
             hours=6,
             id="office365_graph_subscription_renewal",
             replace_existing=True,
+            misfire_grace_time=300,
+            coalesce=True,
         )
         # Anonymous usage heartbeat (app/telemetry.py). Disabled by the Settings
         # toggle or QUICKLY_TELEMETRY=false; enabled by default; fails open when the hub is
@@ -129,6 +138,8 @@ async def lifespan(app: FastAPI):
             id="telemetry_heartbeat",
             replace_existing=True,
             max_instances=1,
+            misfire_grace_time=300,
+            coalesce=True,
             next_run_time=_dt.now(_tz.utc) + _td(seconds=45),
         )
         # Single periodic worker: every minute it looks ahead 60 seconds and spawns
@@ -143,6 +154,8 @@ async def lifespan(app: FastAPI):
             id="slot_scan",
             replace_existing=True,
             max_instances=1,
+            misfire_grace_time=120,
+            coalesce=True,
         )
         # Durable queue work lives in background_job rows. The interval worker
         # only claims already-committed jobs, so a restart never loses or
@@ -154,6 +167,8 @@ async def lifespan(app: FastAPI):
             id="durable_jobs",
             replace_existing=True,
             max_instances=1,
+            misfire_grace_time=60,
+            coalesce=True,
         )
         # Durable queue-invariant audit; app.queue_audit is imported lazily so
         # scheduling works before that module lands.
@@ -164,6 +179,8 @@ async def lifespan(app: FastAPI):
             id="queue_audit",
             replace_existing=True,
             max_instances=1,
+            misfire_grace_time=300,
+            coalesce=True,
         )
         # Periodic queue-horizon extension; the handler skips/logs when
         # app.queue_logic.extend_queue_horizon is unavailable.
@@ -174,6 +191,8 @@ async def lifespan(app: FastAPI):
             id="queue_horizon_extend",
             replace_existing=True,
             max_instances=1,
+            misfire_grace_time=300,
+            coalesce=True,
         )
 
         # Bounded retention runs once a day as a durable job, so a restart
@@ -188,6 +207,8 @@ async def lifespan(app: FastAPI):
             id="retention_sweep",
             replace_existing=True,
             max_instances=1,
+            misfire_grace_time=300,
+            coalesce=True,
         )
         schedule.start()
 

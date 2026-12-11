@@ -106,11 +106,89 @@ async def _run_migrations(conn) -> None:
     on every startup.
     """
     from sqlalchemy import text
+    import re
 
     # Postgres-only: ADD COLUMN IF NOT EXISTS is not valid on SQLite builds used in CI;
     # tests use create_all() from models (schema already current).
     if conn.dialect.name != "postgresql":
         return
+
+    # Inspect current schema once so already-applied DDL never requests an
+    # ACCESS EXCLUSIVE table lock during rolling redeploys (which can stall
+    # behind active queries until statement_timeout).
+    existing_tables = {
+        row[0].lower()
+        for row in (
+            await conn.execute(
+                text(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = current_schema()"
+                )
+            )
+        ).all()
+    }
+    existing_columns: dict[tuple[str, str], str] = {
+        (row[0].lower(), row[1].lower()): str(row[2]).upper()
+        for row in (
+            await conn.execute(
+                text(
+                    "SELECT table_name, column_name, is_nullable "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema = current_schema()"
+                )
+            )
+        ).all()
+    }
+    existing_indexes = {
+        row[0].lower()
+        for row in (
+            await conn.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = current_schema()"
+                )
+            )
+        ).all()
+    }
+
+    _RE_ADD_COL = re.compile(
+        r"^\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\b",
+        re.IGNORECASE,
+    )
+    _RE_DROP_NOT_NULL = re.compile(
+        r"^\s*ALTER\s+TABLE\s+(\w+)\s+ALTER\s+COLUMN\s+(\w+)\s+DROP\s+NOT\s+NULL\b",
+        re.IGNORECASE,
+    )
+    _RE_CREATE_TABLE = re.compile(
+        r"^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\b",
+        re.IGNORECASE,
+    )
+    _RE_CREATE_INDEX = re.compile(
+        r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\b",
+        re.IGNORECASE,
+    )
+    _RE_DROP_INDEX = re.compile(
+        r"^\s*DROP\s+INDEX\s+IF\s+EXISTS\s+(\w+)\b",
+        re.IGNORECASE,
+    )
+
+    def _should_run_ddl(stmt: str) -> bool:
+        m = _RE_ADD_COL.match(stmt)
+        if m:
+            return (m.group(1).lower(), m.group(2).lower()) not in existing_columns
+        m = _RE_DROP_NOT_NULL.match(stmt)
+        if m:
+            return existing_columns.get((m.group(1).lower(), m.group(2).lower())) == "NO"
+        m = _RE_CREATE_TABLE.match(stmt)
+        if m:
+            return m.group(1).lower() not in existing_tables
+        m = _RE_CREATE_INDEX.match(stmt)
+        if m:
+            return m.group(1).lower() not in existing_indexes
+        m = _RE_DROP_INDEX.match(stmt)
+        if m:
+            return m.group(1).lower() in existing_indexes
+        return True
 
     pg_alters = [
         # 2026-03-24: ramp-up starting number (default 1 preserves old behaviour)
@@ -278,38 +356,43 @@ async def _run_migrations(conn) -> None:
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)
-    await conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS custom_email_override (
-                id SERIAL PRIMARY KEY,
-                campaign_lead_id INTEGER NOT NULL REFERENCES campaign_lead(id) ON DELETE CASCADE,
-                sequence_id INTEGER NOT NULL REFERENCES sequence(id) ON DELETE CASCADE,
-                subject VARCHAR(512),
-                body TEXT,
-                is_html BOOLEAN,
-                created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
-                updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
-                UNIQUE (campaign_lead_id, sequence_id)
+    if "custom_email_override" not in existing_tables:
+        await conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS custom_email_override (
+                    id SERIAL PRIMARY KEY,
+                    campaign_lead_id INTEGER NOT NULL REFERENCES campaign_lead(id) ON DELETE CASCADE,
+                    sequence_id INTEGER NOT NULL REFERENCES sequence(id) ON DELETE CASCADE,
+                    subject VARCHAR(512),
+                    body TEXT,
+                    is_html BOOLEAN,
+                    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+                    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+                    UNIQUE (campaign_lead_id, sequence_id)
+                )
+                """
             )
-            """
         )
-    )
-    await conn.execute(
-        text(
-            "CREATE INDEX IF NOT EXISTS ix_custom_email_override_cl ON custom_email_override (campaign_lead_id)"
+    if "ix_custom_email_override_cl" not in existing_indexes:
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_custom_email_override_cl ON custom_email_override (campaign_lead_id)"
+            )
         )
-    )
     for stmt in pg_alters:
-        await conn.execute(text(stmt))
-    await conn.execute(
-        text("CREATE UNIQUE INDEX IF NOT EXISTS ix_inbox_connect_token ON inbox (connect_token)")
-    )
-    await conn.execute(
-        text(
-            "CREATE TABLE IF NOT EXISTS _app_schema_migrations (id VARCHAR(128) PRIMARY KEY)"
+        if _should_run_ddl(stmt):
+            await conn.execute(text(stmt))
+    if "ix_inbox_connect_token" not in existing_indexes:
+        await conn.execute(
+            text("CREATE UNIQUE INDEX IF NOT EXISTS ix_inbox_connect_token ON inbox (connect_token)")
         )
-    )
+    if "_app_schema_migrations" not in existing_tables:
+        await conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS _app_schema_migrations (id VARCHAR(128) PRIMARY KEY)"
+            )
+        )
 
     # Backfill enrollment from legacy lead.status + interest.
     # Sync from lead.status must run once only: enrollment is authoritative afterward; API updates cl only.

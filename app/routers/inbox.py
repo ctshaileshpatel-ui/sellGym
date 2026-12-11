@@ -652,11 +652,19 @@ async def unpause_inbox(
 
 @router.delete("/{inbox_id}")
 async def delete_inbox(inbox_id: int, db: AsyncSession = Depends(get_db)):
+    from app.models import GmailAttachment
+
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
     inbox = result.scalar_one_or_none()
     if not inbox:
         raise HTTPException(404, "Inbox not found")
-    # Remove campaign assignments referencing this inbox
+    # Remove scheduled queue slots, attachments, and campaign assignments referencing this inbox
+    await db.execute(
+        QueueSlot.__table__.delete().where(QueueSlot.inbox_id == inbox_id)
+    )
+    await db.execute(
+        GmailAttachment.__table__.delete().where(GmailAttachment.inbox_id == inbox_id)
+    )
     await db.execute(
         CampaignInbox.__table__.delete().where(CampaignInbox.inbox_id == inbox_id)
     )

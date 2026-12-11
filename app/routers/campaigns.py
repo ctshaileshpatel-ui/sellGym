@@ -2066,7 +2066,11 @@ async def send_test_email(
     )
 
     if not result:
-        raise HTTPException(500, "Failed to send test email — check inbox configuration")
+        detail_msg = getattr(result, "message", None)
+        raise HTTPException(
+            500,
+            f"Failed to send test email: {detail_msg}" if detail_msg else "Failed to send test email — check inbox configuration",
+        )
 
     log.info(
         "send_test_email: campaign=%s sequence=%s to=%s inbox=%s",
