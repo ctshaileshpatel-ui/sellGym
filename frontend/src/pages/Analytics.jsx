@@ -1,5 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  RiSendPlaneLine,
+  RiMailOpenLine,
+  RiChat3Line,
+  RiCursorLine,
+  RiPulseLine,
+} from 'react-icons/ri';
 import { api } from '../api';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -253,9 +260,11 @@ export default function Analytics() {
   };
 
   // calculate totals for selected range
-  const rangeSent = chartData.reduce((a,d)=>a+d.sent,0);
-  const rangeReplies = chartData.reduce((a,d)=>a+d.totalReplies,0);
-  const rangeClicks = chartData.reduce((a,d)=>a+d.totalClicks,0);
+  const rangeSent = chartData.reduce((a, d) => a + d.sent, 0);
+  const rangeUniqueOpens = chartData.reduce((a, d) => a + (d.uniqueOpens || 0), 0);
+  const rangeReplies = chartData.reduce((a, d) => a + d.totalReplies, 0);
+  const rangeClicks = chartData.reduce((a, d) => a + d.totalClicks, 0);
+  const openRateRange = rangeSent > 0 ? Math.round((rangeUniqueOpens / rangeSent) * 100) : 0;
   const replyRateRange = rangeSent > 0 ? Math.round((rangeReplies / rangeSent) * 100) : 0;
   const clickRateRange = rangeSent > 0 ? Math.round((rangeClicks / rangeSent) * 100) : 0;
 
@@ -268,70 +277,156 @@ export default function Analytics() {
 
   const boardLastPage = Math.max(1, Math.ceil(board.total / BOARD_PAGE_SIZE));
 
+  const kpiCards = [
+    {
+      label: 'Total Sent',
+      value: rangeSent.toLocaleString(),
+      sublabel: 'Delivered in selected window',
+      icon: RiSendPlaneLine,
+      iconBg: 'bg-[#062056] text-[#84F500]',
+      accentBar: 'from-[#062056] to-[#0B2F70]',
+      stagger: 'stagger-1',
+    },
+    {
+      label: 'Open Rate',
+      value: `${openRateRange}%`,
+      sublabel: `${rangeUniqueOpens.toLocaleString()} unique opens`,
+      icon: RiMailOpenLine,
+      iconBg: 'bg-lime-100 text-[#062056]',
+      accentBar: 'from-[#84F500] to-emerald-500',
+      stagger: 'stagger-2',
+    },
+    {
+      label: 'Reply Rate',
+      value: `${replyRateRange}%`,
+      sublabel: `${rangeReplies.toLocaleString()} replies received`,
+      icon: RiChat3Line,
+      iconBg: 'bg-emerald-100 text-emerald-700',
+      accentBar: 'from-emerald-500 to-teal-500',
+      stagger: 'stagger-3',
+    },
+    {
+      label: 'Click Rate',
+      value: `${clickRateRange}%`,
+      sublabel: `${rangeClicks.toLocaleString()} tracked clicks`,
+      icon: RiCursorLine,
+      iconBg: 'bg-sky-100 text-sky-700',
+      accentBar: 'from-sky-500 to-[#0B2F70]',
+      stagger: 'stagger-4',
+    },
+  ];
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-8 space-y-6">
-      <h1 className="text-2xl font-semibold mb-4">Analytics</h1>
-      {error && <div className="text-red-600">{error}</div>}
+    <div className="min-h-0 flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between animate-fade-up">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#062056]">Analytics</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Monitor live sending throughput, opens, replies, and campaign engagement.
+          </p>
+        </div>
 
-      {/* KPI cards */}
-      <div className="flex flex-wrap gap-4 mb-4">
-        <Card className="p-4">
-          <div className="text-sm text-gray-500">Total Sent</div>
-          <div className="text-2xl font-bold">{rangeSent}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-sm text-gray-500">Reply Rate</div>
-          <div className="text-2xl font-bold">{replyRateRange}%</div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-sm text-gray-500">Click Rate</div>
-          <div className="text-2xl font-bold">{clickRateRange}%</div>
-        </Card>
-      </div>
-
-      {/* Date range presets */}
-      <div className="flex flex-wrap items-center gap-2">
-        {presets.map(p => (
+        {/* Date range presets */}
+        <div className="glass-card inline-flex flex-wrap items-center gap-1 rounded-xl p-1 shadow-sm">
+          {presets.map(p => (
+            <button
+              key={p.label}
+              onClick={() => applyPreset(p)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all duration-150 ${
+                activePreset === p.label
+                  ? 'bg-[#062056] text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#062056]'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
           <button
-            key={p.label}
-            onClick={() => applyPreset(p)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-              activePreset === p.label
-                ? 'bg-teal-500 text-white border-teal-500'
-                : 'bg-white text-gray-600 border-gray-300 hover:border-teal-300 hover:bg-teal-50'
+            onClick={() => setActivePreset('custom')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all duration-150 ${
+              activePreset === 'custom'
+                ? 'bg-[#062056] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-[#062056]'
             }`}
           >
-            {p.label}
+            Custom
           </button>
-        ))}
-        <button
-          onClick={() => setActivePreset('custom')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-            activePreset === 'custom'
-              ? 'bg-teal-500 text-white border-teal-500'
-              : 'bg-white text-gray-600 border-gray-300 hover:border-teal-300 hover:bg-teal-50'
-          }`}
-        >
-          Custom
-        </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* 4-column KPI bento grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {kpiCards.map(card => {
+          const Icon = card.icon;
+          return (
+            <Card
+              key={card.label}
+              className={`relative overflow-hidden animate-fade-up ${card.stagger} hover-lift`}
+            >
+              <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${card.accentBar}`} />
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {card.label}
+                  </div>
+                  <div className="mt-2 text-3xl font-extrabold tracking-tight text-[#062056] tabular-nums">
+                    {card.value}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">{card.sublabel}</div>
+                </div>
+                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${card.iconBg} shadow-sm`}>
+                  <Icon className="text-lg" />
+                </div>
+              </div>
+            </Card>
+          );
+        })}
       </div>
 
       {activePreset === 'custom' && (
-        <div className="flex items-center gap-4">
-          <label className="text-sm flex items-center gap-1">From <DatePicker value={startDate} onChange={v => { setStartDate(v); setActivePreset('custom'); }} /></label>
-          <label className="text-sm flex items-center gap-1">To <DatePicker value={endDate} onChange={v => { setEndDate(v); setActivePreset('custom'); }} /></label>
+        <div className="glass-card inline-flex flex-wrap items-center gap-4 rounded-xl px-4 py-2.5 animate-fade-up">
+          <label className="text-xs font-semibold text-slate-600 flex items-center gap-2">
+            From <DatePicker value={startDate} onChange={v => { setStartDate(v); setActivePreset('custom'); }} />
+          </label>
+          <label className="text-xs font-semibold text-slate-600 flex items-center gap-2">
+            To <DatePicker value={endDate} onChange={v => { setEndDate(v); setActivePreset('custom'); }} />
+          </label>
         </div>
       )}
 
       {/* timeline area chart — scroll to zoom, centered on hovered day */}
-      <Card className="p-4">
+      <Card className="p-5 animate-fade-up stagger-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <RiPulseLine className="text-[#0B2F70] text-lg" />
+            <h2 className="text-sm font-bold text-[#062056]">Outreach Performance</h2>
+          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-500">
+            Scroll on chart to zoom
+          </span>
+        </div>
         <div ref={chartContainerRef} style={{ width: '100%', height: 290 }}>
           <ResponsiveContainer>
-            <ReAreaChart data={displayData} onMouseMove={handleChartMouseMove} margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={formatXDate} />
-              <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-              <Tooltip wrapperStyle={{ zIndex: 1000 }} />
-              <CartesianGrid strokeDasharray="3 3" />
+            <ReAreaChart data={displayData} onMouseMove={handleChartMouseMove} margin={{ top: 16, right: 24, left: 0, bottom: 16 }}>
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatXDate} />
+              <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+              <Tooltip
+                wrapperStyle={{ zIndex: 1000 }}
+                contentStyle={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.94)',
+                  backdropFilter: 'blur(10px)',
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  boxShadow: '0 10px 25px -5px rgba(6, 32, 86, 0.14)',
+                }}
+              />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               {seriesList.map(s => (
                 <Area
                   key={s.key}
@@ -339,6 +434,7 @@ export default function Analytics() {
                   type="monotone"
                   dataKey={s.key}
                   stroke={s.stroke}
+                  strokeWidth={2}
                   fill={s.fill}
                   hide={hideSeries[s.key]}
                 />
@@ -352,7 +448,7 @@ export default function Analytics() {
                       <span
                         key={s.key}
                         onClick={() => toggleSeries(s.key)}
-                        className={`flex items-center gap-1 cursor-pointer select-none text-xs transition-opacity ${hideSeries[s.key] ? 'opacity-40' : ''}`}
+                        className={`flex items-center gap-1.5 cursor-pointer select-none text-xs font-medium text-slate-600 transition-opacity ${hideSeries[s.key] ? 'opacity-40' : ''}`}
                       >
                         <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: s.stroke }} />
                         {s.name}
@@ -365,102 +461,104 @@ export default function Analytics() {
           </ResponsiveContainer>
         </div>
       </Card>
-      <div className="flex flex-col lg:flex-row items-start lg:items-center gap-4">
-        <div className="flex-1">
-          <label htmlFor="campaign-search" className="sr-only">Campaigns</label>
-          <div className="flex items-center gap-2">
+      <Card className="p-4 animate-fade-up stagger-3">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center gap-3">
+          <div className="flex-1 w-full">
+            <label htmlFor="campaign-search" className="sr-only">Campaigns</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="campaign-search"
+                value={campaignQuery}
+                onChange={e => setCampaignQuery(e.target.value)}
+                placeholder="Search campaigns to include"
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm w-64 focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+              />
+              <select
+                value=""
+                onChange={e => {
+                  const id = e.target.value;
+                  const chosen = options.find(c => String(c.id) === id);
+                  if (chosen && !selectedIds.includes(id)) {
+                    setSelected([...selected, { id: String(chosen.id), name: chosen.name }]);
+                    setBoardPage(1);
+                  }
+                  setCampaignQuery('');
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+                aria-label="Add campaign"
+              >
+                <option value="">Add a campaign…</option>
+                {options
+                  .filter(c => !selectedIds.includes(String(c.id)))
+                  .map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+              </select>
+            </div>
+            {selected.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {selected.map(camp => (
+                  <span
+                    key={camp.id}
+                    className="inline-flex items-center gap-1.5 bg-[#062056]/8 text-[#062056] border border-[#062056]/15 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                  >
+                    {camp.name}
+                    <button
+                      className="text-slate-400 hover:text-red-600 transition-colors"
+                      onClick={() => { setSelected(selected.filter(x => x.id !== camp.id)); setBoardPage(1); }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <input
-              id="campaign-search"
-              value={campaignQuery}
-              onChange={e => setCampaignQuery(e.target.value)}
-              placeholder="Search campaigns to include"
-              className="border rounded px-2 py-1 text-sm w-64"
+              value={boardSearch}
+              onChange={e => setBoardSearch(e.target.value)}
+              placeholder="Filter table"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm w-48 focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+              aria-label="Filter campaign table"
             />
             <select
-              value=""
-              onChange={e => {
-                const id = e.target.value;
-                const chosen = options.find(c => String(c.id) === id);
-                if (chosen && !selectedIds.includes(id)) {
-                  setSelected([...selected, { id: String(chosen.id), name: chosen.name }]);
-                  setBoardPage(1);
-                }
-                setCampaignQuery('');
-              }}
-              className="border rounded px-2 py-1 text-sm"
-              aria-label="Add campaign"
+              value={boardSort}
+              onChange={e => { setBoardSort(e.target.value); setBoardPage(1); }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+              aria-label="Sort campaign table"
             >
-              <option value="">Add a campaign…</option>
-              {options
-                .filter(c => !selectedIds.includes(String(c.id)))
-                .map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
+              <option value="sent">Most sent</option>
+              <option value="replies">Most replies</option>
+              <option value="clicks">Most clicks</option>
+              <option value="name">Name</option>
             </select>
           </div>
-          {selected.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {selected.map(camp => (
-                <span
-                  key={camp.id}
-                  className="inline-flex items-center bg-gray-200 rounded-full px-2 py-0.5 text-sm"
-                >
-                  {camp.name}
-                  <button
-                    className="ml-1 text-gray-500 hover:text-gray-700"
-                    onClick={() => { setSelected(selected.filter(x => x.id !== camp.id)); setBoardPage(1); }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            value={boardSearch}
-            onChange={e => setBoardSearch(e.target.value)}
-            placeholder="Filter table"
-            className="border rounded px-2 py-1 text-sm w-48"
-            aria-label="Filter campaign table"
-          />
-          <select
-            value={boardSort}
-            onChange={e => { setBoardSort(e.target.value); setBoardPage(1); }}
-            className="border rounded px-2 py-1 text-sm"
-            aria-label="Sort campaign table"
-          >
-            <option value="sent">Most sent</option>
-            <option value="replies">Most replies</option>
-            <option value="clicks">Most clicks</option>
-            <option value="name">Name</option>
-          </select>
-        </div>
-      </div>
+      </Card>
 
       {board.total === 0 ? (
-        <Card>
+        <Card className="text-center text-sm text-slate-500 py-8">
           No campaign activity in this range.
         </Card>
       ) : (
         <>
-          <Card className="overflow-auto">
+          <Card className="overflow-auto p-0 animate-fade-up stagger-4">
             <table className="w-full table-auto border-collapse">
               <thead>
-                <tr>
-                  <th>Name</th>
-                  <th className="text-center">Leads</th>
-                  <th className="text-center">Sent</th>
-                  <th className="text-center">Pending</th>
-                  <th className="text-center">Progress</th>
-                  <th className="text-center">Replies</th>
-                  <th className="text-center">Reply Rate</th>
-                  <th className="text-center">Open Rate</th>
-                  <th className="text-center">Click Rate</th>
+                <tr className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4 text-left">Name</th>
+                  <th className="py-3 px-3 text-center">Leads</th>
+                  <th className="py-3 px-3 text-center">Sent</th>
+                  <th className="py-3 px-3 text-center">Pending</th>
+                  <th className="py-3 px-3 text-center">Progress</th>
+                  <th className="py-3 px-3 text-center">Replies</th>
+                  <th className="py-3 px-3 text-center">Reply Rate</th>
+                  <th className="py-3 px-3 text-center">Open Rate</th>
+                  <th className="py-3 px-4 text-center">Click Rate</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-slate-100 text-sm">
                 {board.items.map(c => {
                   const sent = c.sent || 0;
                   const denom = (c.all_time_sent || 0) + (c.pending || 0);
@@ -469,30 +567,30 @@ export default function Analytics() {
                   const openRate = sent > 0 ? Math.round((c.total_opens || 0) / sent * 100) : 0;
                   const clickRate = sent > 0 ? Math.round((c.total_clicks || 0) / sent * 100) : 0;
                   return (
-                    <tr key={c.campaign_id} className="hover:bg-gray-50">
-                      <td className="py-2">
-                        <Link to={`/campaigns/${c.campaign_id}#analytics`} className="text-teal-500">
+                    <tr key={c.campaign_id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4">
+                        <Link to={`/campaigns/${c.campaign_id}#analytics`} className="font-semibold text-[#0B2F70] hover:text-[#062056]">
                           {c.campaign_name}
                         </Link>
                       </td>
-                      <td className="py-2 text-center font-mono">{c.leads || 0}</td>
-                      <td className="py-2 text-center font-mono">{sent}</td>
-                      <td className="py-2 text-center font-mono">{c.pending || 0}</td>
-                      <td className="py-2 text-center">
-                        <div className="bg-gray-200 h-2 rounded overflow-hidden mx-auto w-32">
-                          <div className="bg-teal-500 h-2" style={{width: `${progress}%`}} />
+                      <td className="py-3 px-3 text-center font-mono text-slate-700">{c.leads || 0}</td>
+                      <td className="py-3 px-3 text-center font-mono font-semibold text-[#062056]">{sent}</td>
+                      <td className="py-3 px-3 text-center font-mono text-slate-600">{c.pending || 0}</td>
+                      <td className="py-3 px-3 text-center">
+                        <div className="bg-slate-200/80 h-2 rounded-full overflow-hidden mx-auto w-32">
+                          <div className="bg-[#0B2F70] h-2 rounded-full transition-all duration-300" style={{width: `${progress}%`}} />
                         </div>
-                        <div className="text-xs mt-1">{progress}%</div>
+                        <div className="text-xs font-medium text-slate-600 mt-1">{progress}%</div>
                       </td>
-                      <td className="py-2 text-center font-mono">{c.replies || 0}</td>
-                      <td className="py-2 text-center">
-                        <div className="bg-gray-200 h-2 rounded overflow-hidden mx-auto w-24">
-                          <div className="bg-teal-500 h-2" style={{width: `${replyRate}%`}} />
+                      <td className="py-3 px-3 text-center font-mono text-slate-700">{c.replies || 0}</td>
+                      <td className="py-3 px-3 text-center">
+                        <div className="bg-slate-200/80 h-2 rounded-full overflow-hidden mx-auto w-24">
+                          <div className="bg-emerald-500 h-2 rounded-full transition-all duration-300" style={{width: `${replyRate}%`}} />
                         </div>
-                        <div className="text-xs mt-1">{replyRate}%</div>
+                        <div className="text-xs font-medium text-slate-600 mt-1">{replyRate}%</div>
                       </td>
-                      <td className="py-2 text-center">{openRate}%</td>
-                      <td className="py-2 text-center">{clickRate}%</td>
+                      <td className="py-3 px-3 text-center font-semibold text-slate-700">{openRate}%</td>
+                      <td className="py-3 px-4 text-center font-semibold text-slate-700">{clickRate}%</td>
                     </tr>
                   );
                 })}

@@ -1,4 +1,6 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+import { RiAddLine } from 'react-icons/ri';
 import Sidebar from './ui/Sidebar';
 import TestModeBanner from './TestModeBanner';
 import AppNotices from './AppNotices';
@@ -29,8 +31,26 @@ function LayoutInner({ children, sidebarCollapsed, setSidebarCollapsed }) {
         }}
       />
       <div
-        className={`${contentMargin} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gray-50 text-gray-900`}
+        className={`${contentMargin} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-slate-50 via-white to-lime-50/35 text-slate-900 transition-[margin] duration-200`}
       >
+        <header className="glass-header sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between border-b border-slate-200/70 px-6">
+          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-600">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#84F500] opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#68C800]" />
+            </span>
+            <span className="font-semibold text-[#062056]">Autopilot Active</span>
+            <span className="hidden sm:inline text-slate-300">|</span>
+            <span className="hidden sm:inline text-slate-500">sellGym Outreach Engine</span>
+          </div>
+          <Link
+            to="/campaigns/add"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#062056] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-all duration-150 hover:bg-[#0B2F70] hover:shadow hover:-translate-y-0.5 no-underline hover:no-underline"
+          >
+            <RiAddLine className="text-sm text-[#84F500]" />
+            <span>New Campaign</span>
+          </Link>
+        </header>
         {!isProduction && <TestModeBanner />}
         <AppNotices />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
