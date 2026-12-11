@@ -13,5 +13,8 @@
     "postcss": "^8.4.28",
     "tailwindcss": "^3.3.4",
     "vite": "^5.4.21"
+  },
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1"
   }
 }

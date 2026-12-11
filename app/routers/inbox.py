@@ -15,8 +15,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, exists, update as sa_update
 
+from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import get_db
-from app.models import Inbox, CampaignInbox, QueueSlot, EmailLog, CampaignLead
+from app.models import Inbox, CampaignInbox, QueueSlot, EmailLog, CampaignLead, User
 from app.security import resolve_and_check
 from app.schemas import (
     BeaconConnectFromInboxRequest,
@@ -186,39 +187,64 @@ async def _maybe_complete_ramp_up(inbox: Inbox, db: AsyncSession) -> None:
 
 
 async def _attach_smtp_health(db: AsyncSession, inboxes: list[Inbox]) -> None:
-    """Attach real health + last send error to SMTP inboxes (no-op otherwise).
+    """Attach real health + last send error to SMTP and HTTP API inboxes.
 
     OAuth inboxes keep ``health=None`` — their health lives in System Health.
     """
     smtp_ids = [i.id for i in inboxes if (i.provider or "") == "smtp"]
-    if not smtp_ids:
-        return
-    from app.models import SmtpAccount
-    from app.smtp_utils import derive_inbox_health
+    if smtp_ids:
+        from app.models import SmtpAccount
+        from app.smtp_utils import derive_inbox_health
 
-    rows = await db.execute(
-        select(SmtpAccount).where(SmtpAccount.inbox_id.in_(smtp_ids))
-    )
-    by_inbox = {sa.inbox_id: sa for sa in rows.scalars().all()}
-    for inbox in inboxes:
-        sa = by_inbox.get(inbox.id)
-        if sa is None:
-            continue
-        inbox.health = derive_inbox_health(
-            paused=bool(inbox.paused),
-            last_send_error=sa.last_send_error or "",
-            last_send_at=sa.last_send_at,
-            last_test_ok=bool(sa.last_test_ok),
-            last_tested_at=sa.last_tested_at,
+        rows = await db.execute(
+            select(SmtpAccount).where(SmtpAccount.inbox_id.in_(smtp_ids))
         )
-        inbox.last_send_error = sa.last_send_error or ""
-        inbox.last_send_at = sa.last_send_at
+        by_inbox = {sa.inbox_id: sa for sa in rows.scalars().all()}
+        for inbox in inboxes:
+            sa = by_inbox.get(inbox.id)
+            if sa is None:
+                continue
+            inbox.health = derive_inbox_health(
+                paused=bool(inbox.paused),
+                last_send_error=sa.last_send_error or "",
+                last_send_at=sa.last_send_at,
+                last_test_ok=bool(sa.last_test_ok),
+                last_tested_at=sa.last_tested_at,
+            )
+            inbox.last_send_error = sa.last_send_error or ""
+            inbox.last_send_at = sa.last_send_at
+
+    http_ids = [i.id for i in inboxes if (i.provider or "") == "http_api"]
+    if http_ids:
+        from app.models import HttpEmailAccount
+
+        h_rows = await db.execute(
+            select(HttpEmailAccount).where(HttpEmailAccount.inbox_id.in_(http_ids))
+        )
+        h_by_inbox = {ha.inbox_id: ha for ha in h_rows.scalars().all()}
+        for inbox in inboxes:
+            ha = h_by_inbox.get(inbox.id)
+            if ha is None:
+                continue
+            if inbox.paused:
+                inbox.health = "unknown"
+            elif ha.last_send_error or (ha.last_tested_at and not ha.last_test_ok):
+                inbox.health = "failing"
+            elif ha.last_test_ok:
+                inbox.health = "ok"
+            else:
+                inbox.health = "unknown"
+            inbox.last_send_error = ha.last_send_error or ""
+            inbox.last_send_at = ha.last_send_at
 
 
 @router.get("", response_model=list[InboxResponse])
-async def list_inboxes(db: AsyncSession = Depends(get_db)):
-    # fetch all inboxes first
-    result = await db.execute(select(Inbox).order_by(Inbox.id))
+async def list_inboxes(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    # fetch caller's inboxes
+    result = await db.execute(select(Inbox).where(owner_clause(Inbox, user)).order_by(Inbox.id))
     inboxes = result.scalars().all()
 
     # compute how many emails have been sent today per inbox by grouping
@@ -255,10 +281,15 @@ async def list_inboxes(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("", response_model=InboxResponse)
-async def create_inbox(data: InboxCreate, db: AsyncSession = Depends(get_db)):
+async def create_inbox(
+    data: InboxCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     # Normalise tracking domain: strip scheme, paths, whitespace
     td = _normalise_tracking_domain(data.tracking_domain)
     inbox = Inbox(
+        owner_id=user.id,
         email=data.email,
         display_name=data.display_name,
         max_emails_per_day=data.max_emails_per_day,
@@ -282,11 +313,13 @@ async def create_inbox(data: InboxCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{inbox_id}", response_model=InboxResponse)
-async def get_inbox(inbox_id: int, db: AsyncSession = Depends(get_db)):
+async def get_inbox(
+    inbox_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
 
     # attach today's sent count as above
     from sqlalchemy import func
@@ -315,14 +348,13 @@ async def get_inbox(inbox_id: int, db: AsyncSession = Depends(get_db)):
 async def beacon_pending_registration_count(
     inbox_id: int,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Count of tracking registrations that would sync to Beacon (development only)."""
     if os.environ.get("QUICKLY_MODE", "development").lower() == "production":
         raise HTTPException(404, "Not found")
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     from app.beacon_sync import collect_inbox_beacon_items
 
     items = await collect_inbox_beacon_items(db, inbox_id)
@@ -335,11 +367,10 @@ async def update_inbox(
     data: InboxUpdate,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     
     capacity_changed = False
     if data.display_name is not None:
@@ -426,12 +457,11 @@ async def beacon_connect(
     inbox_id: int,
     body: BeaconConnectRequest,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Register this Quickly inbox with a Beacon instance using its setup URL."""
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     try:
         base, setup_token = _parse_beacon_setup_url(body.setup_url)
     except ValueError as e:
@@ -445,20 +475,17 @@ async def beacon_connect_from_inbox(
     inbox_id: int,
     body: BeaconConnectFromInboxRequest,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Connect this inbox to the same Beacon as *source_inbox_id* without pasting the setup URL."""
     if inbox_id == body.source_inbox_id:
         raise HTTPException(422, "source_inbox_id must be a different inbox")
 
     tgt = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = tgt.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(tgt.scalar_one_or_none(), user, "Inbox not found")
 
     src = await db.execute(select(Inbox).where(Inbox.id == body.source_inbox_id))
-    source = src.scalar_one_or_none()
-    if not source:
-        raise HTTPException(404, "Source inbox not found")
+    source = ensure_owner(src.scalar_one_or_none(), user, "Source inbox not found")
     if not getattr(source, "beacon_connected", False):
         raise HTTPException(422, "Source inbox is not connected to Beacon")
     base = (getattr(source, "beacon_base_url", None) or "").strip().rstrip("/")
@@ -470,12 +497,14 @@ async def beacon_connect_from_inbox(
 
 
 @router.post("/{inbox_id}/beacon/disconnect", response_model=InboxResponse)
-async def beacon_disconnect(inbox_id: int, db: AsyncSession = Depends(get_db)):
+async def beacon_disconnect(
+    inbox_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Clear Beacon configuration for this inbox."""
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     base = (inbox.beacon_base_url or "").strip().rstrip("/")
     setup = inbox.beacon_setup_token
     if inbox.beacon_connected and base and setup:
@@ -523,6 +552,7 @@ async def pause_inbox(
     body: PauseInboxRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Pause an inbox. Choose what happens to leads currently assigned to it:
     - action='pause_leads': set sending_paused=True on all affected CampaignLeads.
@@ -530,9 +560,7 @@ async def pause_inbox(
       automatically absorb the leads.
     """
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     if inbox.paused:
         raise HTTPException(400, "Inbox is already paused")
     if body.action not in ("pause_leads", "reassign"):
@@ -588,6 +616,7 @@ async def unpause_inbox(
     inbox_id: int,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Resume a paused inbox.
 
@@ -596,9 +625,7 @@ async def unpause_inbox(
     and triggers a full queue recalculation so they get new slots.
     """
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
 
     # Un-freeze warm-up: shift start date forward by the pause duration
     if inbox.ramp_up_enabled and inbox.ramp_up_paused_at is not None:
@@ -651,13 +678,15 @@ async def unpause_inbox(
 
 
 @router.delete("/{inbox_id}")
-async def delete_inbox(inbox_id: int, db: AsyncSession = Depends(get_db)):
+async def delete_inbox(
+    inbox_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     from app.models import GmailAttachment
 
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     # Remove scheduled queue slots, attachments, and campaign assignments referencing this inbox
     await db.execute(
         QueueSlot.__table__.delete().where(QueueSlot.inbox_id == inbox_id)
@@ -682,6 +711,7 @@ async def delete_inbox(inbox_id: int, db: AsyncSession = Depends(get_db)):
 async def generate_connect_url(
     inbox_id: int,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Generate a one-time URL to pre-authenticate the OAuth flow for this inbox.
 
@@ -690,9 +720,7 @@ async def generate_connect_url(
     to kick off the OAuth consent flow for the inbox's configured provider.
     """
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
-    inbox = result.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(404, "Inbox not found")
+    inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     if inbox.provider not in ("gmail", "office365"):
         raise HTTPException(400, f"Cannot generate connect URL for provider '{inbox.provider}'")
 

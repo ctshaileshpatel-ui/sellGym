@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import get_current_user, owner_clause
 from app.database import get_db
 from app.models import (
     Campaign,
@@ -20,6 +21,7 @@ from app.models import (
     EmailOpen,
     LeadReply,
     QueueSlot,
+    User,
 )
 from app.sql_search import name_search_pattern
 
@@ -68,12 +70,21 @@ def _reply_eligible():
     )
 
 
-async def _daily_rows(db: AsyncSession, start: datetime, end: datetime, campaign_id: Optional[List[int]]):
-    """Per-day rows split by campaign. Caller bounds ``campaign_id``."""
-    camp_stmt = select(Campaign.id, Campaign.name)
+async def _daily_rows(
+    db: AsyncSession,
+    start: datetime,
+    end: datetime,
+    campaign_id: Optional[List[int]],
+    user: User,
+):
+    """Per-day rows split by campaign, scoped to *user*'s campaigns."""
+    camp_stmt = select(Campaign.id, Campaign.name).where(owner_clause(Campaign, user))
     if campaign_id:
         camp_stmt = camp_stmt.where(Campaign.id.in_(campaign_id))
     campaign_names = {cid: name for cid, name in (await db.execute(camp_stmt)).all()}
+    allowed_ids = list(campaign_names.keys())
+    if not allowed_ids:
+        return []
 
     sent_stmt = (
         select(
@@ -120,11 +131,10 @@ async def _daily_rows(db: AsyncSession, start: datetime, end: datetime, campaign
         )
         .group_by(func.date(LeadReply.replied_at), LeadReply.campaign_id)
     )
-    if campaign_id:
-        sent_stmt = sent_stmt.where(EmailLog.campaign_id.in_(campaign_id))
-        opens_stmt = opens_stmt.where(EmailLog.campaign_id.in_(campaign_id))
-        clicks_stmt = clicks_stmt.where(EmailLog.campaign_id.in_(campaign_id))
-        replies_stmt = replies_stmt.where(LeadReply.campaign_id.in_(campaign_id))
+    sent_stmt = sent_stmt.where(EmailLog.campaign_id.in_(allowed_ids))
+    opens_stmt = opens_stmt.where(EmailLog.campaign_id.in_(allowed_ids))
+    clicks_stmt = clicks_stmt.where(EmailLog.campaign_id.in_(allowed_ids))
+    replies_stmt = replies_stmt.where(LeadReply.campaign_id.in_(allowed_ids))
 
     sent_rows = (await db.execute(sent_stmt)).all()
     opens_rows = (await db.execute(opens_stmt)).all()
@@ -171,6 +181,7 @@ async def daily_analytics(
     end_date: Annotated[str, Query(description="Inclusive end date YYYY-MM-DD")],
     campaign_id: Annotated[Optional[List[int]], Query()] = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Per-day rows split by campaign.
 
@@ -179,7 +190,7 @@ async def daily_analytics(
     global total.
     """
     start, end = _range_bounds(start_date, end_date)
-    return await _daily_rows(db, start, end, campaign_id)
+    return await _daily_rows(db, start, end, _bounded_campaign_filter(campaign_id), user=user)
 
 
 @router.get("/summary")
@@ -188,6 +199,7 @@ async def daily_summary(
     end_date: Annotated[str, Query(description="Inclusive end date YYYY-MM-DD")],
     campaign_id: Annotated[Optional[List[int]], Query()] = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """One row per day aggregated in SQL, without the campaign dimension.
 
@@ -196,6 +208,12 @@ async def daily_summary(
     """
     start, end = _range_bounds(start_date, end_date)
     campaign_id = _bounded_campaign_filter(campaign_id)
+    camp_q = select(Campaign.id).where(owner_clause(Campaign, user))
+    if campaign_id:
+        camp_q = camp_q.where(Campaign.id.in_(campaign_id))
+    allowed_ids = list((await db.execute(camp_q)).scalars().all())
+    if not allowed_ids:
+        return []
 
     sent_stmt = (
         select(func.date(EmailLog.sent_at).label("day"), func.count().label("sent"))
@@ -232,11 +250,10 @@ async def daily_summary(
         )
         .group_by(func.date(LeadReply.replied_at))
     )
-    if campaign_id:
-        sent_stmt = sent_stmt.where(EmailLog.campaign_id.in_(campaign_id))
-        opens_stmt = opens_stmt.where(EmailLog.campaign_id.in_(campaign_id))
-        clicks_stmt = clicks_stmt.where(EmailLog.campaign_id.in_(campaign_id))
-        replies_stmt = replies_stmt.where(LeadReply.campaign_id.in_(campaign_id))
+    sent_stmt = sent_stmt.where(EmailLog.campaign_id.in_(allowed_ids))
+    opens_stmt = opens_stmt.where(EmailLog.campaign_id.in_(allowed_ids))
+    clicks_stmt = clicks_stmt.where(EmailLog.campaign_id.in_(allowed_ids))
+    replies_stmt = replies_stmt.where(LeadReply.campaign_id.in_(allowed_ids))
 
     by_day: dict[str, dict] = {}
 
@@ -280,6 +297,7 @@ async def campaign_leaderboard(
     sort: Annotated[Literal["sent", "replies", "clicks", "name"], Query()] = "sent",
     campaign_id: Annotated[Optional[List[int]], Query()] = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Paginated per-campaign metrics for the range.
 
@@ -338,7 +356,7 @@ async def campaign_leaderboard(
         .subquery()
     )
 
-    filters = []
+    filters = [owner_clause(Campaign, user)]
     if search and search.strip():
         filters.append(Campaign.name.ilike(name_search_pattern(search), escape="\\"))
     if campaign_id:
@@ -438,6 +456,7 @@ async def distinct_lead_count(
     end_date: Annotated[str, Query(description="Inclusive end date YYYY-MM-DD")],
     campaign_id: Annotated[Optional[List[int]], Query()] = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Distinct leads that received at least one email in the range.
 
@@ -445,9 +464,15 @@ async def distinct_lead_count(
     """
     start, end = _range_bounds(start_date, end_date)
     campaign_id = _bounded_campaign_filter(campaign_id)
-    stmt = select(func.count(func.distinct(EmailLog.lead_id))).where(
-        EmailLog.sent_at >= start, EmailLog.sent_at < end
-    )
+    camp_q = select(Campaign.id).where(owner_clause(Campaign, user))
     if campaign_id:
-        stmt = stmt.where(EmailLog.campaign_id.in_(campaign_id))
+        camp_q = camp_q.where(Campaign.id.in_(campaign_id))
+    allowed_ids = list((await db.execute(camp_q)).scalars().all())
+    if not allowed_ids:
+        return {"leads": 0}
+    stmt = select(func.count(func.distinct(EmailLog.lead_id))).where(
+        EmailLog.sent_at >= start,
+        EmailLog.sent_at < end,
+        EmailLog.campaign_id.in_(allowed_ids),
+    )
     return {"leads": int((await db.scalar(stmt)) or 0)}

@@ -329,3 +329,28 @@ async def is_setup_complete(db: AsyncSession) -> bool:
     from app.models import User
     result = await db.execute(select(func.count(User.id)))
     return result.scalar_one() > 0
+
+
+def owner_clause(model, user: "User"):
+    """SQLAlchemy filter scoping rows to *user*.
+
+    Admins retain access to legacy unowned rows (``owner_id IS NULL``) created
+    before multi-tenancy alongside their own rows, while regular SaaS users only
+    access resources with ``owner_id == user.id``.
+    """
+    if user.role == "admin":
+        return (model.owner_id == user.id) | (model.owner_id.is_(None))
+    return model.owner_id == user.id
+
+
+def ensure_owner(record, user: "User", detail: str = "Not found"):
+    """Verify *user* owns *record*, raising 404 to avoid cross-tenant enumeration."""
+    if record is None:
+        raise HTTPException(status_code=404, detail=detail)
+    owner_id = getattr(record, "owner_id", None)
+    if user.role == "admin":
+        if owner_id is not None and owner_id != user.id:
+            raise HTTPException(status_code=404, detail=detail)
+    elif owner_id != user.id:
+        raise HTTPException(status_code=404, detail=detail)
+    return record

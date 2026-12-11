@@ -44,6 +44,7 @@ from app.routers import tracking as tracking_router
 from app.routers import beacon_ingest as beacon_ingest_router
 from app.routers import email_provider as email_provider_router
 from app.routers import smtp as smtp_router
+from app.routers import http_email as http_email_router
 from app.routers import app_oauth as app_oauth_router
 from app.routers import notifications as notifications_router
 from app.routers import notices as notices_router
@@ -361,6 +362,7 @@ app.include_router(unibox_router.router, dependencies=_auth_deps)
 # validates its own shared token — see gmail_push_webhook.
 app.include_router(unibox_router.public_router)
 app.include_router(smtp_router.router, dependencies=_auth_deps)
+app.include_router(http_email_router.router, dependencies=_auth_deps)
 app.include_router(tracking_router.router)
 app.include_router(beacon_ingest_router.router)
 app.include_router(notifications_router.router, dependencies=_auth_deps)

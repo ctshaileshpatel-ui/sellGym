@@ -96,6 +96,7 @@ class APIKey(Base):
 class Inbox(Base):
     __tablename__ = "inbox"
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     display_name = Column(String(255), default="")
     max_emails_per_day = Column(Integer, default=50, nullable=False)
@@ -133,6 +134,7 @@ class Inbox(Base):
     smtp_account = relationship("SmtpAccount", back_populates="inbox", uselist=False, cascade="all, delete-orphan")
     smtp_sync_state = relationship("SmtpSyncState", uselist=False, cascade="all, delete-orphan")
     smtp_threads = relationship("SmtpThread", back_populates="inbox", cascade="all, delete-orphan")
+    http_email_account = relationship("HttpEmailAccount", back_populates="inbox", uselist=False, cascade="all, delete-orphan")
 
 
 class BackgroundJob(Base):
@@ -220,6 +222,7 @@ class QueueIncident(Base):
 class Lead(Base):
     __tablename__ = "lead"
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     email = Column(String(255), nullable=False, index=True)
     name = Column(String(255), default="")
     custom_data = Column(JSON, default=dict)  # e.g. {"company": "...", "title": "..."}
@@ -248,6 +251,7 @@ class Lead(Base):
 class Campaign(Base):
     __tablename__ = "campaign"
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     public_id = Column(String(16), unique=True, nullable=False, index=True, default=_make_public_id)
     name = Column(String(255), nullable=False)
     paused = Column(Boolean, default=False)  # If True, skip sending from this campaign
@@ -939,6 +943,23 @@ class SmtpMessage(Base):
     thread = relationship("SmtpThread", back_populates="messages")
 
 
+class HttpEmailAccount(Base):
+    """Stores per-inbox HTTP Email API credentials (Resend, Brevo, SendGrid)."""
+    __tablename__ = "http_email_account"
+    id = Column(Integer, primary_key=True, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="CASCADE"), nullable=False, unique=True)
+    provider_type = Column(String(32), nullable=False, default="resend")  # resend | brevo | sendgrid
+    api_key = Column(EncryptedText, nullable=False, default="")
+    last_tested_at = Column(DateTime, nullable=True)
+    last_test_ok = Column(Boolean, default=False, nullable=False)
+    last_test_error = Column(Text, default="")
+    last_send_error = Column(Text, default="")
+    last_send_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    inbox = relationship("Inbox", back_populates="http_email_account")
+
+
 class Webhook(Base):
     """User-defined outbound webhook endpoints.
 
@@ -948,6 +969,7 @@ class Webhook(Base):
     """
     __tablename__ = "webhook"
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     url = Column(String(1024), nullable=False)
     secret = Column(String(512), default="")  # Bearer token for authentication
     events = Column(JSON, default=list)  # e.g. ["email.sent", "email.opened"]

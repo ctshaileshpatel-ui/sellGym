@@ -1,4 +1,8 @@
 import './style.css';
+import { inject } from '@vercel/analytics';
+
+// Initialize Vercel Web Analytics
+inject();
 
 // 1. Mobile Navigation Drawer
 const mobileMenuBtn = document.getElementById('mobile-menu-btn');

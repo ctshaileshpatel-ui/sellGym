@@ -8,12 +8,13 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.auth import ensure_owner, get_current_user, owner_clause
 from app.campaign_lead_status import LEAD_INTERESTS, normalize_enrollment_status
 from app.database import get_db
 from app.lead_inbox_resolution import from_inbox_email_by_lead_campaign
@@ -29,6 +30,7 @@ from app.models import (
     Notification,
     Office365Message,
     QueueSlot,
+    User,
 )
 from app.schemas import (
     LeadBulkDeleteRequest,
@@ -47,7 +49,26 @@ from app.schemas import (
 
 log = logging.getLogger("quickly.routes")
 
-router = APIRouter(prefix="/api/leads", tags=["leads"])
+async def _verify_lead_path_owner(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    raw_lid = request.path_params.get("lead_id")
+    if raw_lid is not None:
+        try:
+            lid = int(raw_lid)
+        except (TypeError, ValueError):
+            return
+        res = await db.execute(select(Lead).where(Lead.id == lid))
+        ensure_owner(res.scalar_one_or_none(), user, "Lead not found")
+
+
+router = APIRouter(
+    prefix="/api/leads",
+    tags=["leads"],
+    dependencies=[Depends(_verify_lead_path_owner)],
+)
 
 
 async def _engagement_pair_sets(
@@ -202,9 +223,12 @@ def _lead_filter_conditions(
     status: str | None,
     bad_only: bool,
     interest: str | None,
+    user: User | None = None,
 ) -> list:
     """Predicates for one lead-list selection, shared by reads and bulk writes."""
     conds = []
+    if user is not None:
+        conds.append(owner_clause(Lead, user))
     if bad_only:
         bounced_enrollment = exists(
             select(1).select_from(CampaignLead).where(
@@ -278,8 +302,9 @@ def _build_leads_stmt(
     status: str | None,
     bad_only: bool,
     interest: str | None,
+    user: User | None = None,
 ):
-    conds = _lead_filter_conditions(q=q, status=status, bad_only=bad_only, interest=interest)
+    conds = _lead_filter_conditions(q=q, status=status, bad_only=bad_only, interest=interest, user=user)
     return _lead_query_with_campaigns().where(*conds).order_by(Lead.id.desc())
 
 
@@ -656,6 +681,7 @@ async def list_leads(
     ),
     q: str | None = Query(None, description="Search email or name (substring)"),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Leads matching the filters.
 
@@ -664,7 +690,7 @@ async def list_leads(
     ``limit``: bounded list rows without those fields.
     """
     intr = _optional_interest_for_stmt(interest)
-    stmt = _build_leads_stmt(q=q, status=status, bad_only=bad_only, interest=intr)
+    stmt = _build_leads_stmt(q=q, status=status, bad_only=bad_only, interest=intr, user=user)
     lean = fields == "lean" or limit is not None
     if lean:
         stmt = stmt.limit(MAX_UNPAGED_LEADS if limit is None else min(max(1, limit), MAX_UNPAGED_LEADS))
@@ -695,7 +721,7 @@ async def list_leads(
 
 
 
-def _selection_subquery(body: LeadSelectionRequest):
+def _selection_subquery(body: LeadSelectionRequest, user: User | None = None):
     """``SELECT lead.id`` for a bulk selection, without materialising it in Python."""
     if body.all_selected:
         f = body.filters
@@ -705,6 +731,7 @@ def _selection_subquery(body: LeadSelectionRequest):
                 status=f.status,
                 bad_only=f.bad_only,
                 interest=_optional_interest_for_stmt(f.interest),
+                user=user,
             )
         )
         if body.excluded_ids:
@@ -716,7 +743,7 @@ def _selection_subquery(body: LeadSelectionRequest):
 DELETE_BATCH = 1000
 
 
-async def _iter_selected_lead_batches(db: AsyncSession, body: LeadSelectionRequest):
+async def _iter_selected_lead_batches(db: AsyncSession, body: LeadSelectionRequest, user: User | None = None):
     """Yield the selection in keyset batches so deletes stay bounded.
 
     Deleting campaign leads can change a filter that reads them (for example
@@ -726,6 +753,11 @@ async def _iter_selected_lead_batches(db: AsyncSession, body: LeadSelectionReque
     """
     if not body.all_selected:
         ids = list(dict.fromkeys(body.lead_ids))
+        if user is not None and ids:
+            owned_rows = await db.execute(
+                select(Lead.id).where(Lead.id.in_(ids), owner_clause(Lead, user))
+            )
+            ids = [int(x) for x in owned_rows.scalars().all()]
         for start in range(0, len(ids), DELETE_BATCH):
             yield ids[start : start + DELETE_BATCH]
         return
@@ -736,6 +768,7 @@ async def _iter_selected_lead_batches(db: AsyncSession, body: LeadSelectionReque
         status=f.status,
         bad_only=f.bad_only,
         interest=_optional_interest_for_stmt(f.interest),
+        user=user,
     )
     cursor: int | None = None
     while True:
@@ -762,9 +795,10 @@ async def list_leads_page(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     intr = _optional_interest_for_stmt(interest)
-    base_stmt = _build_leads_stmt(q=q, status=status, bad_only=bad_only, interest=intr)
+    base_stmt = _build_leads_stmt(q=q, status=status, bad_only=bad_only, interest=intr, user=user)
 
     count_stmt = select(func.count()).select_from(
         base_stmt.order_by(None).subquery()
@@ -836,10 +870,11 @@ async def export_leads_csv(
     ),
     q: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Stream a CSV of the current selection; memory stays at one batch."""
     intr = _optional_interest_for_stmt(interest)
-    conds = _lead_filter_conditions(q=q, status=status, bad_only=bad_only, interest=intr)
+    conds = _lead_filter_conditions(q=q, status=status, bad_only=bad_only, interest=intr, user=user)
     sorted_custom = await _collect_custom_keys(db, conds)
     header = [
         "id",
@@ -927,9 +962,10 @@ async def bulk_delete_leads_selection(
     body: LeadSelectionRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     deleted = 0
-    async for batch in _iter_selected_lead_batches(db, body):
+    async for batch in _iter_selected_lead_batches(db, body, user=user):
         deleted += await _delete_lead_batch(db, batch)
 
     if deleted:
@@ -965,10 +1001,18 @@ async def bulk_delete_leads(
     body: LeadBulkDeleteRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     if not body.lead_ids:
         return {"ok": True, "deleted": 0}
-    ids = list(dict.fromkeys(body.lead_ids))
+    raw_ids = list(dict.fromkeys(body.lead_ids))
+    ids = list(
+        (
+            await db.execute(
+                select(Lead.id).where(Lead.id.in_(raw_ids), owner_clause(Lead, user))
+            )
+        ).scalars().all()
+    )
     deleted = 0
     for start in range(0, len(ids), DELETE_BATCH):
         deleted += await _delete_lead_batch(db, ids[start : start + DELETE_BATCH])
@@ -987,6 +1031,7 @@ async def bulk_update_lead_status(
     body: LeadBulkStatusRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     target = normalize_enrollment_status(body.enrollment_status)
     updated = 0
@@ -996,7 +1041,8 @@ async def bulk_update_lead_status(
                 all_selected=True,
                 excluded_ids=body.excluded_ids,
                 filters=body.filters,
-            )
+            ),
+            user=user,
         )
         result = await db.execute(
             update(CampaignLead)
@@ -1008,7 +1054,14 @@ async def bulk_update_lead_status(
         )
         updated = result.rowcount or 0
     else:
-        ids = list(dict.fromkeys(body.lead_ids))
+        raw_ids = list(dict.fromkeys(body.lead_ids))
+        ids = list(
+            (
+                await db.execute(
+                    select(Lead.id).where(Lead.id.in_(raw_ids), owner_clause(Lead, user))
+                )
+            ).scalars().all()
+        )
         for start in range(0, len(ids), DELETE_BATCH):
             chunk = ids[start : start + DELETE_BATCH]
             result = await db.execute(
@@ -1033,6 +1086,7 @@ async def bulk_recover_leads(
     body: LeadBulkRecoverRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Recover many leads: one verification batch or one queue recalculation."""
     if not body.items:
@@ -1053,7 +1107,7 @@ async def bulk_recover_leads(
     for item in body.items:
         lead_id = item.lead_id
         res = await db.execute(
-            _lead_query_with_campaigns().where(Lead.id == lead_id),
+            _lead_query_with_campaigns().where(Lead.id == lead_id, owner_clause(Lead, user)),
         )
         lead = res.scalar_one_or_none()
         if not lead:

@@ -154,6 +154,23 @@ export default function Login() {
   const [regConfirm, setRegConfirm] = useState('');
   const [registerBusy, setRegisterBusy] = useState(false);
   const [registerError, setRegisterError] = useState('');
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [authTab, setAuthTab] = useState('signin'); // 'signin' | 'signup'
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/signup-status')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!cancelled && d && typeof d.signup_enabled === 'boolean') {
+          setSignupEnabled(d.signup_enabled);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setupComplete]);
 
   const isFirstUser = setupComplete === false;
   const setupCodeValue = setupCode.trim();
@@ -283,6 +300,39 @@ export default function Login() {
       setLoginError('Could not sign in. Check your connection and try again.');
     } finally {
       setLoginBusy(false);
+    }
+  };
+
+  const handlePublicSignUp = async (e) => {
+    e.preventDefault();
+    if (registerBusy) return;
+    setRegisterError('');
+    if (!regEmail.trim() || !regUsername.trim() || !regPassword) {
+      setRegisterError('Complete all fields.');
+      return;
+    }
+    if (regPassword !== regConfirm) {
+      setRegisterError('Passwords do not match.');
+      return;
+    }
+    setRegisterBusy(true);
+    try {
+      const { res, data, text } = await postJson('/api/auth/signup', {
+        email: regEmail.trim(),
+        username: regUsername.trim(),
+        password: regPassword,
+      });
+      if (!res.ok || !data?.access_token) {
+        setRegisterError(parseDetailMessage(text) || 'Could not create account.');
+        return;
+      }
+      setAccessToken(data.access_token);
+      await checkSetup();
+      window.location.assign('/');
+    } catch {
+      setRegisterError('Could not create account. Check your connection and try again.');
+    } finally {
+      setRegisterBusy(false);
     }
   };
 
@@ -720,6 +770,95 @@ export default function Login() {
           </div>
         ) : (
           <div className="mt-8 space-y-4">
+            {signupEnabled && (
+              <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => { setAuthTab('signin'); setRegisterError(''); setLoginError(''); }}
+                  className={`rounded-lg py-2 transition-all ${authTab === 'signin' ? 'bg-white text-[#062056] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setAuthTab('signup'); setRegisterError(''); setLoginError(''); }}
+                  className={`rounded-lg py-2 transition-all ${authTab === 'signup' ? 'bg-white text-[#062056] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                >
+                  Create Free Account
+                </button>
+              </div>
+            )}
+
+            {signupEnabled && authTab === 'signup' ? (
+              <form className="space-y-3" onSubmit={handlePublicSignUp} noValidate>
+                <div className="space-y-1 text-left">
+                  <label htmlFor="signup-email" className="block text-sm font-medium text-gray-700">
+                    Work email
+                  </label>
+                  <input
+                    id="signup-email"
+                    type="email"
+                    value={regEmail}
+                    onChange={e => setRegEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className={INPUT_CLASS}
+                    autoComplete="email"
+                    disabled={registerBusy}
+                  />
+                </div>
+                <div className="space-y-1 text-left">
+                  <label htmlFor="signup-username" className="block text-sm font-medium text-gray-700">
+                    Username
+                  </label>
+                  <input
+                    id="signup-username"
+                    type="text"
+                    value={regUsername}
+                    onChange={e => setRegUsername(e.target.value)}
+                    placeholder="yourname"
+                    className={INPUT_CLASS}
+                    autoComplete="username"
+                    disabled={registerBusy}
+                  />
+                </div>
+                <div className="space-y-1 text-left">
+                  <label htmlFor="signup-password" className="block text-sm font-medium text-gray-700">
+                    Password (8+ chars, upper, lower &amp; number)
+                  </label>
+                  <input
+                    id="signup-password"
+                    type="password"
+                    value={regPassword}
+                    onChange={e => setRegPassword(e.target.value)}
+                    className={INPUT_CLASS}
+                    autoComplete="new-password"
+                    disabled={registerBusy}
+                  />
+                </div>
+                <div className="space-y-1 text-left">
+                  <label htmlFor="signup-confirm" className="block text-sm font-medium text-gray-700">
+                    Confirm password
+                  </label>
+                  <input
+                    id="signup-confirm"
+                    type="password"
+                    value={regConfirm}
+                    onChange={e => setRegConfirm(e.target.value)}
+                    className={INPUT_CLASS}
+                    autoComplete="new-password"
+                    disabled={registerBusy}
+                  />
+                </div>
+                {registerError && <p className="text-sm text-red-600" role="alert">{registerError}</p>}
+                <button
+                  type="submit"
+                  disabled={registerBusy}
+                  className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-[#062056] bg-[#84F500] hover:bg-[#75da00] transition-colors disabled:opacity-50 shadow-sm"
+                >
+                  {registerBusy ? 'Creating workspace…' : 'Create Workspace Free'}
+                </button>
+              </form>
+            ) : (
             <form className="space-y-3" onSubmit={handleSignIn} noValidate>
               <div className="space-y-1 text-left">
                 <label htmlFor="login-username" className="block text-sm font-medium text-gray-700">
@@ -758,6 +897,7 @@ export default function Login() {
                 {loginBusy ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
+            )}
 
             <OAuthButtons
               isFirstUser={isFirstUser}

@@ -9,7 +9,7 @@ import csv
 import io
 import json
 import logging
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from datetime import date
 from typing import Annotated, List, Literal
 
+from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import get_db
 from app.email_html import normalize_email_html
 from app.models import (
@@ -34,6 +35,7 @@ from app.models import (
     CampaignInbox,
     LeadReply,
     CustomEmailOverride,
+    User,
 )
 from app.campaign_lead_status import (
     ENROLLMENT_STATUSES,
@@ -87,7 +89,26 @@ _CAMPAIGN_LEADS_CSV_BUILTIN = (
     "replied",
 )
 
-router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
+async def _verify_campaign_path_owner(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    raw_cid = request.path_params.get("campaign_id")
+    if raw_cid is not None:
+        try:
+            cid = int(raw_cid)
+        except (TypeError, ValueError):
+            return
+        res = await db.execute(select(Campaign).where(Campaign.id == cid))
+        ensure_owner(res.scalar_one_or_none(), user, "Campaign not found")
+
+
+router = APIRouter(
+    prefix="/api/campaigns",
+    tags=["campaigns"],
+    dependencies=[Depends(_verify_campaign_path_owner)],
+)
 
 
 def _campaign_to_response(
@@ -286,6 +307,7 @@ async def list_campaigns(
     search: Annotated[str | None, Query(max_length=200)] = None,
     sort: Annotated[Literal["priority", "name", "created"], Query()] = "priority",
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Campaigns with the same stats the list view shows.
 
@@ -293,7 +315,7 @@ async def list_campaigns(
     With either: ``{items, total, page, page_size}``, where ``sort`` and
     ``page_size`` bound the payload and query count.
     """
-    filters = []
+    filters = [owner_clause(Campaign, user)]
     if search and search.strip():
         filters.append(Campaign.name.ilike(name_search_pattern(search), escape="\\"))
 
@@ -343,13 +365,16 @@ async def campaign_options(
     search: Annotated[str | None, Query(max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Lightweight campaign list for dropdowns and pickers.
 
     Returns just id/name/paused/priority so it can stay bounded: callers pass a
     search term for anything beyond ``limit`` rows.
     """
-    stmt = select(Campaign.id, Campaign.name, Campaign.paused, Campaign.priority)
+    stmt = select(Campaign.id, Campaign.name, Campaign.paused, Campaign.priority).where(
+        owner_clause(Campaign, user)
+    )
     if search and search.strip():
         stmt = stmt.where(Campaign.name.ilike(name_search_pattern(search), escape="\\"))
     rows = (
@@ -365,7 +390,10 @@ async def campaign_options(
 # ask for confirmation when there are active leads that would be
 # re-scheduled by a strategy switch.
 @router.get("/has-leads")
-async def campaigns_have_leads(db: AsyncSession = Depends(get_db)):
+async def campaigns_have_leads(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Return whether any campaign currently contains enrolled leads.
 
     The frontend periodically calls this when the scheduling strategy is
@@ -373,16 +401,32 @@ async def campaigns_have_leads(db: AsyncSession = Depends(get_db)):
     potentially expensive global recalculation.
     """
     # counting rows is cheaper than loading objects
-    result = await db.execute(select(func.count(CampaignLead.id)))
+    result = await db.execute(
+        select(func.count(CampaignLead.id))
+        .join(Campaign, Campaign.id == CampaignLead.campaign_id)
+        .where(owner_clause(Campaign, user))
+    )
     count = result.scalar() or 0
     return {"has_leads": bool(count)}
 
 
 @router.post("", response_model=CampaignResponse)
-async def create_campaign(data: CampaignCreate, db: AsyncSession = Depends(get_db)):
-    # if not data.inbox_ids:
-    #     raise HTTPException(400, "At least one inbox required")
+async def create_campaign(
+    data: CampaignCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if data.inbox_ids:
+        owned_cnt = await db.scalar(
+            select(func.count(Inbox.id)).where(
+                Inbox.id.in_(data.inbox_ids),
+                owner_clause(Inbox, user),
+            )
+        )
+        if int(owned_cnt or 0) != len(set(data.inbox_ids)):
+            raise HTTPException(404, "One or more inboxes not found")
     campaign = Campaign(
+        owner_id=user.id,
         name=data.name,
         sending_days=data.sending_days,
         sending_hours_start=data.sending_hours_start,
@@ -423,6 +467,7 @@ async def reorder_campaigns(
     data: CampaignReorder,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Set the priority order of campaigns used by the priority-based scheduling strategy.
 
@@ -433,7 +478,7 @@ async def reorder_campaigns(
         raise HTTPException(400, "campaign_ids must not be empty")
 
     result = await db.execute(
-        select(Campaign).where(Campaign.id.in_(data.campaign_ids))
+        select(Campaign).where(Campaign.id.in_(data.campaign_ids), owner_clause(Campaign, user))
     )
     campaigns_by_id = {c.id: c for c in result.scalars().all()}
 
@@ -583,6 +628,7 @@ async def update_campaign(
     data: CampaignUpdate,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     result = await db.execute(select(Campaign).where(Campaign.id == campaign_id))
     campaign = result.scalar_one_or_none()
@@ -592,8 +638,15 @@ async def update_campaign(
     if data.name is not None:
         campaign.name = data.name
     if data.inbox_ids is not None:
-        # if not data.inbox_ids:
-        #     raise HTTPException(400, "At least one inbox required")
+        if data.inbox_ids:
+            owned_cnt = await db.scalar(
+                select(func.count(Inbox.id)).where(
+                    Inbox.id.in_(data.inbox_ids),
+                    owner_clause(Inbox, user),
+                )
+            )
+            if int(owned_cnt or 0) != len(set(data.inbox_ids)):
+                raise HTTPException(404, "One or more inboxes not found")
         await db.execute(delete(CampaignInbox).where(CampaignInbox.campaign_id == campaign_id))
         await db.flush()
         for pos, inbox_id in enumerate(data.inbox_ids):
@@ -725,6 +778,7 @@ async def duplicate_campaign(campaign_id: int, db: AsyncSession = Depends(get_db
     
     # Create new campaign
     new_campaign = Campaign(
+        owner_id=original.owner_id,
         name=f"{original.name} (Copy)",
         sending_days=original.sending_days,
         sending_hours_start=original.sending_hours_start,
@@ -2040,12 +2094,19 @@ async def send_test_email(
     # returns SendFailure — "No SMTP credentials provided" — and the
     # test email can never be sent from an SMTP inbox)
     smtp_account = None
+    http_email_account = None
     if provider == "smtp":
         from app.models import SmtpAccount
         sa_result = await db.execute(
             select(SmtpAccount).where(SmtpAccount.inbox_id == inbox.id)
         )
         smtp_account = sa_result.scalar_one_or_none()
+    elif provider == "http_api":
+        from app.models import HttpEmailAccount
+        ha_result = await db.execute(
+            select(HttpEmailAccount).where(HttpEmailAccount.inbox_id == inbox.id)
+        )
+        http_email_account = ha_result.scalar_one_or_none()
 
     from app.sender import send_email
 
@@ -2062,6 +2123,7 @@ async def send_test_email(
             gmail_account=gmail_account,
             office365_account=office365_account,
             smtp_account=smtp_account,
+            http_email_account=http_email_account,
         ),
     )
 
@@ -2690,6 +2752,7 @@ async def bulk_add_leads_to_campaign(
     verify_emails: bool = False,
     confirm_only: bool = False,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """
     Add one or more leads to a campaign.
@@ -2775,11 +2838,20 @@ async def bulk_add_leads_to_campaign(
             continue
 
         try:
-            # Find or create lead by email
-            lead_result = await db.execute(select(Lead).where(Lead.email == email))
-            lead = lead_result.scalar_one_or_none()
+            # Find or create lead by email scoped to tenant owner
+            lead_owner_id = campaign_obj.owner_id if campaign_obj.owner_id is not None else user.id
+            lead_owner_filter = (
+                (Lead.owner_id == lead_owner_id) | (Lead.owner_id.is_(None))
+                if user.role == "admin"
+                else (Lead.owner_id == user.id)
+            )
+            lead_result = await db.execute(
+                select(Lead).where(Lead.email == email, lead_owner_filter)
+            )
+            lead = lead_result.scalars().first()
             if not lead:
                 lead = Lead(
+                    owner_id=lead_owner_id,
                     email=email,
                     name=entry.name or "",
                     custom_data=entry.custom_data or {},

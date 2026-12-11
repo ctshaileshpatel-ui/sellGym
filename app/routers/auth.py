@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import secrets
 import shutil
 import tempfile
@@ -211,6 +212,17 @@ async def setup_status(db: AsyncSession = Depends(get_db)):
             ),
         },
     }
+
+
+def _public_signup_enabled() -> bool:
+    return os.getenv("SELLGYM_PUBLIC_SIGNUP", "true").strip().lower() in ("true", "1", "yes", "on")
+
+
+@router.get("/signup-status")
+async def signup_status(db: AsyncSession = Depends(get_db)):
+    """Report whether public SaaS self-signup is currently open."""
+    done = await is_setup_complete(db)
+    return {"signup_enabled": bool(done and _public_signup_enabled())}
 
 
 class SetupCodeVerifyRequest(BaseModel):
@@ -460,6 +472,77 @@ async def register(
     return user
 
 
+def _issue_session_cookies(response: Response, user: User) -> TokenResponse:
+    """Create JWT tokens and attach httpOnly auth cookies on *response*."""
+    access_token = create_access_token(user.id, user.role)
+    refresh_token = create_refresh_token(user.id, user.role)
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=7 * 24 * 60 * 60,
+        path="/api/auth",
+    )
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        path="/",
+    )
+    return TokenResponse(access_token=access_token)
+
+
+@router.post("/signup", response_model=TokenResponse, status_code=201)
+async def signup(
+    data: RegisterRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Self-serve SaaS tenant signup creating an isolated regular workspace user."""
+    if not await is_setup_complete(db):
+        raise HTTPException(status_code=403, detail="Initial admin setup must be completed first.")
+    if not _public_signup_enabled():
+        raise HTTPException(status_code=403, detail="Public signup is disabled on this server.")
+
+    client_ip = client_ip_from_request(request)
+    retry_after = check_register(client_ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=REGISTER_RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    existing = await db.execute(
+        select(User).where(
+            (func.lower(User.username) == data.username.lower())
+            | (func.lower(User.email) == data.email.lower())
+        )
+    )
+    if existing.scalar_one_or_none():
+        record_register_failure(client_ip)
+        raise HTTPException(status_code=409, detail="Username or email already taken")
+
+    user = User(
+        username=data.username.lower(),
+        email=data.email.lower(),
+        password_hash=hash_password(data.password),
+        role="user",
+        is_active=True,
+    )
+    db.add(user)
+    await db.flush()
+    clear_register(client_ip)
+    log.info("New SaaS workspace user signed up: %s", user.username)
+    return _issue_session_cookies(response, user)
+
+
 @router.post("/login", response_model=TokenResponse)
 async def login(
     data: LoginRequest,
@@ -502,33 +585,7 @@ async def login(
 
     clear_login(client_ip, identifier)
 
-    access_token = create_access_token(user.id, user.role)
-    refresh_token = create_refresh_token(user.id, user.role)
-
-    # Set httpOnly cookie for the refresh token scoped to the auth prefix
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        max_age=7 * 24 * 60 * 60,  # 7 days
-        path="/api/auth",
-    )
-    # Also set the access token as an httpOnly cookie so logged-in browsers
-    # can reach API endpoints and top-level OAuth redirects (e.g. /oauth/google/authorize)
-    # without needing a custom Authorization header. Path must be "/" so /oauth/* receives it.
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        path="/",
-    )
-
-    return TokenResponse(access_token=access_token)
+    return _issue_session_cookies(response, user)
 
 
 @router.post("/refresh", response_model=TokenResponse)

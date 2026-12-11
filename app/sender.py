@@ -38,7 +38,7 @@ except Exception:  # pragma: no cover - optional dependency
 
 from app.settings_manager import settings
 from app import time as time_provider
-from app.models import GmailAccount, Office365Account, SmtpAccount
+from app.models import GmailAccount, Office365Account, SmtpAccount, HttpEmailAccount
 from app.routers.gmail_oauth import refresh_access_token  # needed for token refresh when sending via gmail
 from app.routers.office365_oauth import refresh_access_token as refresh_office365_token
 
@@ -880,6 +880,7 @@ def send_email(
     conversation_id: Optional[str] = None,
     reply_graph_message_id: Optional[str] = None,
     smtp_account: Optional[SmtpAccount] = None,
+    http_email_account: Optional[HttpEmailAccount] = None,
 ) -> Optional[SendResult | SendFailure]:
     """Send one email via Gmail API or Microsoft Graph API.
 
@@ -912,6 +913,24 @@ def send_email(
         return SendResult(
             message_id=fake_id,
             thread_id=thread_id or conversation_id or "fake-thread",
+        )
+
+    if provider == "http_api":
+        if not http_email_account:
+            log.error("send_email: no HTTP Email API credentials for %s", _mask_email(from_email))
+            return SendFailure(error_type="auth_failed", message="No HTTP Email API credentials provided")
+        return _send_via_http_api(
+            to_email=to_email,
+            subject=subject,
+            body=body,
+            from_email=from_email,
+            from_name=from_name,
+            reply_to_msg_id=reply_to_msg_id,
+            references=references,
+            is_html=is_html,
+            http_email_account=http_email_account,
+            list_unsubscribe_url=list_unsubscribe_url,
+            list_unsubscribe_one_click=list_unsubscribe_one_click,
         )
 
     if provider == "smtp":
@@ -1489,3 +1508,109 @@ def _fetch_sent_message_ids(
     except Exception as e:
         log.warning("Failed to fetch sent message IDs from Office 365: %s", e)
     return None
+
+
+# ---- HTTP Email API sending (Resend, Brevo, SendGrid over HTTPS port 443) ----
+
+def _send_via_http_api(
+    to_email: str,
+    subject: str,
+    body: str,
+    from_email: str,
+    from_name: str = "",
+    reply_to_msg_id: Optional[str] = None,
+    references: Optional[str] = None,
+    is_html: bool = False,
+    http_email_account: HttpEmailAccount | None = None,
+    list_unsubscribe_url: Optional[str] = None,
+    list_unsubscribe_one_click: bool = True,
+) -> Optional[SendResult | SendFailure]:
+    """Send one email via HTTPS API (Resend, Brevo, or SendGrid)."""
+    import httpx
+
+    if not http_email_account or not (http_email_account.api_key or "").strip():
+        return SendFailure(error_type="auth_failed", message="HTTP Email API key is missing")
+
+    provider_type = (http_email_account.provider_type or "resend").strip().lower()
+    api_key = http_email_account.api_key.strip()
+    domain = from_email.split("@")[-1] if "@" in from_email else "localhost"
+    message_id = make_msgid(domain=domain)
+
+    headers_dict: Dict[str, str] = {"Message-ID": message_id}
+    if reply_to_msg_id:
+        headers_dict["In-Reply-To"] = reply_to_msg_id
+    if references:
+        headers_dict["References"] = references
+    elif reply_to_msg_id:
+        headers_dict["References"] = reply_to_msg_id
+    if list_unsubscribe_url:
+        headers_dict["List-Unsubscribe"] = f"<{list_unsubscribe_url}>"
+        if list_unsubscribe_one_click:
+            headers_dict["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+
+    formatted_from = f"{from_name.strip()} <{from_email}>" if (from_name or "").strip() else from_email
+
+    try:
+        if provider_type == "brevo":
+            url = "https://api.brevo.com/v3/smtp/email"
+            req_headers = {"api-key": api_key, "Content-Type": "application/json", "Accept": "application/json"}
+            payload: Dict[str, Any] = {
+                "sender": {"email": from_email, **({"name": from_name.strip()} if (from_name or "").strip() else {})},
+                "to": [{"email": to_email}],
+                "subject": subject,
+                "headers": headers_dict,
+            }
+            if is_html:
+                payload["htmlContent"] = body
+            else:
+                payload["textContent"] = body
+        elif provider_type == "sendgrid":
+            url = "https://api.sendgrid.com/v3/mail/send"
+            req_headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            payload = {
+                "personalizations": [{"to": [{"email": to_email}]}],
+                "from": {"email": from_email, **({"name": from_name.strip()} if (from_name or "").strip() else {})},
+                "subject": subject,
+                "content": [{"type": "text/html" if is_html else "text/plain", "value": body}],
+                "headers": headers_dict,
+            }
+        else:
+            # Default: Resend
+            url = "https://api.resend.com/emails"
+            req_headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            payload = {
+                "from": formatted_from,
+                "to": [to_email],
+                "subject": subject,
+                "headers": headers_dict,
+            }
+            if is_html:
+                payload["html"] = body
+            else:
+                payload["text"] = body
+
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(url, json=payload, headers=req_headers)
+
+        if 200 <= resp.status_code < 300:
+            http_email_account.last_send_error = ""
+            http_email_account.last_send_at = time_provider.utcnow()
+            log.info("HTTP Email API (%s): sent to=%s msg_id=%s", provider_type, _mask_email(to_email), message_id)
+            return SendResult(message_id=message_id)
+
+        err_text = resp.text[:300]
+        http_email_account.last_send_error = f"HTTP {resp.status_code}: {err_text}"
+        http_email_account.last_send_at = time_provider.utcnow()
+        log.error("HTTP Email API (%s) error %s: %s", provider_type, resp.status_code, err_text)
+
+        if resp.status_code in (401, 403):
+            return SendFailure(error_type="auth_failed", message=f"HTTP {resp.status_code}: {err_text}")
+        if resp.status_code in (400, 422):
+            return SendFailure(error_type="bounce", message=f"HTTP {resp.status_code}: {err_text}")
+        # 429 or 5xx: transient, allow retry
+        return None
+    except Exception as exc:
+        http_email_account.last_send_error = str(exc)[:300]
+        http_email_account.last_send_at = time_provider.utcnow()
+        log.error("HTTP Email API (%s) exception: %s", provider_type, exc)
+        return None

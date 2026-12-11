@@ -696,6 +696,15 @@ export default function Inboxes() {
   const [addSmtpSendTestBusy, setAddSmtpSendTestBusy] = useState(false);
   const [addSmtpSendTestMsg, setAddSmtpSendTestMsg] = useState(null);
   const [addSmtpShowSendTest, setAddSmtpShowSendTest] = useState(false);
+  // HTTP Email API state (Resend / Brevo / SendGrid)
+  const initialHttpApiForm = { provider_type: 'resend', api_key: '' };
+  const [httpApiForm, setHttpApiForm] = useState(initialHttpApiForm);
+  const [editingHttpApi, setEditingHttpApi] = useState(null);
+  const [httpTestBusy, setHttpTestBusy] = useState(false);
+  const [httpTestMsg, setHttpTestMsg] = useState(null);
+  const [httpSendTestTo, setHttpSendTestTo] = useState('');
+  const [httpSendTestBusy, setHttpSendTestBusy] = useState(false);
+  const [httpSendTestMsg, setHttpSendTestMsg] = useState(null);
   const [oauthConfigured, setOauthConfigured] = useState(false);
   const [redirectUri, setRedirectUri] = useState('');
   const [o365Configured, setO365Configured] = useState(false);
@@ -888,6 +897,9 @@ export default function Inboxes() {
     if (form.provider === 'smtp') {
       return form.email.trim() !== '' && smtpForm.smtp_host.trim() !== '';
     }
+    if (form.provider === 'http_api') {
+      return form.email.trim() !== '' && httpApiForm.api_key.trim() !== '';
+    }
     return form.email.trim() !== '';
   };
 
@@ -972,6 +984,39 @@ export default function Inboxes() {
       window.location.href = '/oauth/office365/authorize?' + params;
       return;
     }
+    if (form.provider === 'http_api') {
+      if (!form.email.trim() || !httpApiForm.api_key.trim()) {
+        setMessage({ type: 'error', text: 'Sender email address and API key are required.' });
+        return;
+      }
+      const addDomain = addTrackingMode === 'dns' ? form.tracking_domain.trim() : '';
+      if (addDomain && !addDomainVerified) {
+        setMessage({ type: 'error', text: 'Please verify the DNS tracking domain before saving.' });
+        return;
+      }
+      try {
+        const created = await api.post('/inboxes', { ...form, tracking_domain: addDomain || null });
+        await api.put(`/http-email/inboxes/${created.id}`, {
+          provider_type: httpApiForm.provider_type,
+          api_key: httpApiForm.api_key.trim(),
+        });
+        const testRes = await api.post(`/http-email/inboxes/${created.id}/test`, {});
+        setMessage(
+          testRes.ok
+            ? { type: 'success', text: `HTTP Email API inbox (${httpApiForm.provider_type}) verified and added!` }
+            : { type: 'error', text: `Inbox saved, but API key check failed: ${testRes.error || 'check key'}` },
+        );
+        setForm(initialForm);
+        setHttpApiForm(initialHttpApiForm);
+        setAddTrackingMode('app');
+        setAddDomainVerified(false);
+        load();
+        setShowAdd(false);
+      } catch (e2) {
+        setMessage({ type: 'error', text: e2.message });
+      }
+      return;
+    }
     if (form.provider === 'smtp') {
       if (!form.email.trim()) {
         setMessage({ type: 'error', text: 'Email address is required for SMTP inboxes.' });
@@ -1023,6 +1068,14 @@ export default function Inboxes() {
     setSmtpDiagnose(null);
     setSmtpSendTestMsg(null);
     setSmtpShowSendTest(false);
+    setEditingHttpApi(null);
+    setHttpTestMsg(null);
+    setHttpSendTestMsg(null);
+    if (inbox.provider === 'http_api') {
+      api.get(`/http-email/inboxes/${inbox.id}`)
+        .then((d) => setEditingHttpApi({ provider_type: d.provider_type || 'resend', api_key: '', _meta: d }))
+        .catch(() => setEditingHttpApi({ provider_type: 'resend', api_key: '', _meta: null }));
+    }
     if (inbox.provider === 'smtp') {
       api.get(`/smtp/inboxes/${inbox.id}`)
         .then((d) => setEditingSmtp({
@@ -1064,6 +1117,9 @@ export default function Inboxes() {
     setSmtpDiagnose(null);
     setSmtpSendTestMsg(null);
     setSmtpShowSendTest(false);
+    setEditingHttpApi(null);
+    setHttpTestMsg(null);
+    setHttpSendTestMsg(null);
   };
   const tryCloseEdit = () => {
     if (editDirty) {
@@ -1148,6 +1204,13 @@ export default function Inboxes() {
           ...payload, smtp_port: +payload.smtp_port, imap_port: +payload.imap_port,
         });
         setEditingSmtp((prev) => ({ ...prev, smtp_password: '', imap_password: '', _meta: saved }));
+      }
+      if (editing.provider === 'http_api' && editingHttpApi) {
+        const saved = await api.put(`/http-email/inboxes/${editing.id}`, {
+          provider_type: editingHttpApi.provider_type,
+          api_key: editingHttpApi.api_key || '',
+        });
+        setEditingHttpApi((prev) => ({ ...prev, api_key: '', _meta: saved }));
       }
       setEditMsg({ type: 'success', text: 'Inbox updated' });
       setTimeout(() => { closeEdit(); load(); }, 1000);
@@ -1813,6 +1876,93 @@ export default function Inboxes() {
                           )}
                         </div>
                       )}
+                      {editing.provider === 'http_api' && editingHttpApi && (
+                        <div className="border rounded p-3 space-y-3 bg-gray-50 min-w-0">
+                          <p className="text-xs font-medium text-gray-600 uppercase tracking-wide">
+                            HTTP Email API Credentials
+                          </p>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700">Email API Provider</label>
+                            <select
+                              value={editingHttpApi.provider_type}
+                              onChange={e => { setEditingHttpApi(p => ({ ...p, provider_type: e.target.value })); setEditDirty(true); }}
+                              className="mt-1 block w-full border-gray-300 rounded-md text-sm"
+                            >
+                              <option value="resend">Resend (api.resend.com)</option>
+                              <option value="brevo">Brevo (api.brevo.com)</option>
+                              <option value="sendgrid">SendGrid (api.sendgrid.com)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700">
+                              API Key {editingHttpApi._meta?.has_api_key && <span className="text-gray-400 font-normal">(saved — leave blank to keep)</span>}
+                            </label>
+                            <input
+                              type="password"
+                              value={editingHttpApi.api_key}
+                              onChange={e => { setEditingHttpApi(p => ({ ...p, api_key: e.target.value })); setEditDirty(true); }}
+                              placeholder={editingHttpApi._meta?.has_api_key ? '••••••••' : 're_...'}
+                              className="mt-1 block w-full border-gray-300 rounded-md text-sm"
+                            />
+                          </div>
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={httpTestBusy}
+                              onClick={async () => {
+                                setHttpTestBusy(true);
+                                setHttpTestMsg(null);
+                                try {
+                                  const r = await api.post(`/http-email/inboxes/${editing.id}/test`, {});
+                                  setHttpTestMsg(r.ok ? { type: 'success', text: 'API key verified!' } : { type: 'error', text: r.error || 'Verification failed' });
+                                  await refreshEditingInbox(editing.id);
+                                } catch (err) {
+                                  setHttpTestMsg({ type: 'error', text: err.message });
+                                } finally {
+                                  setHttpTestBusy(false);
+                                }
+                              }}
+                            >
+                              {httpTestBusy ? 'Testing…' : 'Verify API Key'}
+                            </Button>
+                          </div>
+                          <div className="flex gap-2">
+                            <input
+                              type="email"
+                              value={httpSendTestTo}
+                              onChange={e => setHttpSendTestTo(e.target.value)}
+                              placeholder="Send test to email..."
+                              className="flex-1 min-w-0 border-gray-300 rounded-md text-sm"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={httpSendTestBusy}
+                              onClick={async () => {
+                                const to = (httpSendTestTo || editing.email || '').trim();
+                                if (!to.includes('@')) return;
+                                setHttpSendTestBusy(true);
+                                setHttpSendTestMsg(null);
+                                try {
+                                  const r = await api.post(`/http-email/inboxes/${editing.id}/send-test`, { to_email: to });
+                                  setHttpSendTestMsg(r.ok ? { type: 'success', text: `Sent (${r.message_id})` } : { type: 'error', text: r.error || 'Send failed' });
+                                } catch (err) {
+                                  setHttpSendTestMsg({ type: 'error', text: err.message });
+                                } finally {
+                                  setHttpSendTestBusy(false);
+                                }
+                              }}
+                            >
+                              {httpSendTestBusy ? 'Sending…' : 'Send Test'}
+                            </Button>
+                          </div>
+                          {httpTestMsg && <p className={`text-xs ${httpTestMsg.type === 'error' ? 'text-red-600' : 'text-green-600'}`}>{httpTestMsg.text}</p>}
+                          {httpSendTestMsg && <p className={`text-xs ${httpSendTestMsg.type === 'error' ? 'text-red-600' : 'text-green-600'}`}>{httpSendTestMsg.text}</p>}
+                        </div>
+                      )}
                       <div>
                         <label className="block text-xs font-medium text-gray-700">Max emails per day</label>
                         <input type="number" name="max_emails_per_day" value={editing.max_emails_per_day} onChange={e => { setEditing(prev => ({ ...prev, max_emails_per_day: +e.target.value })); setEditDirty(true); }} min={1} max={1000} className="mt-1 block w-full border-gray-300 rounded-md text-sm" />
@@ -2149,15 +2299,46 @@ export default function Inboxes() {
                 <select name="provider" value={form.provider} onChange={handleProviderChange} className="mt-1 block w-full border-gray-300 rounded-md">
                   <option value="gmail">Gmail / Google Workspace</option>
                   <option value="office365">Office 365 / Outlook</option>
+                  <option value="http_api">HTTP Email API — Resend / Brevo / SendGrid (No OAuth Needed)</option>
                   <option value="smtp">SMTP (any provider)</option>
                 </select>
               </div>
 
-              {form.provider === 'smtp' && (
+              {(form.provider === 'smtp' || form.provider === 'http_api') && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700">Email address</label>
                   <input type="email" name="email" value={form.email} onChange={handleChange} placeholder="you@yourdomain.com" className="mt-1 block w-full border-gray-300 rounded-md" />
-                  <p className="mt-1 text-xs text-gray-400">The From address used for sending. It should match your SMTP account.</p>
+                  <p className="mt-1 text-xs text-gray-400">The From address used for sending. Must be verified in your provider.</p>
+                </div>
+              )}
+
+              {form.provider === 'http_api' && (
+                <div className="border rounded-lg p-3 space-y-3 bg-lime-50/50 border-lime-200">
+                  <div className="text-xs font-semibold text-[#062056]">
+                    Works over HTTPS (port 443) on any cloud server — no Google Cloud OAuth setup required.
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700">Email API Provider</label>
+                    <select
+                      value={httpApiForm.provider_type}
+                      onChange={e => setHttpApiForm(f => ({ ...f, provider_type: e.target.value }))}
+                      className="mt-1 block w-full border-gray-300 rounded-md text-sm"
+                    >
+                      <option value="resend">Resend (Free 100/day)</option>
+                      <option value="brevo">Brevo (Free 300/day)</option>
+                      <option value="sendgrid">SendGrid</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700">API Key</label>
+                    <input
+                      type="password"
+                      value={httpApiForm.api_key}
+                      onChange={e => setHttpApiForm(f => ({ ...f, api_key: e.target.value }))}
+                      placeholder={httpApiForm.provider_type === 'resend' ? 're_...' : 'xkeysib-... / SG...'}
+                      className="mt-1 block w-full border-gray-300 rounded-md text-sm"
+                    />
+                  </div>
                 </div>
               )}
 

@@ -2221,6 +2221,7 @@ async def list_unibox_conversations(
     page_size: int,
     leads_only: bool = False,
     lead_status: str | None = None,
+    owner_user=None,
 ) -> dict[str, Any]:
     """Page-bounded unibox thread list.
 
@@ -2244,6 +2245,20 @@ async def list_unibox_conversations(
     smtp_criteria = _unibox_thread_criteria(
         SmtpThread, leads_only=leads_only, lead_status=lead_status
     )
+
+    if owner_user is not None:
+        from app.auth import owner_clause
+
+        owned_ids = list(
+            (await db.execute(select(Inbox.id).where(owner_clause(Inbox, owner_user))))
+            .scalars()
+            .all()
+        )
+        if not owned_ids:
+            return {"items": [], "page": page, "page_size": page_size, "total": 0}
+        gmail_criteria = [*gmail_criteria, GmailThread.inbox_id.in_(owned_ids)]
+        o365_criteria = [*o365_criteria, Office365Thread.inbox_id.in_(owned_ids)]
+        smtp_criteria = [*smtp_criteria, SmtpThread.inbox_id.in_(owned_ids)]
 
     gmail_stmt = (
         select(
@@ -2431,17 +2446,28 @@ async def list_unibox_conversations(
     }
 
 
-async def get_notification_count(db: AsyncSession) -> int:
+async def get_notification_count(db: AsyncSession, owner_user=None) -> int:
     """Return the number of threads with an unread lead reply (Gmail + Office 365 + SMTP)."""
-    gmail_stmt = select(func.count()).select_from(GmailThread).where(
-        GmailThread.unread_lead_reply.is_(True)
-    )
-    o365_stmt = select(func.count()).select_from(Office365Thread).where(
-        Office365Thread.unread_lead_reply.is_(True)
-    )
-    smtp_stmt = select(func.count()).select_from(SmtpThread).where(
-        SmtpThread.unread_lead_reply.is_(True)
-    )
+    gmail_conds = [GmailThread.unread_lead_reply.is_(True)]
+    o365_conds = [Office365Thread.unread_lead_reply.is_(True)]
+    smtp_conds = [SmtpThread.unread_lead_reply.is_(True)]
+    if owner_user is not None:
+        from app.auth import owner_clause
+
+        owned_ids = list(
+            (await db.execute(select(Inbox.id).where(owner_clause(Inbox, owner_user))))
+            .scalars()
+            .all()
+        )
+        if not owned_ids:
+            return 0
+        gmail_conds.append(GmailThread.inbox_id.in_(owned_ids))
+        o365_conds.append(Office365Thread.inbox_id.in_(owned_ids))
+        smtp_conds.append(SmtpThread.inbox_id.in_(owned_ids))
+
+    gmail_stmt = select(func.count()).select_from(GmailThread).where(*gmail_conds)
+    o365_stmt = select(func.count()).select_from(Office365Thread).where(*o365_conds)
+    smtp_stmt = select(func.count()).select_from(SmtpThread).where(*smtp_conds)
     gmail_count = int((await db.execute(gmail_stmt)).scalar_one() or 0)
     o365_count = int((await db.execute(o365_stmt)).scalar_one() or 0)
     smtp_count = int((await db.execute(smtp_stmt)).scalar_one() or 0)

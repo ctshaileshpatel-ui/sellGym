@@ -353,6 +353,30 @@ async def _run_migrations(conn) -> None:
         # Enqueue-while-running coalescing: a state change that lands mid-flight
         # re-queues the job once after completion instead of being dropped.
         "ALTER TABLE background_job ADD COLUMN IF NOT EXISTS rerun_requested BOOLEAN NOT NULL DEFAULT FALSE",
+        # 2026-12-11: Phase 3 multi-tenancy ownership + HTTP Email API provider
+        "ALTER TABLE inbox ADD COLUMN IF NOT EXISTS owner_id INTEGER NULL",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS owner_id INTEGER NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS owner_id INTEGER NULL",
+        "ALTER TABLE webhook ADD COLUMN IF NOT EXISTS owner_id INTEGER NULL",
+        "CREATE INDEX IF NOT EXISTS ix_inbox_owner_id ON inbox (owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_campaign_owner_id ON campaign (owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_lead_owner_id ON lead (owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_webhook_owner_id ON webhook (owner_id)",
+        """
+        CREATE TABLE IF NOT EXISTS http_email_account (
+            id SERIAL PRIMARY KEY,
+            inbox_id INTEGER NOT NULL UNIQUE REFERENCES inbox(id) ON DELETE CASCADE,
+            provider_type VARCHAR(32) NOT NULL DEFAULT 'resend',
+            api_key TEXT NOT NULL DEFAULT '',
+            last_tested_at TIMESTAMP WITHOUT TIME ZONE,
+            last_test_ok BOOLEAN NOT NULL DEFAULT FALSE,
+            last_test_error TEXT NOT NULL DEFAULT '',
+            last_send_error TEXT NOT NULL DEFAULT '',
+            last_send_at TIMESTAMP WITHOUT TIME ZONE,
+            created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+        )
+        """,
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

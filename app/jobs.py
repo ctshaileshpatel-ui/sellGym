@@ -363,6 +363,7 @@ async def run_send_job():
             ga = None
             o365_account = None
             smtp_account = None
+            http_email_account = None
             simulate_send = False
 
             if inbox.provider == "office365":
@@ -373,6 +374,18 @@ async def run_send_job():
                 if o365_account is None:
                     log.warning("Office 365 inbox %s (%s) has no Office365Account — skipping", inbox.id, inbox.email)
                     continue
+            elif inbox.provider == "http_api":
+                from app.models import HttpEmailAccount as _HttpEmailAccount
+                http_res = await session.execute(
+                    select(_HttpEmailAccount).where(_HttpEmailAccount.inbox_id == inbox.id)
+                )
+                http_email_account = http_res.scalar_one_or_none()
+                if http_email_account is None:
+                    if settings.test_mode:
+                        simulate_send = True
+                    else:
+                        log.warning("HTTP API inbox %s (%s) has no HttpEmailAccount — skipping", inbox.id, inbox.email)
+                        continue
             elif inbox.provider == "smtp":
                 from app.models import SmtpAccount as _SmtpAccount
                 smtp_res = await session.execute(
@@ -920,6 +933,7 @@ async def run_send_job():
                             conversation_id=prev_thread_id if inbox.provider == "office365" else None,
                             reply_graph_message_id=reply_graph_message_id if inbox.provider == "office365" else None,
                             smtp_account=smtp_account,
+                            http_email_account=http_email_account,
                         )
                     except Exception:
                         # ``send_email`` handles the expected failures itself,
@@ -996,8 +1010,9 @@ async def run_send_job():
                 if not result:
                     # Transient failure — roll back the pre-created log; slot stays for retry
                     await session.delete(email_log_entry)
+                    err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
                     await _alert_repeated_send_failure(
-                        session, inbox, getattr(smtp_account, "last_send_error", "") or ""
+                        session, inbox, err_hint
                     )
                     continue
 
@@ -1014,7 +1029,7 @@ async def run_send_job():
 
                 # For Gmail: save the sent message to the local mirror so the body
                 # is available for quoting in future follow-up emails.
-                if inbox.provider not in ("office365", "smtp") and email_log_entry.thread_id:
+                if inbox.provider not in ("office365", "smtp", "http_api") and email_log_entry.thread_id:
                     try:
                         from app.unibox import upsert_sent_message as _upsert_sent_gmail
                         await _upsert_sent_gmail(
@@ -1378,6 +1393,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         ga = None
         o365_account = None
         smtp_account = None
+        http_email_account = None
         simulate_send = False
 
         from app.settings_manager import settings as _settings
@@ -1396,6 +1412,21 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     inbox.email, slot_id,
                 )
                 return
+        elif inbox.provider == "http_api":
+            from app.models import HttpEmailAccount as _HttpEmailAccount2
+            http_res = await session.execute(
+                select(_HttpEmailAccount2).where(_HttpEmailAccount2.inbox_id == inbox.id)
+            )
+            http_email_account = http_res.scalar_one_or_none()
+            if http_email_account is None:
+                if settings.test_mode:
+                    simulate_send = True
+                else:
+                    log.warning(
+                        "send_slot_job: HTTP API inbox %s has no HttpEmailAccount – skipping slot %d",
+                        inbox.email, slot_id,
+                    )
+                    return
         elif inbox.provider == "smtp":
             from app.models import SmtpAccount as _SmtpAccount2
             smtp_res = await session.execute(
@@ -1811,6 +1842,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     conversation_id=prev_thread_id if inbox.provider == "office365" else None,
                     reply_graph_message_id=reply_graph_message_id if inbox.provider == "office365" else None,
                     smtp_account=smtp_account,
+                    http_email_account=http_email_account,
                 )
             except Exception:
                 # Unexpected error from send_email: the pre-created EmailLog row
@@ -1871,8 +1903,9 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         if not result:
             # Transient failure – roll back the pre-created log; slot stays for retry
             await session.delete(email_log_entry)
+            err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
             await _alert_repeated_send_failure(
-                session, inbox, getattr(smtp_account, "last_send_error", "") or ""
+                session, inbox, err_hint
             )
             await session.commit()
             log.warning("send_slot_job: transient failure for slot %d, slot retained for retry", slot_id)

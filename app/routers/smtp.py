@@ -4,14 +4,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user
+from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import get_db
-from app.models import Inbox, SmtpAccount
+from app.models import Inbox, SmtpAccount, User
 from app.smtp_utils import (
     apply_port_tls_inference,
     derive_inbox_health,
@@ -23,7 +23,26 @@ from app.time import utcnow
 
 log = logging.getLogger("quickly.smtp_router")
 
-router = APIRouter(prefix="/api/smtp", tags=["smtp"])
+async def _verify_smtp_path_owner(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    raw_iid = request.path_params.get("inbox_id")
+    if raw_iid is not None:
+        try:
+            iid = int(raw_iid)
+        except (TypeError, ValueError):
+            return
+        res = await db.execute(select(Inbox).where(Inbox.id == iid))
+        ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
+
+
+router = APIRouter(
+    prefix="/api/smtp",
+    tags=["smtp"],
+    dependencies=[Depends(_verify_smtp_path_owner)],
+)
 
 # Cooldown so the diagnostic endpoints cannot be hammered (each one opens real
 # sockets to the mail host).  In-memory like the send-job auth cooldown.
@@ -117,10 +136,12 @@ def _to_response(acct: SmtpAccount) -> dict:
     }
 
 
-async def _get_smtp_inbox(db: AsyncSession, inbox_id: int) -> Inbox:
+async def _get_smtp_inbox(db: AsyncSession, inbox_id: int, user: User | None = None) -> Inbox:
     result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
     inbox = result.scalar_one_or_none()
-    if not inbox:
+    if user is not None:
+        inbox = ensure_owner(inbox, user, "Inbox not found")
+    elif not inbox:
         raise HTTPException(404, "Inbox not found")
     if (inbox.provider or "") != "smtp":
         raise HTTPException(400, "Inbox is not an SMTP inbox (provider must be 'smtp')")
@@ -130,12 +151,13 @@ async def _get_smtp_inbox(db: AsyncSession, inbox_id: int) -> Inbox:
 @router.get("/accounts")
 async def list_smtp_accounts(
     db: AsyncSession = Depends(get_db),
-    _user=Depends(get_current_user),
+    user=Depends(get_current_user),
 ):
     """List all SMTP accounts with their parent inbox info."""
     result = await db.execute(
         select(SmtpAccount, Inbox)
         .join(Inbox, SmtpAccount.inbox_id == Inbox.id)
+        .where(owner_clause(Inbox, user))
         .order_by(SmtpAccount.created_at.desc())
     )
     rows = result.all()

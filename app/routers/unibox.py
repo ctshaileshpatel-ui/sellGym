@@ -15,8 +15,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import get_db
-from app.models import GmailAccount, GmailMessage, GmailSyncState, Inbox, Office365Account, Office365Message, SmtpAccount, SmtpMessage
+from app.models import GmailAccount, GmailMessage, GmailSyncState, Inbox, Office365Account, Office365Message, SmtpAccount, SmtpMessage, User
 from app.app_settings import get_office365_oauth_credentials
 from app.sender import SendResult, send_email
 from app.time import utcnow
@@ -93,19 +94,37 @@ async def get_unibox(
     leads_only: bool = Query(default=True),
     lead_status: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    return await list_unibox_conversations(db, page=page, page_size=page_size, leads_only=leads_only, lead_status=lead_status)
+    return await list_unibox_conversations(
+        db,
+        page=page,
+        page_size=page_size,
+        leads_only=leads_only,
+        lead_status=lead_status,
+        owner_user=user,
+    )
 
 
 @router.get("/status")
-async def get_unibox_status(inbox_id: int | None = Query(default=None, ge=1)):
+async def get_unibox_status(
+    inbox_id: int | None = Query(default=None, ge=1),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if inbox_id is not None:
+        res = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+        ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
     return await get_unibox_sync_status(inbox_id=inbox_id)
 
 
 @router.get("/notifications")
-async def get_unibox_notifications(db: AsyncSession = Depends(get_db)):
+async def get_unibox_notifications(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Return the count of threads with an unread lead reply."""
-    count = await get_notification_count(db)
+    count = await get_notification_count(db, owner_user=user)
     return {"count": count}
 
 
@@ -114,8 +133,11 @@ async def mark_unibox_thread_read(
     thread_id: str,
     inbox_id: int = Query(..., ge=1),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Mark a thread's unread-lead-reply flag as cleared."""
+    res = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
     found = await mark_thread_read(db, thread_id=thread_id, inbox_id=inbox_id)
     if not found:
         raise HTTPException(status_code=404, detail="Thread not found")
@@ -127,10 +149,18 @@ _SYNC_PROVIDERS = ("gmail", "office365", "smtp")
 
 
 @router.post("/sync")
-async def trigger_unibox_sync(data: UniboxSyncRequest, db: AsyncSession = Depends(get_db)):
+async def trigger_unibox_sync(
+    data: UniboxSyncRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     if data.inbox_id:
         inbox_row = await db.execute(
-            select(Inbox.id).where(Inbox.id == data.inbox_id, Inbox.provider.in_(_SYNC_PROVIDERS))
+            select(Inbox.id).where(
+                Inbox.id == data.inbox_id,
+                Inbox.provider.in_(_SYNC_PROVIDERS),
+                owner_clause(Inbox, user),
+            )
         )
         inbox_id = inbox_row.scalar_one_or_none()
         if not inbox_id:
@@ -138,7 +168,9 @@ async def trigger_unibox_sync(data: UniboxSyncRequest, db: AsyncSession = Depend
         await queue_sync_for_inbox(inbox_id, reason="manual")
         return {"ok": True, "queued": 1, "inbox_ids": [inbox_id]}
 
-    inbox_rows = await db.execute(select(Inbox.id).where(Inbox.provider.in_(_SYNC_PROVIDERS)))
+    inbox_rows = await db.execute(
+        select(Inbox.id).where(Inbox.provider.in_(_SYNC_PROVIDERS), owner_clause(Inbox, user))
+    )
     inbox_ids = [int(row[0]) for row in inbox_rows.all()]
     if not inbox_ids:
         return {"ok": True, "queued": 0, "inbox_ids": []}
@@ -148,11 +180,19 @@ async def trigger_unibox_sync(data: UniboxSyncRequest, db: AsyncSession = Depend
 
 
 @router.post("/load-more")
-async def trigger_unibox_load_more(data: UniboxLoadMoreRequest, db: AsyncSession = Depends(get_db)):
+async def trigger_unibox_load_more(
+    data: UniboxLoadMoreRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     window_days = max(1, int(data.window_days))
     if data.inbox_id:
         inbox_row = await db.execute(
-            select(Inbox.id).where(Inbox.id == data.inbox_id, Inbox.provider.in_(_SYNC_PROVIDERS))
+            select(Inbox.id).where(
+                Inbox.id == data.inbox_id,
+                Inbox.provider.in_(_SYNC_PROVIDERS),
+                owner_clause(Inbox, user),
+            )
         )
         inbox_id = inbox_row.scalar_one_or_none()
         if not inbox_id:
@@ -164,7 +204,9 @@ async def trigger_unibox_load_more(data: UniboxLoadMoreRequest, db: AsyncSession
         )
         return {"ok": True, "queued": 1, "inbox_ids": [inbox_id], "window_days": window_days}
 
-    inbox_rows = await db.execute(select(Inbox.id).where(Inbox.provider.in_(_SYNC_PROVIDERS)))
+    inbox_rows = await db.execute(
+        select(Inbox.id).where(Inbox.provider.in_(_SYNC_PROVIDERS), owner_clause(Inbox, user))
+    )
     inbox_ids = [int(row[0]) for row in inbox_rows.all()]
     if not inbox_ids:
         return {"ok": True, "queued": 0, "inbox_ids": [], "window_days": window_days}
@@ -181,13 +223,19 @@ async def get_unibox_thread(
     thread_id: str,
     inbox_id: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
+    if inbox_id is not None:
+        res = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+        ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
     try:
         payload = await get_thread_messages(db, thread_id=thread_id, inbox_id=inbox_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload is None:
         raise HTTPException(status_code=404, detail="Thread not found")
+    res = await db.execute(select(Inbox).where(Inbox.id == int(payload["inbox_id"])))
+    ensure_owner(res.scalar_one_or_none(), user, "Thread not found")
 
     hydrated = await hydrate_thread_on_demand(
         db,
@@ -207,11 +255,13 @@ async def get_unibox_thread(
 
 
 @router.post("/send")
-async def send_unibox_email(data: UniboxSendRequest, db: AsyncSession = Depends(get_db)):
+async def send_unibox_email(
+    data: UniboxSendRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     inbox_row = await db.execute(select(Inbox).where(Inbox.id == data.inbox_id))
-    inbox = inbox_row.scalar_one_or_none()
-    if not inbox:
-        raise HTTPException(status_code=404, detail="Inbox not found")
+    inbox = ensure_owner(inbox_row.scalar_one_or_none(), user, "Inbox not found")
 
     provider = inbox.provider or "gmail"
     gmail_account = None

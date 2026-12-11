@@ -232,8 +232,14 @@ async def process_csv_import(
             return
 
         emails = [p[1] for p in pending]
+        campaign_owner_id = getattr(campaign, "owner_id", None)
+        owner_pred = (
+            (Lead.owner_id == campaign_owner_id) | (Lead.owner_id.is_(None))
+            if campaign_owner_id is None
+            else (Lead.owner_id == campaign_owner_id)
+        )
         existing = (
-            await db.execute(select(Lead).where(Lead.email.in_(emails)))
+            await db.execute(select(Lead).where(Lead.email.in_(emails), owner_pred))
         ).scalars().all()
         by_email = {lead.email: lead for lead in existing}
         existing_ids = [lead.id for lead in existing]
@@ -266,7 +272,12 @@ async def process_csv_import(
         for _row_num, email, name, custom_data, _cells in pending:
             lead = by_email.get(email)
             if lead is None:
-                lead = Lead(email=email, name=name, custom_data=custom_data)
+                lead = Lead(
+                    owner_id=campaign_owner_id,
+                    email=email,
+                    name=name,
+                    custom_data=custom_data,
+                )
                 db.add(lead)
                 by_email[email] = lead
                 created.append(lead)
