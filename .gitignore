@@ -34,6 +34,7 @@ Caddyfile.host
 # quickly-beacon
 quickly-beacon/
 n8n-node/dist/
+marketing/dist/
 
 AGENTS.md
 tasks.md

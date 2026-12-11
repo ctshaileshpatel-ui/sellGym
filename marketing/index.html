@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>sellGym — Sales, on Autopilot | Automated Cold Email Platform</title>
+  <meta
+    name="description"
+    content="Turn cold leads into booked sales calls automatically. Launch personalized email sequences, human-like send jitter, and auto-follow-ups in under 3 minutes."
+  />
+  <meta
+    name="keywords"
+    content="cold email software, automated email outreach, sales automation platform, email follow up sequences, B2B lead outreach, sellGym"
+  />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#062056" />
+  <link rel="canonical" href="https://sellgym.vercel.app/" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+  <!-- Open Graph / Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="sellGym" />
+  <meta property="og:url" content="https://sellgym.vercel.app/" />
+  <meta property="og:title" content="sellGym — Sales, on Autopilot | Cold Email & Follow-Up Automation" />
+  <meta
+    property="og:description"
+    content="Automate personalized B2B outreach, follow-up sequences, and live reply tracking without enterprise bloat. Start sending free today."
+  />
+  <meta property="og:image" content="/og-image.svg" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="sellGym — Sales, on Autopilot." />
+  <meta
+    name="twitter:description"
+    content="Launch personalized cold email sequences with human-like send jitter and instant reply detection. Start free."
+  />
+  <meta name="twitter:image" content="/og-image.svg" />
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- JSON-LD Structured Data for Google Rich Results -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          "name": "sellGym",
+          "url": "https://sellgym.vercel.app/",
+          "slogan": "Sales, on autopilot.",
+          "description": "Automated B2B cold email outreach, personalized follow-up sequencing, and deliverability management platform."
+        },
+        {
+          "@type": "SoftwareApplication",
+          "name": "sellGym",
+          "applicationCategory": "BusinessApplication",
+          "operatingSystem": "Web",
+          "description": "Cold email automation platform with personalized merge tags, automatic follow-ups that stop on reply, smart send jitter, and real-time analytics.",
+          "offers": {
+            "@type": "AggregateOffer",
+            "lowPrice": "0",
+            "highPrice": "79",
+            "priceCurrency": "USD"
+          },
+          "aggregateRating": {
+            "@type": "AggregateRating",
+            "ratingValue": "4.9",
+            "ratingCount": "142"
+          }
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "How fast can I launch my first cold email campaign with sellGym?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Most teams connect an inbox, upload a CSV lead list, customize their Day 1 and follow-up templates with {FirstName} and {CompanyName} tags, and schedule live sends in under 3 minutes."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Does sellGym stop follow-ups automatically when a prospect replies?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. The moment a lead replies in your connected inbox, sellGym immediately clears their remaining queued follow-up slots so you never send an awkward follow-up after a conversation has started."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "How does sellGym protect my sender reputation and deliverability?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "sellGym enforces daily inbox send limits, adds randomized human-like minute and second jitter between sends, respects each campaign's local business hours, and rotates across multiple connected inboxes."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Which email providers can I connect to sellGym?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "You can connect Google Workspace / Gmail accounts via OAuth or any standard SMTP/IMAP inbox such as Microsoft 365, Zoho, or custom domain mail servers."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Can I test my email formatting and merge tags before sending to real leads?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. Every sequence editor includes a one-click Send Test Email button that renders your real lead variables ({FirstName}, {CompanyName}, custom fields) directly to your inbox before launch."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Is there a free plan to get started?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. You can start on the Starter plan at $0/month with zero credit card required and upgrade only when you add multiple inboxes or team workspaces."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  </script>
+</head>
+<body class="antialiased selection:bg-[#84F500] selection:text-[#062056]">
+  <!-- Top Conversion Announcement Bar -->
+  <div class="bg-[#062056] text-white text-xs sm:text-sm py-2 px-4 text-center border-b border-white/10">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-2">
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-[#84F500]/15 border border-[#84F500]/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#84F500]">
+        <span class="h-1.5 w-1.5 rounded-full bg-[#84F500] animate-pulse"></span>
+        Live v2.0
+      </span>
+      <span class="text-slate-200 font-medium">
+        Launch unlimited personalized outreach sequences free — zero setup fees.
+      </span>
+      <a
+        href="https://sellgym-6022.onrender.com"
+        class="font-bold text-[#84F500] hover:underline inline-flex items-center gap-1"
+      >
+        Open App Free <span aria-hidden="true">→</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Sticky Glassmorphic Navigation -->
+  <header class="glass-nav sticky top-0 z-40 border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <a href="#top" class="flex items-center gap-2.5 group focus:outline-none">
+        <svg class="h-9 w-9 shrink-0 transition-transform duration-200 group-hover:scale-105" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M96 31H56C35 31 24 41 24 54C24 66 33 73 48 73H74C82 73 86 76 86 81C86 87 79 92 65 92H30" stroke="#062056" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M44 55H72C90 55 102 64 102 78C102 93 88 103 65 103H30" stroke="#062056" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="96" cy="31" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+          <circle cx="44" cy="55" r="12" fill="#84F500" stroke="#062056" stroke-width="5.5" />
+          <circle cx="30" cy="99" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+        </svg>
+        <div class="leading-none">
+          <span class="text-xl font-extrabold tracking-tight text-[#062056]">
+            sell<span class="text-[#84F500]">G</span>ym
+          </span>
+          <span class="block text-[10px] font-semibold tracking-wide text-slate-500 mt-0.5">
+            Sales, on autopilot.
+          </span>
+        </div>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-7 text-sm font-semibold text-slate-600" aria-label="Primary Navigation">
+        <a href="#showcase" class="hover:text-[#062056] transition-colors">Product</a>
+        <a href="#features" class="hover:text-[#062056] transition-colors">Features</a>
+        <a href="#calculator" class="hover:text-[#062056] transition-colors">ROI Calculator</a>
+        <a href="#pricing" class="hover:text-[#062056] transition-colors">Pricing</a>
+        <a href="#faq" class="hover:text-[#062056] transition-colors">FAQ</a>
+      </nav>
+
+      <div class="hidden md:flex items-center gap-3">
+        <a
+          href="https://sellgym-6022.onrender.com/login"
+          class="px-4 py-2 text-sm font-semibold text-[#062056] hover:text-[#0B2F70] rounded-xl hover:bg-slate-100 transition-colors"
+        >
+          Log In
+        </a>
+        <a
+          href="https://sellgym-6022.onrender.com"
+          class="inline-flex items-center gap-2 rounded-xl bg-[#062056] px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#0B2F70] hover:-translate-y-0.5 transition-all"
+        >
+          <span>Start Free</span>
+          <span class="text-[#84F500]" aria-hidden="true">→</span>
+        </a>
+      </div>
+
+      <button
+        id="mobile-menu-btn"
+        type="button"
+        aria-label="Toggle Menu"
+        aria-expanded="false"
+        class="md:hidden inline-flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-100"
+      >
+        <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Mobile Drawer -->
+    <div id="mobile-drawer" class="hidden md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3">
+      <a href="#showcase" class="block text-sm font-semibold text-slate-700 py-1.5">Product</a>
+      <a href="#features" class="block text-sm font-semibold text-slate-700 py-1.5">Features</a>
+      <a href="#calculator" class="block text-sm font-semibold text-slate-700 py-1.5">ROI Calculator</a>
+      <a href="#pricing" class="block text-sm font-semibold text-slate-700 py-1.5">Pricing</a>
+      <a href="#faq" class="block text-sm font-semibold text-slate-700 py-1.5">FAQ</a>
+      <div class="pt-2 flex flex-col gap-2 border-t border-slate-100">
+        <a href="https://sellgym-6022.onrender.com/login" class="w-full text-center py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#062056]">Log In</a>
+        <a href="https://sellgym-6022.onrender.com" class="w-full text-center py-2.5 rounded-xl bg-[#84F500] text-sm font-extrabold text-[#062056]">Start Sending Free →</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Above-the-Fold Hero Section -->
+    <section class="hero-mesh relative overflow-hidden pt-14 pb-20 lg:pt-20 lg:pb-28 border-b border-slate-200/80">
+      <div class="bg-grid-slate absolute inset-0 pointer-events-none"></div>
+      <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+        <!-- Left Copy Column -->
+        <div class="lg:col-span-6 space-y-6 text-center lg:text-left">
+          <div class="inline-flex items-center gap-2 rounded-full bg-white/90 border border-slate-200 px-3.5 py-1.5 shadow-sm">
+            <span class="relative flex h-2.5 w-2.5">
+              <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#84F500] opacity-75"></span>
+              <span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#69C700]"></span>
+            </span>
+            <span class="text-xs font-bold uppercase tracking-wider text-[#062056]">
+              #1 Lightweight Cold Outreach Engine
+            </span>
+          </div>
+
+          <h1 class="text-4xl sm:text-5xl lg:text-[56px] font-extrabold tracking-tight text-[#062056] leading-[1.08]">
+            Put Your Outbound Sales on
+            <span class="relative inline-block">
+              <span class="relative z-10">Autopilot.</span>
+              <span class="absolute left-0 bottom-1.5 h-3.5 w-full bg-[#84F500]/75 -z-0 rounded-sm"></span>
+            </span>
+          </h1>
+
+          <p class="text-base sm:text-lg text-slate-600 max-w-xl mx-auto lg:mx-0 leading-relaxed">
+            Upload your prospects, personalize emails with <code class="px-1.5 py-0.5 rounded bg-slate-100 text-[#062056] font-semibold text-sm">{FirstName}</code> &amp; <code class="px-1.5 py-0.5 rounded bg-slate-100 text-[#062056] font-semibold text-sm">{CompanyName}</code>, and automate smart follow-ups with human-like send jitter—so you wake up to qualified replies.
+          </p>
+
+          <!-- High-CTR CTA Buttons -->
+          <div class="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3.5 pt-1">
+            <a
+              href="https://sellgym-6022.onrender.com"
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-[#84F500] px-7 py-4 text-base font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] hover:-translate-y-0.5 transition-all"
+            >
+              <span>Start Sending Free</span>
+              <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </a>
+            <a
+              href="#showcase"
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-white/90 border border-slate-200 px-6 py-4 text-base font-bold text-[#062056] shadow-sm hover:border-[#062056]/30 hover:bg-slate-50 transition-all"
+            >
+              <svg class="h-5 w-5 text-[#0B2F70]" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+              <span>See Live Preview</span>
+            </a>
+          </div>
+
+          <!-- Micro Trust Checkmarks -->
+          <div class="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 pt-2 text-xs sm:text-sm font-medium text-slate-500">
+            <span class="inline-flex items-center gap-1.5">
+              <span class="text-emerald-600 font-bold">✓</span> No credit card required
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="text-emerald-600 font-bold">✓</span> Gmail &amp; SMTP ready
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="text-emerald-600 font-bold">✓</span> Launch in 3 minutes
+            </span>
+          </div>
+        </div>
+
+        <!-- Right Glassmorphic Live Bento Preview Column -->
+        <div class="lg:col-span-6 relative">
+          <div class="glass-panel rounded-3xl p-5 sm:p-6 shadow-navy relative z-10">
+            <!-- Window Header -->
+            <div class="flex items-center justify-between pb-4 border-b border-slate-200/80">
+              <div class="flex items-center gap-2">
+                <span class="h-3 w-3 rounded-full bg-rose-400"></span>
+                <span class="h-3 w-3 rounded-full bg-amber-400"></span>
+                <span class="h-3 w-3 rounded-full bg-emerald-400"></span>
+                <span class="ml-2 text-xs font-bold text-slate-500">Campaign · Q1 SaaS Founders</span>
+              </div>
+              <span class="inline-flex items-center gap-1.5 rounded-full bg-lime-100 px-2.5 py-1 text-[11px] font-bold text-[#062056]">
+                <span class="h-1.5 w-1.5 rounded-full bg-[#69C700] animate-pulse"></span>
+                Autopilot Sending
+              </span>
+            </div>
+
+            <!-- Live Bento Stats -->
+            <div class="grid grid-cols-3 gap-3 my-5">
+              <div class="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3.5">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Sent</div>
+                <div class="text-2xl font-extrabold text-[#062056] mt-1">1,420</div>
+                <div class="text-[11px] font-semibold text-emerald-600 mt-0.5">+18% vs last wk</div>
+              </div>
+              <div class="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3.5">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Open Rate</div>
+                <div class="text-2xl font-extrabold text-[#062056] mt-1">68.4%</div>
+                <div class="text-[11px] font-semibold text-[#0B2F70] mt-0.5">Jitter enabled</div>
+              </div>
+              <div class="rounded-2xl bg-[#062056] text-white p-3.5 shadow-sm">
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Replies</div>
+                <div class="text-2xl font-extrabold text-[#84F500] mt-1">14.2%</div>
+                <div class="text-[11px] font-medium text-slate-300 mt-0.5">Auto-paused seq</div>
+              </div>
+            </div>
+
+            <!-- Sequence Timeline Preview -->
+            <div class="space-y-3">
+              <div class="rounded-2xl border border-slate-200/80 bg-white p-3.5 flex items-start justify-between gap-3">
+                <div class="flex items-start gap-3">
+                  <div class="h-8 w-8 rounded-xl bg-[#062056] text-[#84F500] font-extrabold text-xs flex items-center justify-center shrink-0">
+                    D1
+                  </div>
+                  <div>
+                    <div class="text-xs font-bold text-[#062056]">
+                      Subject: <span class="font-semibold text-slate-700">{FirstName}, Digital Progress for {CompanyName}</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                      Personalized opener + 15-min workflow audit invite
+                    </p>
+                  </div>
+                </div>
+                <span class="rounded-full bg-emerald-100 text-emerald-700 px-2 py-0.5 text-[10px] font-bold shrink-0">Delivered</span>
+              </div>
+
+              <div class="rounded-2xl border border-slate-200/80 bg-white p-3.5 flex items-start justify-between gap-3">
+                <div class="flex items-start gap-3">
+                  <div class="h-8 w-8 rounded-xl bg-lime-100 text-[#062056] font-extrabold text-xs flex items-center justify-center shrink-0">
+                    D3
+                  </div>
+                  <div>
+                    <div class="text-xs font-bold text-[#062056]">
+                      Follow-Up #1 · <span class="font-semibold text-slate-600">Only if no reply</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                      Queued with +1–3 min human jitter inside 9am–6pm local window
+                    </p>
+                  </div>
+                </div>
+                <span class="rounded-full bg-sky-100 text-[#0B2F70] px-2 py-0.5 text-[10px] font-bold shrink-0">Scheduled</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Floating Badge -->
+          <div class="hidden sm:flex animate-float-slow absolute -bottom-5 -left-6 z-20 glass-panel rounded-2xl px-4 py-3 shadow-lg items-center gap-3">
+            <div class="h-9 w-9 rounded-xl bg-[#84F500] text-[#062056] flex items-center justify-center font-extrabold text-sm">
+              ✓
+            </div>
+            <div>
+              <div class="text-xs font-extrabold text-[#062056]">Reply Detected — Mat @ CareLaunch</div>
+              <div class="text-[11px] text-slate-500">Follow-ups stopped automatically · Moved to Unibox</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Trust Metrics Strip -->
+    <section class="bg-white border-b border-slate-200/80 py-10">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
+        <div class="reveal">
+          <div class="text-3xl sm:text-4xl font-extrabold text-[#062056]">3.4x</div>
+          <div class="text-xs sm:text-sm font-medium text-slate-500 mt-1">Higher reply rate with automated follow-ups</div>
+        </div>
+        <div class="reveal">
+          <div class="text-3xl sm:text-4xl font-extrabold text-[#062056]">0%</div>
+          <div class="text-xs sm:text-sm font-medium text-slate-500 mt-1">Awkward double-sends after a prospect replies</div>
+        </div>
+        <div class="reveal">
+          <div class="text-3xl sm:text-4xl font-extrabold text-[#062056]">&lt; 3 min</div>
+          <div class="text-xs sm:text-sm font-medium text-slate-500 mt-1">From CSV import to live scheduled queue</div>
+        </div>
+        <div class="reveal">
+          <div class="text-3xl sm:text-4xl font-extrabold text-[#062056]">24/7</div>
+          <div class="text-xs sm:text-sm font-medium text-slate-500 mt-1">Timezone-aware sending slots with random jitter</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Product Showcase Tabs -->
+    <section id="showcase" class="py-20 bg-slate-50/70">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center max-w-2xl mx-auto mb-10 reveal">
+          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Inside sellGym</span>
+          <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
+            Built to Win Replies, Not Just Send Bulk Mail
+          </h2>
+          <p class="text-slate-600 mt-3">
+            Explore how sellGym combines personalization, deliverability protection, and unified reply tracking in one fast workspace.
+          </p>
+        </div>
+
+        <!-- Tab Selector -->
+        <div class="flex justify-center mb-8 reveal">
+          <div class="glass-panel inline-flex flex-wrap justify-center gap-1.5 rounded-2xl p-1.5 shadow-sm" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-demo-tab="sequences"
+              class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[#062056] text-white shadow-sm transition-all"
+            >
+              1. Multi-Step Sequences
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-demo-tab="deliverability"
+              class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all"
+            >
+              2. Deliverability &amp; Jitter
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-demo-tab="unibox"
+              class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all"
+            >
+              3. Unibox &amp; Analytics
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab Panels -->
+        <div class="glass-panel rounded-3xl p-6 sm:p-10 shadow-navy reveal">
+          <!-- Panel 1 -->
+          <div data-demo-panel="sequences" class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-5 space-y-4">
+              <div class="inline-flex rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-bold">
+                Merge Tags &amp; Auto-Follow-Ups
+              </div>
+              <h3 class="text-2xl font-extrabold text-[#062056]">
+                Write once, personalize for 1,000+ leads automatically.
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                Drop <code class="font-semibold text-[#062056]">{FirstName}</code>, <code class="font-semibold text-[#062056]">{CompanyName}</code>, or any custom CSV column into your subject line and body. Add Day 3 and Day 7 follow-ups in seconds—sellGym stops the sequence the instant anyone replies.
+              </p>
+              <a href="https://sellgym-6022.onrender.com" class="inline-flex items-center gap-2 text-sm font-bold text-[#0B2F70] hover:underline">
+                Try the Sequence Builder free →
+              </a>
+            </div>
+            <div class="lg:col-span-7 rounded-2xl bg-[#062056] text-white p-6 space-y-4 shadow-lg">
+              <div class="text-xs font-semibold text-slate-300 border-b border-white/10 pb-3 flex justify-between">
+                <span>Step 1 · Sent on Day 0</span>
+                <span class="text-[#84F500]">100% Personalized</span>
+              </div>
+              <div class="font-mono text-xs sm:text-sm space-y-2 text-slate-100 leading-relaxed">
+                <div><span class="text-slate-400">Subject:</span> <span class="text-[#84F500]">{FirstName}</span>, Digital Progress for <span class="text-[#84F500]">{CompanyName}</span></div>
+                <p class="pt-2 text-slate-300">
+                  Hi <span class="text-[#84F500] font-semibold">{FirstName}</span>,<br />
+                  Are there any day-to-day workflows at <span class="text-[#84F500] font-semibold">{CompanyName}</span> you'd like to simplify with custom automation tools?
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 2 -->
+          <div data-demo-panel="deliverability" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-5 space-y-4">
+              <div class="inline-flex rounded-full bg-sky-100 text-[#0B2F70] px-3 py-1 text-xs font-bold">
+                Primary Inbox Protection
+              </div>
+              <h3 class="text-2xl font-extrabold text-[#062056]">
+                Human pacing that spam filters trust.
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                Sending 50 emails at the exact same second triggers spam flags. sellGym spaces every send with configurable wait intervals, randomized minute/second jitter, daily inbox caps, and timezone-locked business hours.
+              </p>
+              <a href="https://sellgym-6022.onrender.com" class="inline-flex items-center gap-2 text-sm font-bold text-[#0B2F70] hover:underline">
+                Configure your sending window →
+              </a>
+            </div>
+            <div class="lg:col-span-7 rounded-2xl bg-slate-900 text-white p-6 space-y-3 font-mono text-xs">
+              <div class="flex items-center justify-between text-slate-400 border-b border-white/10 pb-2">
+                <span>Queue Slot Engine · Asia/Calcutta</span>
+                <span class="text-[#84F500]">Active</span>
+              </div>
+              <div class="flex justify-between py-1"><span>Lead #01 · Chris @ Private Label</span><span class="text-[#84F500]">10:02:14 (jitter +2m14s)</span></div>
+              <div class="flex justify-between py-1"><span>Lead #02 · Robert @ Vita-Pros</span><span class="text-[#84F500]">10:13:47 (jitter +1m33s)</span></div>
+              <div class="flex justify-between py-1"><span>Lead #03 · Jennifer @ Aprecia</span><span class="text-sky-300">10:25:09 (queued)</span></div>
+              <div class="flex justify-between py-1"><span>Lead #04 · Douglas @ i3 Pharma</span><span class="text-sky-300">10:36:51 (queued)</span></div>
+            </div>
+          </div>
+
+          <!-- Panel 3 -->
+          <div data-demo-panel="unibox" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-5 space-y-4">
+              <div class="inline-flex rounded-full bg-emerald-100 text-emerald-800 px-3 py-1 text-xs font-bold">
+                Real-Time Unibox &amp; KPIs
+              </div>
+              <h3 class="text-2xl font-extrabold text-[#062056]">
+                Every open, click, and prospect reply in one view.
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                Track campaign delivery progress, unique opens, link clicks, and incoming lead replies across all connected inboxes without hopping between tabs.
+              </p>
+              <a href="https://sellgym-6022.onrender.com" class="inline-flex items-center gap-2 text-sm font-bold text-[#0B2F70] hover:underline">
+                View Live Analytics →
+              </a>
+            </div>
+            <div class="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Sent</div><div class="text-xl font-extrabold text-[#062056]">512</div></div>
+                <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Open Rate</div><div class="text-xl font-extrabold text-[#062056]">71%</div></div>
+                <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Reply Rate</div><div class="text-xl font-extrabold text-emerald-600">16%</div></div>
+                <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Click Rate</div><div class="text-xl font-extrabold text-[#0B2F70]">9%</div></div>
+              </div>
+              <div class="rounded-xl bg-lime-50 border border-lime-200 p-3.5 text-xs text-[#062056] flex items-center justify-between">
+                <span><strong>New Reply:</strong> "Sounds helpful—let's do Tuesday 2pm!"</span>
+                <span class="font-bold text-emerald-700">Auto-Paused</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Features Grid -->
+    <section id="features" class="py-20 bg-white border-y border-slate-200/80">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center max-w-2xl mx-auto mb-14 reveal">
+          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Built for Growth Teams</span>
+          <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
+            Everything You Need to Scale Cold Outreach
+          </h2>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="h-11 w-11 rounded-xl bg-[#062056] text-[#84F500] flex items-center justify-center font-extrabold text-lg mb-4">01</div>
+            <h3 class="text-lg font-extrabold text-[#062056]">Human-Like Send Jitter</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Every queued email gets randomized minute and second offsets inside your configured send window so outreach looks natural to ESPs.
+            </p>
+          </article>
+
+          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="h-11 w-11 rounded-xl bg-lime-100 text-[#062056] flex items-center justify-center font-extrabold text-lg mb-4">02</div>
+            <h3 class="text-lg font-extrabold text-[#062056]">Auto-Stop on Reply</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              The second a prospect responds, pending follow-ups are automatically removed from the queue—protecting brand trust and conversions.
+            </p>
+          </article>
+
+          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-extrabold text-lg mb-4">03</div>
+            <h3 class="text-lg font-extrabold text-[#062056]">Instant CSV &amp; Variable Engine</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Map any CSV header into dynamic merge fields like <code class="font-semibold">{FirstName}</code> and <code class="font-semibold">{CompanyName}</code> with one-click test-email previews.
+            </p>
+          </article>
+
+          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="h-11 w-11 rounded-xl bg-sky-100 text-[#0B2F70] flex items-center justify-center font-extrabold text-lg mb-4">04</div>
+            <h3 class="text-lg font-extrabold text-[#062056]">Multi-Inbox Priority Queue</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Drag-and-drop campaign send priority and lock each lead to one inbox thread so follow-ups always stay in the exact same conversation.
+            </p>
+          </article>
+
+          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="h-11 w-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-extrabold text-lg mb-4">05</div>
+            <h3 class="text-lg font-extrabold text-[#062056]">Unified Unibox &amp; Alerts</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Sync replies cleanly, spot bounced addresses immediately, and monitor sender health with real-time System Health diagnostics.
+            </p>
+          </article>
+
+          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="h-11 w-11 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-extrabold text-lg mb-4">06</div>
+            <h3 class="text-lg font-extrabold text-[#062056]">Gmail OAuth &amp; Custom SMTP</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Connect Google Workspace inboxes or standard SMTP/IMAP credentials in seconds without restrictive per-seat markups.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive ROI Pipeline Calculator -->
+    <section id="calculator" class="py-20 bg-slate-50">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="glass-panel rounded-3xl p-6 sm:p-10 shadow-navy grid grid-cols-1 lg:grid-cols-12 gap-10 items-center reveal">
+          <div class="lg:col-span-7 space-y-6">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">ROI Calculator</span>
+              <h2 class="text-3xl font-extrabold text-[#062056] mt-1">
+                Estimate Your Monthly Autopilot Pipeline
+              </h2>
+              <p class="text-sm text-slate-600 mt-2">
+                Adjust daily volume, reply rate, and deal value to see what consistent automated follow-ups generate each month.
+              </p>
+            </div>
+
+            <div class="space-y-5">
+              <div>
+                <div class="flex justify-between text-sm font-bold text-[#062056] mb-2">
+                  <label for="calc-daily">Emails Sent Per Day</label>
+                  <span id="calc-daily-val" class="text-[#0B2F70]">50 / day</span>
+                </div>
+                <input id="calc-daily" type="range" min="10" max="500" step="10" value="50" class="sellgym-slider" />
+              </div>
+
+              <div>
+                <div class="flex justify-between text-sm font-bold text-[#062056] mb-2">
+                  <label for="calc-reply">Expected Positive Reply Rate</label>
+                  <span id="calc-reply-val" class="text-[#0B2F70]">8%</span>
+                </div>
+                <input id="calc-reply" type="range" min="1" max="25" step="1" value="8" class="sellgym-slider" />
+              </div>
+
+              <div>
+                <div class="flex justify-between text-sm font-bold text-[#062056] mb-2">
+                  <label for="calc-close">Lead-to-Deal Close Rate</label>
+                  <span id="calc-close-val" class="text-[#0B2F70]">15%</span>
+                </div>
+                <input id="calc-close" type="range" min="5" max="50" step="1" value="15" class="sellgym-slider" />
+              </div>
+
+              <div>
+                <div class="flex justify-between text-sm font-bold text-[#062056] mb-2">
+                  <label for="calc-deal">Average Client Deal Value</label>
+                  <span id="calc-deal-val" class="text-[#0B2F70]">$2,500</span>
+                </div>
+                <input id="calc-deal" type="range" min="500" max="25000" step="500" value="2500" class="sellgym-slider" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Output Box -->
+          <div class="lg:col-span-5 rounded-3xl bg-[#062056] text-white p-7 space-y-6 shadow-xl">
+            <div class="text-xs font-bold uppercase tracking-widest text-[#84F500]">
+              Projected Monthly Impact
+            </div>
+            <div>
+              <div class="text-sm text-slate-300">Estimated Monthly New Revenue</div>
+              <div id="out-pipeline" class="text-4xl sm:text-5xl font-extrabold text-[#84F500] mt-1 tracking-tight tabular-nums">
+                $32,500
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-3 border-t border-white/15 pt-5">
+              <div>
+                <div class="text-[11px] text-slate-300">Monthly Sends</div>
+                <div id="out-emails" class="text-xl font-extrabold mt-0.5 tabular-nums">1,100</div>
+              </div>
+              <div>
+                <div class="text-[11px] text-slate-300">Replies</div>
+                <div id="out-replies" class="text-xl font-extrabold mt-0.5 tabular-nums">88</div>
+              </div>
+              <div>
+                <div class="text-[11px] text-slate-300">Closed Deals</div>
+                <div id="out-wins" class="text-xl font-extrabold text-[#84F500] mt-0.5 tabular-nums">13</div>
+              </div>
+            </div>
+
+            <a
+              href="https://sellgym-6022.onrender.com"
+              class="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#84F500] px-5 py-3.5 text-sm font-extrabold text-[#062056] hover:bg-[#76dc00] transition-colors"
+            >
+              Capture This Pipeline Free →
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Step How It Works -->
+    <section class="py-20 bg-white border-t border-slate-200/80">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center max-w-2xl mx-auto mb-14 reveal">
+          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Zero Steep Learning Curve</span>
+          <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
+            Launch Your Outbound Engine in 3 Simple Steps
+          </h2>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div class="reveal relative rounded-2xl border border-slate-200 p-7 bg-slate-50/50">
+            <span class="text-5xl font-extrabold text-[#84F500] drop-shadow-sm">01</span>
+            <h3 class="text-xl font-extrabold text-[#062056] mt-3">Connect Your Inbox</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Link Gmail / Google Workspace or any SMTP/IMAP inbox and configure your safe daily cap and random jitter window.
+            </p>
+          </div>
+          <div class="reveal relative rounded-2xl border border-slate-200 p-7 bg-slate-50/50">
+            <span class="text-5xl font-extrabold text-[#84F500] drop-shadow-sm">02</span>
+            <h3 class="text-xl font-extrabold text-[#062056] mt-3">Import Leads &amp; Sequence</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              Upload your CSV prospect list, craft your opener plus automated follow-up steps using dynamic merge variables, and send a quick test email.
+            </p>
+          </div>
+          <div class="reveal relative rounded-2xl border border-slate-200 p-7 bg-slate-50/50">
+            <span class="text-5xl font-extrabold text-[#84F500] drop-shadow-sm">03</span>
+            <h3 class="text-xl font-extrabold text-[#062056] mt-3">Close Replies on Autopilot</h3>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              sellGym dispatches every email on schedule, halts follow-ups automatically on reply, and logs real-time opens and clicks.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pricing Section -->
+    <section id="pricing" class="py-20 bg-slate-50 border-t border-slate-200/80">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center max-w-2xl mx-auto mb-10 reveal">
+          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Simple Pricing</span>
+          <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
+            Start Free. Upgrade Only When Pipeline Scales.
+          </h2>
+          <div class="mt-6 inline-flex items-center gap-3 text-sm font-bold text-[#062056]">
+            <span>Monthly</span>
+            <button
+              id="billing-toggle"
+              type="button"
+              aria-pressed="true"
+              aria-label="Toggle annual billing discount"
+              class="relative inline-flex h-7 w-12 items-center rounded-full bg-[#062056] transition-colors focus:outline-none"
+            >
+              <span
+                id="billing-knob"
+                class="inline-block h-5 w-5 transform rounded-full bg-[#84F500] transition-transform translate-x-6"
+              ></span>
+            </button>
+            <span>Annual <span class="ml-1 rounded-full bg-lime-100 text-[#062056] px-2 py-0.5 text-xs font-extrabold">Save 20%</span></span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-7 max-w-6xl mx-auto">
+          <!-- Starter -->
+          <div class="glass-panel rounded-3xl p-8 flex flex-col justify-between reveal">
+            <div>
+              <h3 class="text-xl font-extrabold text-[#062056]">Starter</h3>
+              <p class="text-sm text-slate-500 mt-1">Perfect for founders launching their first outbound tests.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-[#062056]" data-price-monthly="0" data-price-annual="0">$0</span>
+                <span class="text-sm font-medium text-slate-500">/ mo</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-1">Free forever · no card required</p>
+              <ul class="mt-6 space-y-3 text-sm text-slate-700">
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> 1 Connected Inbox (Gmail / SMTP)</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Up to 50 automated emails / day</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> CSV upload &amp; dynamic merge tags</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Open, click &amp; reply analytics</li>
+              </ul>
+            </div>
+            <a
+              href="https://sellgym-6022.onrender.com"
+              class="mt-8 w-full text-center rounded-2xl border-2 border-[#062056] py-3.5 text-sm font-extrabold text-[#062056] hover:bg-[#062056] hover:text-white transition-colors"
+            >
+              Start Free Today
+            </a>
+          </div>
+
+          <!-- Growth (Most Popular) -->
+          <div class="rounded-3xl bg-[#062056] text-white p-8 flex flex-col justify-between shadow-navy relative ring-4 ring-[#84F500]/60 reveal">
+            <span class="absolute -top-3.5 right-6 rounded-full bg-[#84F500] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#062056]">
+              Most Popular
+            </span>
+            <div>
+              <h3 class="text-xl font-extrabold">Growth</h3>
+              <p class="text-sm text-slate-300 mt-1">For sales teams scaling multi-step follow-ups &amp; replies.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-[#84F500]" data-price-monthly="29" data-price-annual="23">$23</span>
+                <span class="text-sm font-medium text-slate-300">/ mo</span>
+              </div>
+              <p class="text-xs text-slate-300 mt-1" data-billing-note>per month, billed annually (save 20%)</p>
+              <ul class="mt-6 space-y-3 text-sm text-slate-100">
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Up to 5 Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unlimited multi-step follow-up sequences</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Smart send jitter &amp; timezone windows</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unified Unibox + auto-stop on reply</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Priority campaign drag-and-drop queue</li>
+              </ul>
+            </div>
+            <a
+              href="https://sellgym-6022.onrender.com"
+              class="mt-8 w-full text-center rounded-2xl bg-[#84F500] py-3.5 text-sm font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] transition-colors"
+            >
+              Launch Growth Campaign →
+            </a>
+          </div>
+
+          <!-- Scale Agency -->
+          <div class="glass-panel rounded-3xl p-8 flex flex-col justify-between reveal">
+            <div>
+              <h3 class="text-xl font-extrabold text-[#062056]">Scale Agency</h3>
+              <p class="text-sm text-slate-500 mt-1">Built for B2B lead-gen agencies managing client campaigns.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-[#062056]" data-price-monthly="79" data-price-annual="63">$63</span>
+                <span class="text-sm font-medium text-slate-500">/ mo</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-1" data-billing-note>per month, billed annually (save 20%)</p>
+              <ul class="mt-6 space-y-3 text-sm text-slate-700">
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Unlimited Inboxes &amp; Workspaces</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Dedicated HTTPS Mail API &amp; SMTP relay support</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Custom tracking domain setup</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Priority onboarding &amp; deliverability audit</li>
+              </ul>
+            </div>
+            <a
+              href="https://sellgym-6022.onrender.com"
+              class="mt-8 w-full text-center rounded-2xl bg-[#062056] py-3.5 text-sm font-extrabold text-white hover:bg-[#0B2F70] transition-colors"
+            >
+              Get Scale Access
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Section (Synced with FAQPage JSON-LD) -->
+    <section id="faq" class="py-20 bg-white border-t border-slate-200/80">
+      <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="text-center mb-12 reveal">
+          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">FAQ</span>
+          <h2 class="text-3xl font-extrabold text-[#062056] mt-2">
+            Frequently Asked Questions
+          </h2>
+        </div>
+
+        <div class="space-y-4 reveal">
+          <div data-faq-item class="rounded-2xl border border-slate-200 bg-slate-50/50">
+            <button type="button" data-faq-trigger aria-expanded="true" class="w-full px-6 py-4 text-left flex items-center justify-between gap-4 font-bold text-[#062056]">
+              <span>How fast can I launch my first cold email campaign with sellGym?</span>
+              <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform rotate-180" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div data-faq-content class="px-6 pb-5 text-sm text-slate-600 leading-relaxed">
+              Most teams connect an inbox, upload a CSV lead list, customize their Day 1 and follow-up templates with <code class="font-semibold text-[#062056]">{FirstName}</code> and <code class="font-semibold text-[#062056]">{CompanyName}</code> tags, and schedule live sends in under 3 minutes.
+            </div>
+          </div>
+
+          <div data-faq-item class="rounded-2xl border border-slate-200 bg-slate-50/50">
+            <button type="button" data-faq-trigger aria-expanded="false" class="w-full px-6 py-4 text-left flex items-center justify-between gap-4 font-bold text-[#062056]">
+              <span>Does sellGym stop follow-ups automatically when a prospect replies?</span>
+              <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
+              Yes. The moment a lead replies in your connected inbox, sellGym immediately clears their remaining queued follow-up slots so you never send an awkward follow-up after a conversation has started.
+            </div>
+          </div>
+
+          <div data-faq-item class="rounded-2xl border border-slate-200 bg-slate-50/50">
+            <button type="button" data-faq-trigger aria-expanded="false" class="w-full px-6 py-4 text-left flex items-center justify-between gap-4 font-bold text-[#062056]">
+              <span>How does sellGym protect my sender reputation and deliverability?</span>
+              <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
+              sellGym enforces daily inbox send limits, adds randomized human-like minute and second jitter between sends, respects each campaign's local business hours, and rotates across multiple connected inboxes.
+            </div>
+          </div>
+
+          <div data-faq-item class="rounded-2xl border border-slate-200 bg-slate-50/50">
+            <button type="button" data-faq-trigger aria-expanded="false" class="w-full px-6 py-4 text-left flex items-center justify-between gap-4 font-bold text-[#062056]">
+              <span>Which email providers can I connect to sellGym?</span>
+              <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
+              You can connect Google Workspace / Gmail accounts via OAuth or any standard SMTP/IMAP inbox such as Microsoft 365, Zoho, or custom domain mail servers.
+            </div>
+          </div>
+
+          <div data-faq-item class="rounded-2xl border border-slate-200 bg-slate-50/50">
+            <button type="button" data-faq-trigger aria-expanded="false" class="w-full px-6 py-4 text-left flex items-center justify-between gap-4 font-bold text-[#062056]">
+              <span>Can I test my email formatting and merge tags before sending to real leads?</span>
+              <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
+              Yes. Every sequence editor includes a one-click Send Test Email button that renders your real lead variables ({FirstName}, {CompanyName}, custom fields) directly to your inbox before launch.
+            </div>
+          </div>
+
+          <div data-faq-item class="rounded-2xl border border-slate-200 bg-slate-50/50">
+            <button type="button" data-faq-trigger aria-expanded="false" class="w-full px-6 py-4 text-left flex items-center justify-between gap-4 font-bold text-[#062056]">
+              <span>Is there a free plan to get started?</span>
+              <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
+              Yes. You can start on the Starter plan at $0/month with zero credit card required and upgrade only when you add multiple inboxes or team workspaces.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Conversion Banner -->
+    <section class="py-20 px-4 sm:px-6 lg:px-8 bg-slate-50">
+      <div class="max-w-5xl mx-auto rounded-3xl bg-[#062056] text-white p-10 sm:p-14 text-center relative overflow-hidden shadow-navy reveal">
+        <div class="absolute -top-20 -right-20 h-64 w-64 rounded-full bg-[#84F500]/20 blur-3xl pointer-events-none"></div>
+        <div class="relative z-10 max-w-2xl mx-auto space-y-5">
+          <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight">
+            Ready to Turn Cold Leads Into Booked Calls on Autopilot?
+          </h2>
+          <p class="text-slate-300 text-base">
+            Join founders and outbound teams running personalized follow-up sequences with zero enterprise bloat.
+          </p>
+          <div class="pt-2 flex flex-col sm:flex-row items-center justify-center gap-4">
+            <a
+              href="https://sellgym-6022.onrender.com"
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-[#84F500] px-8 py-4 text-base font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] hover:-translate-y-0.5 transition-all"
+            >
+              Launch Your Free Account →
+            </a>
+            <a
+              href="https://sellgym-6022.onrender.com/login"
+              class="w-full sm:w-auto inline-flex items-center justify-center rounded-2xl border border-white/25 px-7 py-4 text-base font-bold text-white hover:bg-white/10 transition-colors"
+            >
+              Sign In to Dashboard
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="bg-[#041438] text-slate-300 py-14 border-t border-white/10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-4 gap-10">
+      <div class="space-y-3">
+        <div class="text-2xl font-extrabold text-white tracking-tight">
+          sell<span class="text-[#84F500]">G</span>ym
+        </div>
+        <p class="text-xs font-semibold text-[#84F500]">Sales, on autopilot.</p>
+        <p class="text-xs text-slate-400 leading-relaxed">
+          Automated B2B cold email sequences, smart deliverability pacing, and live Unibox analytics.
+        </p>
+      </div>
+
+      <div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Platform</h4>
+        <ul class="space-y-2 text-sm">
+          <li><a href="#showcase" class="hover:text-[#84F500] transition-colors">Sequence Builder</a></li>
+          <li><a href="#features" class="hover:text-[#84F500] transition-colors">Deliverability Engine</a></li>
+          <li><a href="#calculator" class="hover:text-[#84F500] transition-colors">ROI Calculator</a></li>
+          <li><a href="#pricing" class="hover:text-[#84F500] transition-colors">Pricing</a></li>
+        </ul>
+      </div>
+
+      <div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Account</h4>
+        <ul class="space-y-2 text-sm">
+          <li><a href="https://sellgym-6022.onrender.com" class="hover:text-[#84F500] transition-colors">Create Free Account</a></li>
+          <li><a href="https://sellgym-6022.onrender.com/login" class="hover:text-[#84F500] transition-colors">Dashboard Login</a></li>
+          <li><a href="#faq" class="hover:text-[#84F500] transition-colors">Help &amp; FAQ</a></li>
+        </ul>
+      </div>
+
+      <div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Status</h4>
+        <div class="inline-flex items-center gap-2 rounded-full bg-white/5 border border-white/10 px-3 py-1.5 text-xs">
+          <span class="h-2 w-2 rounded-full bg-[#84F500]"></span>
+          <span>All Outreach Engines Operational</span>
+        </div>
+      </div>
+    </div>
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-8 border-t border-white/10 text-xs text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
+      <span>© 2026 sellGym. All rights reserved.</span>
+      <span>Hosted cleanly for instant global edge delivery.</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

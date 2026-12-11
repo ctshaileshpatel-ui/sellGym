@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    color: #0f172a;
+    background-color: #f8fafc;
+  }
+}
+
+/* Frosted surfaces & mesh background */
+.hero-mesh {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(at 88% 10%, rgba(132, 245, 0, 0.2) 0px, transparent 48%),
+    radial-gradient(at 12% 20%, rgba(11, 47, 112, 0.08) 0px, transparent 52%),
+    radial-gradient(at 50% 95%, rgba(132, 245, 0, 0.1) 0px, transparent 50%);
+}
+
+.glass-nav {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+}
+
+.glass-dark {
+  background: rgba(6, 32, 86, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+/* Custom subtle grid texture */
+.bg-grid-slate {
+  background-size: 36px 36px;
+  background-image:
+    linear-gradient(to right, rgba(6, 32, 86, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(6, 32, 86, 0.04) 1px, transparent 1px);
+}
+
+/* Entrance & micro-animations */
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+.animate-float-slow {
+  animation: float-slow 5.5s ease-in-out infinite;
+}
+
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Range slider styling for ROI Calculator */
+input[type='range'].sellgym-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  outline: none;
+}
+
+input[type='range'].sellgym-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #062056;
+  border: 3px solid #84f500;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(6, 32, 86, 0.28);
+  transition: transform 0.15s ease;
+}
+
+input[type='range'].sellgym-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type='range'].sellgym-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #062056;
+  border: 3px solid #84f500;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(6, 32, 86, 0.28);
+}
