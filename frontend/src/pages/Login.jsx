@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth, setAccessToken } from '../context/AuthContext';
 import { FileUploadArea } from '../components/ui/FileUploadArea';
+import BrandLogo from '../components/BrandLogo';
 
 const BACKUP_MIN_PASSWORD_LEN = 8;
 
@@ -338,13 +339,11 @@ export default function Login() {
       : 'Sign in to your account';
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="max-w-md w-full space-y-8 p-8">
-        <div>
-          <h1 className="text-center text-3xl font-bold text-gray-900">
-            Quickly
-          </h1>
-          <h2 className="mt-2 text-center text-lg text-gray-600">
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-white to-lime-50/50 px-4 py-10">
+      <div className="max-w-md w-full space-y-7 p-8 bg-white rounded-2xl shadow-xl border border-slate-200/80">
+        <div className="text-center">
+          <BrandLogo variant="full" />
+          <h2 className="mt-5 text-center text-base font-medium text-slate-600">
             {heading}
           </h2>
         </div>
@@ -364,7 +363,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={unlockBusy || !hasSetupCode}
-              className="w-full py-2.5 px-4 rounded-lg text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-[#062056] hover:bg-[#0B2F70] transition-colors disabled:opacity-50 shadow-sm"
             >
               {unlockBusy ? 'Checking…' : 'Continue'}
             </button>
@@ -432,7 +431,7 @@ export default function Login() {
               <button
                 type="submit"
                 disabled={registerBusy}
-                className="w-full py-2.5 px-4 rounded-lg text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-[#062056] hover:bg-[#0B2F70] transition-colors disabled:opacity-50 shadow-sm"
               >
                 {registerBusy ? 'Creating account…' : 'Create admin account'}
               </button>
@@ -477,7 +476,7 @@ export default function Login() {
                     </button>
                   </div>
                   <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                    Use a Quickly backup file (<code className="text-[11px]">.qbk</code>). If the backup is encrypted, you need the password — losing it
+                    Use a sellGym backup file (<code className="text-[11px]">.qbk</code>). If the backup is encrypted, you need the password — losing it
                     means the data in that file is unrecoverable. The optional hint is stored in plain text in the file.
                   </p>
 
@@ -754,7 +753,7 @@ export default function Login() {
               <button
                 type="submit"
                 disabled={loginBusy}
-                className="w-full py-2.5 px-4 rounded-lg text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-[#062056] hover:bg-[#0B2F70] transition-colors disabled:opacity-50 shadow-sm"
               >
                 {loginBusy ? 'Signing in…' : 'Sign in'}
               </button>

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import logo from '../../assets/quickly_logo.svg';
+import BrandLogo from '../BrandLogo';
 import {
   RiSendPlaneLine,
   RiLineChartLine,
@@ -73,9 +73,9 @@ function buildBugUrl(version) {
     '**Environment**',
     `- OS: ${getOS()}`,
     `- Browser: ${getBrowser()}`,
-    `- Quickly version: ${version || 'unknown'}`,
+      `- sellGym version: ${version || 'unknown'}`,
   ].join('\n');
-  return `https://github.com/AbdelftahZowail/Quickly/issues/new?labels=bug&title=%5BBug%5D%20&body=${encodeURIComponent(body)}`;
+  return `https://github.com/ctshaileshpatel-ui/sellGym/issues/new?labels=bug&title=%5BBug%5D%20&body=${encodeURIComponent(body)}`;
 }
 
 function buildFeatureUrl() {
@@ -90,7 +90,7 @@ function buildFeatureUrl() {
     '',
     '**Additional context**',
   ].join('\n');
-  return `https://github.com/AbdelftahZowail/Quickly/issues/new?labels=enhancement&title=%5BFeature%5D%20&body=${encodeURIComponent(body)}`;
+  return `https://github.com/ctshaileshpatel-ui/sellGym/issues/new?labels=enhancement&title=%5BFeature%5D%20&body=${encodeURIComponent(body)}`;
 }
 
 export default function Sidebar({ collapsed, onToggle }) {
@@ -119,28 +119,25 @@ export default function Sidebar({ collapsed, onToggle }) {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-  const widthClass = collapsed ? 'w-16' : 'w-44';
+  const widthClass = collapsed ? 'w-16' : 'w-48';
   const justifyLogo = collapsed ? 'justify-center' : '';
 
   return (
     <nav
-      className={`fixed top-0 left-0 z-40 h-full bg-gray-800 text-gray-300 flex flex-col p-3 transition-width duration-200 ${
+      className={`fixed top-0 left-0 z-40 h-full bg-[#06183D] border-r border-white/10 text-slate-300 flex flex-col p-3 transition-width duration-200 shadow-lg ${
         widthClass
       }`}
     >
       <NavLink
         to="/"
-        className={`mb-8 flex items-center gap-2 no-underline hover:no-underline ${
+        className={`mb-7 mt-1 flex items-center gap-2 no-underline hover:no-underline ${
           justifyLogo
         }`}
-        title="Home"
+        title="sellGym — Sales, on autopilot."
       >
-        <img src={logo} alt="Quickly logo" className="h-8 w-8" />
-        {!collapsed && (
-          <span className="text-primary font-extrabold text-xl">Quickly</span>
-        )}
+        <BrandLogo variant="sidebar" collapsed={collapsed} />
       </NavLink>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         {links.map(l => (
           <div key={l.to} className="relative group">
             <NavLink
@@ -151,10 +148,10 @@ export default function Sidebar({ collapsed, onToggle }) {
                   isActive ||
                   (l.to === '/analytics' && location.pathname === '/') ||
                   (l.to.startsWith('/settings') && location.pathname === '/settings');
-                return `flex items-center py-2 rounded px-2 transition-colors transition-transform transform-gpu active:scale-95 hover:scale-102 duration-150 whitespace-nowrap !no-underline !hover:no-underline ${
+                return `flex items-center py-2.5 rounded-lg px-2.5 transition-all duration-150 whitespace-nowrap !no-underline !hover:no-underline ${
                   active
-                    ? 'text-primary font-semibold bg-gray-700'
-                    : 'hover:bg-gray-700/50'
+                    ? 'text-[#84F500] font-semibold bg-white/10 shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`;
               }}
             >
@@ -190,15 +187,15 @@ export default function Sidebar({ collapsed, onToggle }) {
           <NavLink
             to="/system-health"
             className={({ isActive }) =>
-              `flex items-center py-2 rounded px-2 transition-colors transition-transform transform-gpu active:scale-95 hover:scale-102 duration-150 whitespace-nowrap !no-underline !hover:no-underline ${
-                isActive ? 'text-primary font-semibold bg-gray-700' : 'hover:bg-gray-700/50'
+              `flex items-center py-2.5 rounded-lg px-2.5 transition-all duration-150 whitespace-nowrap !no-underline !hover:no-underline ${
+                isActive ? 'text-[#84F500] font-semibold bg-white/10' : 'text-slate-300 hover:text-white hover:bg-white/5'
               }`
             }
           >
             <span className="flex-shrink-0 relative inline-flex">
               <RiHeartPulseLine size={20} />
               <span
-                className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-gray-800 ${healthDotColor}`}
+                className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#06183D] ${healthDotColor}`}
               />
             </span>
             {!collapsed && <span className="ml-2">System Health</span>}
@@ -214,8 +211,8 @@ export default function Sidebar({ collapsed, onToggle }) {
         <div className="relative group" ref={helpRef}>
           <button
             onClick={() => { setHelpOpen(prev => !prev); }}
-            className={`w-full flex items-center py-2 rounded px-2 transition-colors transition-transform transform-gpu active:scale-95 hover:scale-102 duration-150 whitespace-nowrap ${
-              helpOpen ? 'text-primary font-semibold bg-gray-700' : 'hover:bg-gray-700/50 text-gray-300'
+            className={`w-full flex items-center py-2.5 rounded-lg px-2.5 transition-all duration-150 whitespace-nowrap ${
+              helpOpen ? 'text-[#84F500] font-semibold bg-white/10' : 'hover:bg-white/5 text-slate-300 hover:text-white'
             }`}
           >
             <span className="flex-shrink-0"><RiInformationLine size={20} /></span>
@@ -230,46 +227,46 @@ export default function Sidebar({ collapsed, onToggle }) {
           )}
 
           {helpOpen && (
-            <div className="absolute bottom-0 left-full ml-2 w-52 bg-gray-900 border border-gray-700 rounded-lg shadow-xl z-[60] overflow-hidden">
+            <div className="absolute bottom-0 left-full ml-2 w-52 bg-[#06183D] border border-white/15 rounded-lg shadow-xl z-[60] overflow-hidden">
 
               {/* Deliverability Tips — navigates to full page */}
               <button
                 onClick={() => { setHelpOpen(false); startOnboarding(); }}
-                className="w-full text-left block px-3 py-2 text-sm text-gray-300 hover:text-primary hover:bg-gray-700"
+                className="w-full text-left block px-3 py-2 text-sm text-slate-200 hover:text-[#84F500] hover:bg-white/10"
               >
                 App Tour
               </button>
 
-              <div className="border-t border-gray-700" />
+              <div className="border-t border-white/10" />
 
               <NavLink
                 to="/deliverability-tips"
                 onClick={() => setHelpOpen(false)}
-                className="block px-3 py-2 text-sm text-gray-300 hover:text-primary hover:bg-gray-700 !no-underline"
+                className="block px-3 py-2 text-sm text-slate-200 hover:text-[#84F500] hover:bg-white/10 !no-underline"
               >
                 Deliverability Tips
               </NavLink>
 
-              <div className="border-t border-gray-700" />
+              <div className="border-t border-white/10" />
 
               {/* Report a Bug */}
               <a
                 href={buildBugUrl(appVersion)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block px-3 py-2 text-sm text-gray-300 hover:text-primary hover:bg-gray-700"
+                className="block px-3 py-2 text-sm text-slate-200 hover:text-[#84F500] hover:bg-white/10"
               >
                 Report a Bug
               </a>
 
-              <div className="border-t border-gray-700" />
+              <div className="border-t border-white/10" />
 
               {/* Suggest a Feature */}
               <a
                 href={buildFeatureUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block px-3 py-2 text-sm text-gray-300 hover:text-primary hover:bg-gray-700"
+                className="block px-3 py-2 text-sm text-slate-200 hover:text-[#84F500] hover:bg-white/10"
               >
                 Suggest a Feature
               </a>
@@ -281,16 +278,16 @@ export default function Sidebar({ collapsed, onToggle }) {
         <div className="flex items-center justify-between mr-1">
         {!collapsed && (
           <span
-            className="pl-2 text-[11px] leading-none text-gray-500 select-text"
-            title={appVersion ? `Quickly ${appVersion}` : 'Development build'}
+            className="pl-2 text-[11px] leading-none text-slate-400 select-text"
+            title={appVersion ? `sellGym ${appVersion}` : 'sellGym'}
           >
-            {appVersion ? `v${appVersion}` : 'dev'}
+            {appVersion ? `v${appVersion}` : 'v1.0'}
           </span>
         )}
         <button
           onClick={onToggle}
           onMouseDown={e => e.preventDefault()}
-          className="text-gray-400 hover:text-primary focus:outline-none focus-visible:outline-none focus:ring-0 bg-transparent focus:bg-transparent active:bg-transparent transition-transform duration-200 active:scale-90"
+          className="text-slate-400 hover:text-[#84F500] focus:outline-none focus-visible:outline-none focus:ring-0 bg-transparent focus:bg-transparent active:bg-transparent transition-transform duration-200 active:scale-90"
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           <RiSidebarFoldLine

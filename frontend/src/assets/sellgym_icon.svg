@@ -1,0 +1,24 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Top sweeping navy circuit arm -->
+  <path
+    d="M96 31H56C35 31 24 41 24 54C24 66 33 73 48 73H74C82 73 86 76 86 81C86 87 79 92 65 92H30"
+    stroke="#062056"
+    stroke-width="15"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Middle circuit branch to center node -->
+  <path
+    d="M44 55H72C90 55 102 64 102 78C102 93 88 103 65 103H30"
+    stroke="#062056"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Top-right lime node -->
+  <circle cx="96" cy="31" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+  <!-- Center-left lime node -->
+  <circle cx="44" cy="55" r="12" fill="#84F500" stroke="#062056" stroke-width="5.5" />
+  <!-- Bottom-left lime node -->
+  <circle cx="30" cy="99" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+</svg>

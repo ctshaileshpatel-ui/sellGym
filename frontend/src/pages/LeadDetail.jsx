@@ -233,7 +233,7 @@ export default function LeadDetail() {
                       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-500 sm:grid-cols-4">
                         <div>
                           <dt>Channel</dt>
-                          <dd className="text-gray-700 dark:text-gray-200">{row.channel || 'Quickly'}</dd>
+                          <dd className="text-gray-700 dark:text-gray-200">{row.channel || 'sellGym'}</dd>
                         </div>
                         <div>
                           <dt>Campaign</dt>

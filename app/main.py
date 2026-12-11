@@ -241,7 +241,33 @@ async def lifespan(app: FastAPI):
         schedule.shutdown(wait=False)
 
 
-app = FastAPI(title="Quickly", lifespan=lifespan)
+app = FastAPI(title="sellGym", lifespan=lifespan)
+
+# ---------------------------------------------------------------------------
+# Performance: GZip compression (excluding SSE stream) + immutable /assets cache
+# ---------------------------------------------------------------------------
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
+
+
+class _SelectiveGZipMiddleware(GZipMiddleware):
+    """Compress JSON/JS/CSS/HTML payloads while leaving SSE streams unbuffered."""
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path", "").endswith("/events"):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+app.add_middleware(_SelectiveGZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def _cache_hashed_assets(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/assets/") and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    return response
 
 # ---------------------------------------------------------------------------
 # Security middleware (CSP, HSTS, X-Frame-Options, …)

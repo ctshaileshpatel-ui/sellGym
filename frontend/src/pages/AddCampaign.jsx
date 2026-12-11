@@ -46,7 +46,14 @@ export default function AddCampaign() {
     : tzList;
 
   useEffect(() => {
-    api.get('/inboxes').then(setInboxes).catch(() => {
+    api.get('/inboxes').then((list) => {
+      setInboxes(list);
+      // Auto-select active inboxes on first campaign creation so users don't miss assigning one
+      const activeIds = (list || []).filter(i => !i.paused).map(i => i.id);
+      if (activeIds.length > 0) {
+        setForm(f => (f.inbox_ids.length === 0 ? { ...f, inbox_ids: activeIds } : f));
+      }
+    }).catch(() => {
       setMessage({ type: 'error', text: 'Could not load inboxes. Add inboxes first.' });
     });
   }, []);
@@ -77,10 +84,14 @@ export default function AddCampaign() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (form.sending_hours_start && form.sending_hours_end && form.sending_hours_end <= form.sending_hours_start) {
+      setMessage({ type: 'error', text: 'Sending window end must be later than start time (same-day window).' });
+      return;
+    }
     try {
       const data = await api.post('/campaigns', form);
       setMessage({ type: 'success', text: `Campaign created. ` });
-      navigate(`/campaigns/${data.id}#analytics`);
+      navigate(`/campaigns/${data.id}#sequences`);
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     }

@@ -6,8 +6,13 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // primary color used throughout the app; can be changed globally
-        primary: '#14b8a6',
+        // Primary brand color (sellGym navy) + accent tokens
+        primary: '#0B2F70',
+        brand: {
+          navy: '#062056',
+          deep: '#06183D',
+          lime: '#84F500',
+        },
       },
       fontFamily: {
         sans: ['Figtree', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont',

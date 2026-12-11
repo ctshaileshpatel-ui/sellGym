@@ -103,11 +103,10 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  // On mount: check setup status, try refresh from httpOnly cookie
+  // On mount: check setup status and refresh session in parallel for faster initial load
   useEffect(() => {
     (async () => {
-      await checkSetup();
-      await refreshToken();
+      await Promise.all([checkSetup(), refreshToken()]);
       setLoading(false);
     })();
   }, [checkSetup, refreshToken]);

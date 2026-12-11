@@ -13,17 +13,17 @@ import {
   RiCloseLine,
   RiCheckLine,
 } from 'react-icons/ri';
-import logo from '../assets/quickly_logo.svg';
+import BrandLogo from './BrandLogo';
 
 /* ── step definitions ─────────────────────────────────────────────────────── */
 const steps = [
   {
     id: 'welcome',
     icon: <RiRocketLine size={40} />,
-    title: 'Welcome to Quickly',
-    subtitle: 'Your email outreach platform',
+    title: 'Welcome to sellGym',
+    subtitle: 'Sales, on autopilot.',
     description:
-      'Quickly helps you send personalized cold email campaigns at scale using your Gmail accounts. ' +
+      'sellGym helps you send personalized cold email campaigns at scale using your Gmail, Office 365, and SMTP accounts. ' +
       'This quick tour will walk you through the key features so you can hit the ground running.',
     highlights: [
       'Send multi-step email sequences automatically',
@@ -31,7 +31,7 @@ const steps = [
       'Manage multiple Gmail accounts with smart scheduling',
       'A/B test your email copy for better results',
     ],
-    color: 'from-teal-500 to-emerald-500',
+    color: 'from-[#062056] to-[#0B2F70]',
   },
   {
     id: 'inboxes',
@@ -57,7 +57,7 @@ const steps = [
     title: 'Create Campaigns',
     subtitle: 'Multi-step email sequences',
     description:
-      'Campaigns are the core of Quickly. Each campaign contains a sequence of emails that are ' +
+      'Campaigns are the core of sellGym. Each campaign contains a sequence of emails that are ' +
       'sent automatically at intervals you define.',
     highlights: [
       'Build multi-step sequences (initial email + follow-ups)',
@@ -94,7 +94,7 @@ const steps = [
     title: 'Smart Scheduling',
     subtitle: 'Queue engine & strategies',
     description:
-      'Quickly\'s scheduling engine automatically queues emails based on your inbox limits, ' +
+      'sellGym\'s scheduling engine automatically queues emails based on your inbox limits, ' +
       'campaign settings, and sending windows. No manual scheduling needed.',
     highlights: [
       'Priority mode — drag campaigns to set send order',
@@ -278,7 +278,7 @@ export default function Onboarding() {
           {/* logo watermark for welcome step */}
           {current === 0 && (
             <div className="flex justify-center mb-4">
-              <img src={logo} alt="Quickly" className="h-12 w-12 opacity-80" />
+              <BrandLogo variant="full" />
             </div>
           )}
 

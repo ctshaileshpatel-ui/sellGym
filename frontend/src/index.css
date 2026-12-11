@@ -42,12 +42,12 @@ button {
   box-shadow: none !important;
 }
 *:focus-visible {
-  outline: 2px solid theme('colors.teal.500') !important;
+  outline: 2px solid #0B2F70 !important;
   outline-offset: 2px;
 }
 
 
-a { @apply text-teal-500 hover:underline; }
+a { @apply text-primary hover:underline; }
 
 /* Onboarding modal entrance animation */
 @keyframes onboarding-in {
@@ -64,7 +64,7 @@ input[type="text"], input[type="email"], input[type="number"], input[type="passw
 input[type="text"]:focus-visible, input[type="email"]:focus-visible,
 input[type="number"]:focus-visible, input[type="password"]:focus-visible,
 select:focus-visible, textarea:focus-visible {
-  @apply ring-teal-500 border-teal-500;
+  @apply ring-primary border-primary;
 }
 
 /* make table cells easier to scan */
@@ -88,19 +88,19 @@ tr.drag-over td { border-top: 2px solid rgba(34, 211, 238, 0.8); }
 /* schedule styles copied from legacy CSS */
 .stats-row { @apply flex flex-wrap gap-6 mb-4; }
 .stat-card { @apply bg-white border border-gray-300 rounded p-3 min-w-[140px]; }
-.stat-card .num { @apply text-xl font-bold text-teal-400; }
+.stat-card .num { @apply text-xl font-bold text-primary; }
 .stat-card .lbl { @apply text-xs text-gray-500; }
 .cal-toolbar { @apply flex flex-wrap items-center gap-3 mb-4; }
 .section-hdr { @apply cursor-pointer select-none text-gray-500 text-sm font-semibold flex items-center gap-1; }
 .section-hdr:hover { @apply text-gray-900; }
 .section-hdr .arrow { @apply transition-transform duration-150 inline-block; }
 .section-hdr .arrow.open { @apply rotate-90; }
-.date-hdr { @apply text-teal-400 font-semibold text-sm py-1 border-b border-gray-300 mt-3; }
+.date-hdr { @apply text-primary font-semibold text-sm py-1 border-b border-gray-300 mt-3; }
 .email-row { @apply py-2 border-b border-gray-300 flex items-center gap-4 text-sm cursor-pointer transition-colors; }
 .email-row.header { @apply cursor-default font-semibold bg-gray-100; }
 .email-row.header:hover { @apply bg-gray-100; }
-.email-row:hover { @apply bg-teal-50; }
-.email-row.expanded { @apply bg-teal-100; }
+.email-row:hover { @apply bg-slate-100; }
+.email-row.expanded { @apply bg-blue-50; }
 .email-row .time-col { @apply w-14 text-gray-500 font-mono; }
 .email-row .status-col { @apply w-20; }
 .email-row .lead-col { @apply w-44 overflow-hidden truncate font-mono text-xs; }
@@ -199,7 +199,7 @@ html, body, #root {
 .markdown-body h3 { font-size: 1em; }
 .markdown-body ul { list-style: disc; padding-left: 1.25em; }
 .markdown-body ol { list-style: decimal; padding-left: 1.25em; }
-.markdown-body a { color: #0f766e; text-decoration: underline; }
+.markdown-body a { color: #0B2F70; text-decoration: underline; }
 .markdown-body code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9em;
@@ -221,7 +221,7 @@ html, body, #root {
 }
 .markdown-body img { max-width: 100%; height: auto; border-radius: 0.375em; }
 .markdown-body hr { border: 0; border-top: 1px solid rgba(0, 0, 0, 0.12); }
-.dark .markdown-body a { color: #5eead4; }
+.dark .markdown-body a { color: #84F500; }
 .dark .markdown-body code, .dark .markdown-body pre { background: rgba(255, 255, 255, 0.1); }
 .dark .markdown-body blockquote { border-left-color: rgba(255, 255, 255, 0.2); }
 .dark .markdown-body hr { border-top-color: rgba(255, 255, 255, 0.15); }
