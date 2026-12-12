@@ -217,6 +217,8 @@
       <a href="#calculator" class="block text-sm font-semibold text-slate-700 py-1.5">ROI Calculator</a>
       <a href="#pricing" class="block text-sm font-semibold text-slate-700 py-1.5">Pricing</a>
       <a href="#faq" class="block text-sm font-semibold text-slate-700 py-1.5">FAQ</a>
+      <a href="/privacy" class="block text-sm font-semibold text-slate-700 py-1.5">Privacy Policy</a>
+      <a href="/contact" class="block text-sm font-semibold text-slate-700 py-1.5">Contact</a>
       <div class="pt-2 flex flex-col gap-2 border-t border-slate-100">
         <a href="https://sellgym-6022.onrender.com/login" class="w-full text-center py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#062056]">Log In</a>
         <a href="https://sellgym-6022.onrender.com" class="w-full text-center py-2.5 rounded-xl bg-[#84F500] text-sm font-extrabold text-[#062056]">Start Sending Free →</a>
@@ -281,11 +283,11 @@
               <span class="text-emerald-600 font-bold">✓</span> No credit card required
             </span>
             <span class="inline-flex items-center gap-1.5">
-              <span class="text-emerald-600 font-bold">✓</span> Gmail &amp; SMTP ready
+              <span class="text-emerald-600 font-bold">✓</span> Gmail, API &amp; SMTP ready
             </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="text-emerald-600 font-bold">✓</span> Launch in 3 minutes
-            </span>
+            <a href="/privacy" class="inline-flex items-center gap-1.5 text-[#0B2F70] font-semibold hover:underline">
+              <span class="text-emerald-600 font-bold">✓</span> Privacy &amp; Google Limited Use
+            </a>
           </div>
         </div>
 
@@ -908,6 +910,33 @@
       </div>
     </section>
 
+    <!-- Google Workspace / Gmail Integration & Limited Use Transparency -->
+    <section id="google-integration" class="py-16 bg-white border-t border-slate-200/80">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="glass-panel rounded-3xl p-7 sm:p-10 space-y-4 reveal">
+          <div class="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#062056]">
+            Google Workspace &amp; Gmail Data Transparency
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-[#062056]">
+            Why sellGym Requests Gmail Access — and How We Protect It
+          </h2>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            <strong>sellGym</strong> (operated by CodeTheorem) is a B2B outbound email automation platform. When you choose to connect a Google / Gmail inbox, sellGym requests Gmail OAuth permissions strictly to: (1) send the campaign emails and scheduled follow-ups you configure from your own inbox, (2) read outbound Message-ID headers so follow-ups stay in the same thread, and (3) sync replies into your Unibox so follow-up sequences automatically stop the instant a prospect responds.
+          </p>
+          <p class="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-4 font-medium">
+            sellGym's use and transfer to any other app of information received from Google APIs adheres to the
+            <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" class="text-[#0B2F70] font-bold underline">Google API Services User Data Policy</a>,
+            including the Limited Use requirements. We never sell Gmail data, never use it for advertising, and never train AI/ML models on your emails.
+          </p>
+          <div class="flex flex-wrap gap-4 pt-1 text-sm font-bold">
+            <a href="/privacy" class="text-[#0B2F70] hover:underline">Read Full Privacy Policy →</a>
+            <a href="/data-deletion" class="text-[#0B2F70] hover:underline">How to Revoke &amp; Delete Data →</a>
+            <a href="/security" class="text-[#0B2F70] hover:underline">Security Architecture →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Bottom Conversion Banner -->
     <section class="py-20 px-4 sm:px-6 lg:px-8 bg-slate-50">
       <div class="max-w-5xl mx-auto rounded-3xl bg-[#062056] text-white p-10 sm:p-14 text-center relative overflow-hidden shadow-navy reveal">
@@ -947,8 +976,9 @@
         </div>
         <p class="text-xs font-semibold text-[#84F500]">Sales, on autopilot.</p>
         <p class="text-xs text-slate-400 leading-relaxed">
-          Automated B2B cold email sequences, smart deliverability pacing, and live Unibox analytics.
+          Automated B2B cold email sequences, smart deliverability pacing, and live Unibox analytics. Operated by CodeTheorem, India.
         </p>
+        <p class="text-xs text-slate-400">Support: [YOUR_SUPPORT_EMAIL]</p>
       </div>
 
       <div>
@@ -967,20 +997,31 @@
           <li><a href="https://sellgym-6022.onrender.com" class="hover:text-[#84F500] transition-colors">Create Free Account</a></li>
           <li><a href="https://sellgym-6022.onrender.com/login" class="hover:text-[#84F500] transition-colors">Dashboard Login</a></li>
           <li><a href="#faq" class="hover:text-[#84F500] transition-colors">Help &amp; FAQ</a></li>
+          <li><a href="/contact" class="hover:text-[#84F500] transition-colors">Contact Us</a></li>
         </ul>
       </div>
 
       <div>
-        <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Status</h4>
-        <div class="inline-flex items-center gap-2 rounded-full bg-white/5 border border-white/10 px-3 py-1.5 text-xs">
-          <span class="h-2 w-2 rounded-full bg-[#84F500]"></span>
-          <span>All Outreach Engines Operational</span>
-        </div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Legal &amp; Trust</h4>
+        <ul class="space-y-2 text-sm">
+          <li><a href="/privacy" class="hover:text-[#84F500] transition-colors">Privacy Policy</a></li>
+          <li><a href="/terms" class="hover:text-[#84F500] transition-colors">Terms of Service</a></li>
+          <li><a href="/acceptable-use" class="hover:text-[#84F500] transition-colors">Acceptable Use</a></li>
+          <li><a href="/data-deletion" class="hover:text-[#84F500] transition-colors">Data Deletion</a></li>
+          <li><a href="/security" class="hover:text-[#84F500] transition-colors">Security Overview</a></li>
+        </ul>
       </div>
     </div>
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-8 border-t border-white/10 text-xs text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
-      <span>© 2026 sellGym. All rights reserved.</span>
-      <span>Hosted cleanly for instant global edge delivery.</span>
+      <span>© 2026 sellGym · CodeTheorem (India). All rights reserved.</span>
+      <span class="flex flex-wrap gap-4">
+        <a href="/privacy" class="hover:text-slate-300">Privacy</a>
+        <a href="/terms" class="hover:text-slate-300">Terms</a>
+        <a href="/acceptable-use" class="hover:text-slate-300">Anti-Spam</a>
+        <a href="/data-deletion" class="hover:text-slate-300">Data Deletion</a>
+        <a href="/security" class="hover:text-slate-300">Security</a>
+        <a href="/contact" class="hover:text-slate-300">Contact</a>
+      </span>
     </div>
   </footer>
 

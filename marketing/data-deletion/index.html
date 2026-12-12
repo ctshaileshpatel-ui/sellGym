@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data Deletion &amp; Google Access Revocation — sellGym</title>
+  <meta name="description" content="Step-by-step instructions to disconnect Gmail, revoke Google OAuth permissions, and request permanent account and data deletion from sellGym." />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#062056" />
+  <link rel="canonical" href="https://sell-gym-weld.vercel.app/data-deletion" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="sellGym" />
+  <meta property="og:url" content="https://sell-gym-weld.vercel.app/data-deletion" />
+  <meta property="og:title" content="Data Deletion &amp; Revocation — sellGym" />
+  <meta property="og:description" content="How to revoke Google access and permanently delete your sellGym workspace data." />
+  <meta property="og:image" content="/og-image.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+</head>
+<body class="antialiased bg-slate-50 text-slate-900 selection:bg-[#84F500] selection:text-[#062056]">
+  <header class="glass-nav sticky top-0 z-40 border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <a href="/" class="flex items-center gap-2.5 focus:outline-none">
+        <svg class="h-9 w-9 shrink-0" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M96 31H56C35 31 24 41 24 54C24 66 33 73 48 73H74C82 73 86 76 86 81C86 87 79 92 65 92H30" stroke="#062056" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M44 55H72C90 55 102 64 102 78C102 93 88 103 65 103H30" stroke="#062056" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="96" cy="31" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+          <circle cx="44" cy="55" r="12" fill="#84F500" stroke="#062056" stroke-width="5.5" />
+          <circle cx="30" cy="99" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+        </svg>
+        <div class="leading-none">
+          <span class="text-xl font-extrabold tracking-tight text-[#062056]">sell<span class="text-[#84F500]">G</span>ym</span>
+          <span class="block text-[10px] font-semibold tracking-wide text-slate-500 mt-0.5">Sales, on autopilot.</span>
+        </div>
+      </a>
+      <nav class="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600" aria-label="Primary Navigation">
+        <a href="/#features" class="hover:text-[#062056]">Features</a>
+        <a href="/privacy" class="hover:text-[#062056]">Privacy</a>
+        <a href="/terms" class="hover:text-[#062056]">Terms</a>
+        <a href="/data-deletion" class="text-[#062056] font-bold">Data Deletion</a>
+        <a href="/security" class="hover:text-[#062056]">Security</a>
+        <a href="/contact" class="hover:text-[#062056]">Contact</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="https://sellgym-6022.onrender.com/login" class="hidden sm:inline-block px-3 py-2 text-sm font-semibold text-[#062056] hover:bg-slate-100 rounded-xl">Log In</a>
+        <a href="https://sellgym-6022.onrender.com" class="inline-flex items-center gap-1.5 rounded-xl bg-[#062056] px-4 py-2 text-sm font-bold text-white hover:bg-[#0B2F70]">Open App <span class="text-[#84F500]">→</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+    <div class="mb-8">
+      <div class="inline-flex items-center gap-2 rounded-full bg-lime-100 px-3 py-1 text-xs font-bold text-[#062056] mb-3">User Control</div>
+      <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#062056]">Data Deletion &amp; Google Access Revocation</h1>
+      <p class="text-sm text-slate-500 mt-2">
+        <strong>Effective Date:</strong> December 12, 2026 &nbsp;·&nbsp; <strong>Last Updated:</strong> December 12, 2026
+      </p>
+    </div>
+
+    <nav aria-label="Table of Contents" class="glass-panel rounded-2xl p-6 mb-10">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-[#062056] mb-3">Table of Contents</h2>
+      <ol class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm text-[#0B2F70] font-medium list-decimal list-inside">
+        <li><a href="#step-disconnect" class="hover:underline">Step 1: Disconnect Gmail Inside sellGym</a></li>
+        <li><a href="#step-revoke-google" class="hover:underline">Step 2: Revoke Access in Google Account</a></li>
+        <li><a href="#step-account-deletion" class="hover:underline">Step 3: Request Full Account Deletion</a></li>
+        <li><a href="#timeline-scope" class="hover:underline">Timeline &amp; What Is Deleted vs Retained</a></li>
+      </ol>
+    </nav>
+
+    <article class="space-y-8 text-slate-700 leading-relaxed">
+      <section id="step-disconnect" class="glass-panel rounded-2xl p-6 space-y-3">
+        <h2 class="text-xl font-extrabold text-[#062056]">Step 1: Disconnect &amp; Delete Your Inbox in sellGym (Immediate)</h2>
+        <ol class="list-decimal pl-6 space-y-1.5 text-sm sm:text-base">
+          <li>Sign in to your dashboard at <a href="https://sellgym-6022.onrender.com" class="text-[#0B2F70] font-semibold underline">https://sellgym-6022.onrender.com</a>.</li>
+          <li>Navigate to <strong>Inboxes</strong> in the left sidebar.</li>
+          <li>Click the connected Gmail (or SMTP / HTTP API) inbox you wish to remove and click <strong>Delete inbox</strong>.</li>
+        </ol>
+        <p class="text-sm text-slate-600">
+          <strong>What happens immediately:</strong> Deleting the inbox deletes the inbox record and cascades in the database to permanently remove stored Gmail OAuth tokens (`gmail_account`), Unibox thread/message/attachment caches (`gmail_thread`, `gmail_message`, `gmail_attachment`), and pending scheduled queue slots (`queue_slot`).
+        </p>
+      </section>
+
+      <section id="step-revoke-google" class="glass-panel rounded-2xl p-6 space-y-3">
+        <h2 class="text-xl font-extrabold text-[#062056]">Step 2: Revoke OAuth Permissions on Your Google Account (Immediate)</h2>
+        <p class="text-sm sm:text-base">To revoke Google's authorization tokens directly at the source (recommended even after disconnecting in-app):</p>
+        <ol class="list-decimal pl-6 space-y-1.5 text-sm sm:text-base">
+          <li>Open your Google Account Third-Party Connections page: <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" class="text-[#0B2F70] font-semibold underline">https://myaccount.google.com/permissions</a>.</li>
+          <li>Locate <strong>sellGym</strong> in the list of connected apps.</li>
+          <li>Click <strong>See details</strong> and choose <strong>Remove all access you have given to sellGym</strong>, then confirm.</li>
+        </ol>
+      </section>
+
+      <section id="step-account-deletion" class="glass-panel rounded-2xl p-6 space-y-3">
+        <h2 class="text-xl font-extrabold text-[#062056]">Step 3: Request Full Account &amp; Workspace Data Deletion</h2>
+        <p class="text-sm sm:text-base">
+          You can delete campaigns and leads yourself inside the sellGym dashboard at any time. Because full self-serve user-account deletion is currently handled by our support team, send an email from your registered workspace address to:
+        </p>
+        <div class="rounded-xl bg-[#062056] text-white p-4 text-sm">
+          <div><strong>To:</strong> [YOUR_SUPPORT_EMAIL]</div>
+          <div><strong>Subject:</strong> Account &amp; Data Deletion Request — [Your Registered Email / Username]</div>
+        </div>
+      </section>
+
+      <section id="timeline-scope" class="space-y-4">
+        <h2 class="text-xl font-extrabold text-[#062056]">Timeline &amp; What Is Deleted vs Retained</h2>
+        <ul class="list-disc pl-6 space-y-2">
+          <li><strong>Completion Timeline:</strong> Verified account deletion requests are completed within <strong>30 calendar days</strong> (typically within 3–5 business days). Inbox deletions happen immediately in the app.</li>
+          <li><strong>Permanently Deleted:</strong> User profile (`app_user`), API keys, all connected inboxes &amp; tokens, campaigns, sequences, uploaded prospect/lead lists, Unibox email mirrors, and tracking logs.</li>
+          <li><strong>Limited Legal Retention:</strong> Billing invoices/tax records required under Indian GST or accounting laws (if you were a paid subscriber) and anti-abuse enforcement records (for terminated spam accounts) may be retained solely as required by law or platform safety.</li>
+        </ul>
+      </section>
+    </article>
+  </main>
+
+  <footer class="bg-[#041438] text-slate-300 py-12 border-t border-white/10 mt-12">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row justify-between gap-8">
+      <div>
+        <div class="text-xl font-extrabold text-white">sell<span class="text-[#84F500]">G</span>ym</div>
+        <p class="text-xs text-[#84F500] font-semibold mt-1">Sales, on autopilot.</p>
+        <p class="text-xs text-slate-400 mt-2">Operated by CodeTheorem, India · Support: [YOUR_SUPPORT_EMAIL]</p>
+      </div>
+      <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <a href="/privacy" class="hover:text-[#84F500]">Privacy</a>
+        <a href="/terms" class="hover:text-[#84F500]">Terms</a>
+        <a href="/acceptable-use" class="hover:text-[#84F500]">Acceptable Use</a>
+        <a href="/data-deletion" class="text-white font-semibold hover:text-[#84F500]">Data Deletion</a>
+        <a href="/security" class="hover:text-[#84F500]">Security</a>
+        <a href="/contact" class="hover:text-[#84F500]">Contact</a>
+      </div>
+    </div>
+  </footer>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security Overview — sellGym | Sales, on Autopilot</title>
+  <meta name="description" content="Honest overview of sellGym security controls: transport encryption, credential protection, tenant data isolation, access control, and vulnerability reporting." />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#062056" />
+  <link rel="canonical" href="https://sell-gym-weld.vercel.app/security" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="sellGym" />
+  <meta property="og:url" content="https://sell-gym-weld.vercel.app/security" />
+  <meta property="og:title" content="Security Overview — sellGym" />
+  <meta property="og:description" content="How sellGym protects customer credentials, OAuth sessions, and multi-tenant workspaces." />
+  <meta property="og:image" content="/og-image.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+</head>
+<body class="antialiased bg-slate-50 text-slate-900 selection:bg-[#84F500] selection:text-[#062056]">
+  <header class="glass-nav sticky top-0 z-40 border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <a href="/" class="flex items-center gap-2.5 focus:outline-none">
+        <svg class="h-9 w-9 shrink-0" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M96 31H56C35 31 24 41 24 54C24 66 33 73 48 73H74C82 73 86 76 86 81C86 87 79 92 65 92H30" stroke="#062056" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M44 55H72C90 55 102 64 102 78C102 93 88 103 65 103H30" stroke="#062056" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="96" cy="31" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+          <circle cx="44" cy="55" r="12" fill="#84F500" stroke="#062056" stroke-width="5.5" />
+          <circle cx="30" cy="99" r="14" fill="#84F500" stroke="#062056" stroke-width="6" />
+        </svg>
+        <div class="leading-none">
+          <span class="text-xl font-extrabold tracking-tight text-[#062056]">sell<span class="text-[#84F500]">G</span>ym</span>
+          <span class="block text-[10px] font-semibold tracking-wide text-slate-500 mt-0.5">Sales, on autopilot.</span>
+        </div>
+      </a>
+      <nav class="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600" aria-label="Primary Navigation">
+        <a href="/#features" class="hover:text-[#062056]">Features</a>
+        <a href="/privacy" class="hover:text-[#062056]">Privacy</a>
+        <a href="/terms" class="hover:text-[#062056]">Terms</a>
+        <a href="/data-deletion" class="hover:text-[#062056]">Data Deletion</a>
+        <a href="/security" class="text-[#062056] font-bold">Security</a>
+        <a href="/contact" class="hover:text-[#062056]">Contact</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="https://sellgym-6022.onrender.com/login" class="hidden sm:inline-block px-3 py-2 text-sm font-semibold text-[#062056] hover:bg-slate-100 rounded-xl">Log In</a>
+        <a href="https://sellgym-6022.onrender.com" class="inline-flex items-center gap-1.5 rounded-xl bg-[#062056] px-4 py-2 text-sm font-bold text-white hover:bg-[#0B2F70]">Open App <span class="text-[#84F500]">→</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+    <div class="mb-8">
+      <div class="inline-flex items-center gap-2 rounded-full bg-lime-100 px-3 py-1 text-xs font-bold text-[#062056] mb-3">Architecture &amp; Controls</div>
+      <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#062056]">Security Overview</h1>
+      <p class="text-sm text-slate-500 mt-2">
+        <strong>Last Updated:</strong> December 12, 2026 &nbsp;·&nbsp; Honest documentation of implemented technical controls.
+      </p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+      <section class="glass-panel rounded-2xl p-6 space-y-2">
+        <h2 class="text-lg font-extrabold text-[#062056]">1. Encryption in Transit &amp; at Rest</h2>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          All connections between browsers, our Vercel marketing CDN, Render API runtime, Supabase PostgreSQL database, Google APIs, and Email API providers run over <strong>HTTPS / TLS</strong>. Passwords are hashed using <strong>bcrypt</strong> (12 rounds), and programmatic API keys are stored using <strong>HMAC-SHA256</strong> hashes.
+        </p>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          SMTP/IMAP passwords, HTTP Email API keys (`Resend`, `Brevo`, `SendGrid`), and app-login OAuth notification tokens are encrypted at the application layer with <strong>Fernet symmetric encryption</strong> (`QUICKLY_ENCRYPTION_KEY`) prior to database persistence.
+        </p>
+      </section>
+
+      <section class="glass-panel rounded-2xl p-6 space-y-2">
+        <h2 class="text-lg font-extrabold text-[#062056]">2. Tenant Data Isolation</h2>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          Every workspace user is scoped by `owner_id` across inboxes, campaigns, prospect leads, analytics queries, and Unibox conversations. Cross-tenant resource lookups return HTTP 404 via shared server-side ownership checks (`ensure_owner`).
+        </p>
+      </section>
+
+      <section class="glass-panel rounded-2xl p-6 space-y-2">
+        <h2 class="text-lg font-extrabold text-[#062056]">3. Session, SSRF &amp; Abuse Protection</h2>
+        <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
+          <li>Signed HS256 JWT sessions stored in <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=lax</code> cookies (30-minute access token + 7-day rotating refresh token).</li>
+          <li>CSRF single-use state nonces persisted with 10-minute expiration for every OAuth redirect flow.</li>
+          <li>SSRF private-network IP blocking on outbound webhook/tracking URL validations and security HTTP headers (`X-Content-Type-Options`, `X-Frame-Options`, CSP).</li>
+          <li>Per-IP login/signup brute-force throttling and global API rate limiting.</li>
+        </ul>
+      </section>
+
+      <section class="glass-panel rounded-2xl p-6 space-y-2">
+        <h2 class="text-lg font-extrabold text-[#062056]">4. Responsible Vulnerability Disclosure</h2>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          Note: We do not claim third-party compliance audits (such as SOC 2 or ISO 27001) at this stage. If you discover a security vulnerability, please report it responsibly—without accessing or modifying other users' data—to:
+        </p>
+        <p class="text-sm font-bold text-[#062056] pt-1">Email: [SECURITY_EMAIL]</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="bg-[#041438] text-slate-300 py-12 border-t border-white/10 mt-12">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row justify-between gap-8">
+      <div>
+        <div class="text-xl font-extrabold text-white">sell<span class="text-[#84F500]">G</span>ym</div>
+        <p class="text-xs text-[#84F500] font-semibold mt-1">Sales, on autopilot.</p>
+        <p class="text-xs text-slate-400 mt-2">Operated by CodeTheorem, India · Security: [SECURITY_EMAIL]</p>
+      </div>
+      <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <a href="/privacy" class="hover:text-[#84F500]">Privacy</a>
+        <a href="/terms" class="hover:text-[#84F500]">Terms</a>
+        <a href="/acceptable-use" class="hover:text-[#84F500]">Acceptable Use</a>
+        <a href="/data-deletion" class="hover:text-[#84F500]">Data Deletion</a>
+        <a href="/security" class="text-white font-semibold hover:text-[#84F500]">Security</a>
+        <a href="/contact" class="hover:text-[#84F500]">Contact</a>
+      </div>
+    </div>
+  </footer>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
