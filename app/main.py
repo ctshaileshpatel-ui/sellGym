@@ -25,6 +25,23 @@ logging.getLogger("quickly").setLevel(logging.DEBUG)
 from app.log_redaction import install_log_redaction
 
 install_log_redaction()
+
+
+class _HealthzAccessFilter(logging.Filter):
+    """Suppress INFO access-log noise from external keep-alive pings on /healthz."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        if '"GET /healthz ' in msg or '"HEAD /healthz ' in msg:
+            logging.getLogger("quickly.healthz").debug("keep-alive ping: %s", msg)
+            return False
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_HealthzAccessFilter())
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -50,7 +67,15 @@ from app.routers import notifications as notifications_router
 from app.routers import notices as notices_router
 from app.routers import system_health as system_health_router
 from app.routers import analytics as analytics_router
-from app.jobs import run_send_job, run_slot_scan_job, last_send_job_run, last_send_job_sent_count, run_telemetry_heartbeat_job
+from app.jobs import (
+    run_send_job,
+    run_slot_scan_job,
+    run_startup_slot_catchup,
+    get_last_slot_scan_at,
+    last_send_job_run,
+    last_send_job_sent_count,
+    run_telemetry_heartbeat_job,
+)
 from app.durable_jobs import run_durable_job_worker
 import app.durable_jobs as durable_jobs
 from app.unibox import queue_sync_for_all_inboxes, run_unibox_sync_job
@@ -96,11 +121,16 @@ async def lifespan(app: FastAPI):
     async with leads_mcp_lifespan():
         # Build the job store (Postgres when available, memory for SQLite/tests)
         jobstores = scheduler_mod.build_jobstores(db_url)
-        # Allow a generous misfire grace window so remote DB/CPU jitter
-        # (e.g. PaaS + managed Postgres) does not skip slot_scan or durable jobs.
+        # Generous misfire grace window (3600s = 1h) so jobs missed during Render
+        # free-tier sleep spin-down coalesce and execute immediately upon wake.
         schedule = AsyncIOScheduler(
             jobstores=jobstores,
-            job_defaults={"misfire_grace_time": 120, "coalesce": True},
+            timezone="UTC",
+            job_defaults={
+                "misfire_grace_time": 3600,
+                "coalesce": True,
+                "max_instances": 1,
+            },
         )
 
         # Register the scheduler singleton so routers can reach it.
@@ -115,7 +145,8 @@ async def lifespan(app: FastAPI):
             second=10,
             id="unibox_sync",
             replace_existing=True,
-            misfire_grace_time=120,
+            max_instances=1,
+            misfire_grace_time=3600,
             coalesce=True,
         )
         schedule.add_job(
@@ -124,7 +155,7 @@ async def lifespan(app: FastAPI):
             hours=6,
             id="office365_graph_subscription_renewal",
             replace_existing=True,
-            misfire_grace_time=300,
+            misfire_grace_time=3600,
             coalesce=True,
         )
         # Anonymous usage heartbeat (app/telemetry.py). Disabled by the Settings
@@ -139,15 +170,13 @@ async def lifespan(app: FastAPI):
             id="telemetry_heartbeat",
             replace_existing=True,
             max_instances=1,
-            misfire_grace_time=300,
+            misfire_grace_time=3600,
             coalesce=True,
             next_run_time=_dt.now(_tz.utc) + _td(seconds=45),
         )
         # Single periodic worker: every minute it looks ahead 60 seconds and spawns
         # a lightweight asyncio.Task per slot timed to its exact scheduled_date.
-        # Already-overdue slots are dispatched immediately (delay=0).
-        # This keeps APScheduler cost flat (1 job regardless of queue size) while
-        # preserving second-level precision for each individual slot.
+        # Already-overdue slots are spaced cleanly by catch-up reconciliation.
         schedule.add_job(
             run_slot_scan_job,
             "interval",
@@ -155,7 +184,7 @@ async def lifespan(app: FastAPI):
             id="slot_scan",
             replace_existing=True,
             max_instances=1,
-            misfire_grace_time=120,
+            misfire_grace_time=3600,
             coalesce=True,
         )
         # Durable queue work lives in background_job rows. The interval worker
@@ -168,7 +197,7 @@ async def lifespan(app: FastAPI):
             id="durable_jobs",
             replace_existing=True,
             max_instances=1,
-            misfire_grace_time=60,
+            misfire_grace_time=3600,
             coalesce=True,
         )
         # Durable queue-invariant audit; app.queue_audit is imported lazily so
@@ -217,10 +246,10 @@ async def lifespan(app: FastAPI):
 
         await register_scheduled_backup_from_db(schedule)
 
-        # Startup does not rebuild the queue: durable jobs queued before the
-        # restart are picked up by the interval worker above, and routine
-        # changes schedule scoped campaign jobs instead of a global rebuild.
+        # Run an immediate catch-up slot scan pass on startup instead of waiting
+        # for the first 60s scheduler interval, and sync inboxes cleanly.
         startup_tasks = [
+            asyncio.create_task(run_startup_slot_catchup()),
             asyncio.create_task(queue_sync_for_all_inboxes(reason="startup")),
         ]
 
@@ -372,6 +401,69 @@ app.include_router(analytics_router.router, dependencies=_auth_deps)
 
 # lightweight public utility for MX-based provider detection
 app.include_router(email_provider_router.router)
+
+# ---------------------------------------------------------------------------
+# Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)
+# ---------------------------------------------------------------------------
+
+
+@app.api_route("/healthz", methods=["GET", "HEAD"])
+@limiter.exempt
+async def healthz():
+    """Fast unauthenticated liveness check (<100ms, no DB work) for Render/keep-alive pings."""
+    return JSONResponse(
+        content={"status": "ok"},
+        status_code=200,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/healthz/deep")
+@limiter.exempt
+async def healthz_deep(request: Request):
+    """Unauthenticated deep readiness probe returning booleans + last_scan_at only."""
+    from datetime import datetime as _dt, timedelta as _td
+    from sqlalchemy import text as _sa_text
+    from app import database as _db_mod
+    from app.models import SchedulerHeartbeat as _SchedulerHeartbeat
+
+    db_ok = False
+    last_scan = get_last_slot_scan_at()
+
+    async def _probe_db():
+        async with _db_mod.AsyncSessionLocal() as session:
+            await session.execute(_sa_text("SELECT 1"))
+            hb = await session.get(_SchedulerHeartbeat, 1)
+            return hb.last_scan_at if hb is not None else None
+
+    try:
+        db_last_scan = await asyncio.wait_for(_probe_db(), timeout=3.0)
+        db_ok = True
+        if db_last_scan is not None and (last_scan is None or db_last_scan > last_scan):
+            last_scan = db_last_scan
+    except Exception:
+        db_ok = False
+
+    schedule = getattr(request.app.state, "schedule", None)
+    scheduler_ok = bool(schedule is not None and getattr(schedule, "running", False))
+
+    utc_now = time_provider.utcnow()
+    scan_recent = bool(last_scan is not None and (utc_now - last_scan) <= _td(minutes=3))
+
+    healthy = db_ok and scheduler_ok and scan_recent
+    payload = {
+        "ok": healthy,
+        "database": db_ok,
+        "scheduler": scheduler_ok,
+        "scan_recent": scan_recent,
+        "last_scan_at": (last_scan.isoformat() + "Z") if last_scan is not None else None,
+    }
+    return JSONResponse(
+        content=payload,
+        status_code=200 if healthy else 503,
+        headers={"Cache-Control": "no-store"},
+    )
+
 
 # ---------------------------------------------------------------------------
 # Static assets and SPA fallback

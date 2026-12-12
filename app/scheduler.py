@@ -57,11 +57,20 @@ def build_jobstores(db_url: str) -> dict:
 
     try:
         from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore  # noqa: PLC0415
+        from sqlalchemy import create_engine  # noqa: PLC0415
+
+        sync_engine = create_engine(
+            sync_url,
+            pool_pre_ping=True,
+            pool_recycle=300,
+            pool_size=2,
+            max_overflow=2,
+        )
         log.info(
             "build_jobstores: using SQLAlchemyJobStore (%s)",
             sync_url.render_as_string(hide_password=True),
         )
-        return {"default": SQLAlchemyJobStore(url=sync_url)}
+        return {"default": SQLAlchemyJobStore(engine=sync_engine)}
     except Exception as exc:
         log.warning(
             "build_jobstores: could not create SQLAlchemyJobStore (%s); "

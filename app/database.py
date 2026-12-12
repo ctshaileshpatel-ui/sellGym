@@ -42,18 +42,17 @@ def _int_env(name: str, default: int) -> int:
 
 
 if not db_url.startswith("sqlite"):
-    # Pool bounds are deployment-dependent: a single process serving many
-    # concurrent requests and durable workers needs more than the SQLAlchemy
-    # defaults, while a small instance must not open more connections than the
-    # server allows. Leave the defaults unchanged unless the env says otherwise.
+    # Keep pool footprint compact for managed poolers (e.g. Supabase free tier)
+    # while enabling pre_ping and 5-minute connection recycling so idle wake-ups
+    # never fail on closed server sockets.
     engine_kwargs.update(
         {
-            "pool_size": _int_env("QUICKLY_DB_POOL_SIZE", 5),
-            "max_overflow": _int_env("QUICKLY_DB_MAX_OVERFLOW", 10),
-            "pool_timeout": _int_env("QUICKLY_DB_POOL_TIMEOUT", 30),
-            "pool_recycle": _int_env("QUICKLY_DB_POOL_RECYCLE", 1800),
-            "pool_pre_ping": os.getenv("QUICKLY_DB_POOL_PRE_PING", "").strip().lower()
-            in ("1", "true", "yes"),
+            "pool_size": _int_env("QUICKLY_DB_POOL_SIZE", 3),
+            "max_overflow": _int_env("QUICKLY_DB_MAX_OVERFLOW", 5),
+            "pool_timeout": _int_env("QUICKLY_DB_POOL_TIMEOUT", 20),
+            "pool_recycle": _int_env("QUICKLY_DB_POOL_RECYCLE", 300),
+            "pool_pre_ping": os.getenv("QUICKLY_DB_POOL_PRE_PING", "true").strip().lower()
+            not in ("0", "false", "no", "off"),
         }
     )
 
@@ -375,6 +374,17 @@ async def _run_migrations(conn) -> None:
             last_send_at TIMESTAMP WITHOUT TIME ZONE,
             created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+        )
+        """,
+        # 2026-12-12: SRE scheduler resilience (atomic slot claims + scan heartbeat)
+        "ALTER TABLE queue_slot ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'scheduled'",
+        "ALTER TABLE queue_slot ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "CREATE INDEX IF NOT EXISTS ix_queue_slot_status_scheduled ON queue_slot (status, scheduled_date)",
+        """
+        CREATE TABLE IF NOT EXISTS scheduler_heartbeat (
+            id INTEGER PRIMARY KEY,
+            last_scan_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+            updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
         )
         """,
     ]

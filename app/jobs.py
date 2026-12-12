@@ -12,7 +12,8 @@ import re
 import secrets
 from datetime import datetime, date, time, timedelta
 from email.utils import make_msgid
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update as sa_update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 try:
@@ -37,6 +38,7 @@ from app.models import (
     LeadUnsubscribeToken,
     Office365Message,
     CustomEmailOverride,
+    SchedulerHeartbeat,
 )
 from app.sender import send_email, render_body, get_lead_data, RenderContext, SendResult, SendFailure, build_quote_html, build_quote_plain, _plain_to_quoted_html, _strip_html_tags
 from app.email_html import normalize_email_html
@@ -264,6 +266,45 @@ def _in_sending_window(now_utc: datetime, campaign: Campaign) -> bool:
     start = _parse_time(campaign.sending_hours_start or "09:00")
     end = _parse_time(campaign.sending_hours_end or "17:00")
     return start <= now_local.time() <= end
+
+
+def _next_sending_window_start(now_utc: datetime, campaign: Campaign) -> datetime:
+    """Return the earliest naive-UTC datetime >= *now_utc* inside *campaign*'s window."""
+    tz_name = getattr(campaign, "timezone", None)
+    tz = None
+    if ZoneInfo and tz_name:
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = None
+
+    if tz is not None:
+        now_local = now_utc.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz).replace(tzinfo=None)
+    else:
+        now_local = now_utc
+
+    allowed_days = set(campaign.sending_days) if campaign.sending_days is not None else {0, 1, 2, 3, 4}
+    if not allowed_days:
+        allowed_days = {0, 1, 2, 3, 4}
+
+    win_start = _parse_time(campaign.sending_hours_start or "09:00")
+    win_end = _parse_time(campaign.sending_hours_end or "17:00")
+
+    for day_offset in range(0, 15):
+        cand_date = now_local.date() + timedelta(days=day_offset)
+        if cand_date.weekday() not in allowed_days:
+            continue
+        if day_offset == 0:
+            if win_start <= now_local.time() <= win_end:
+                return now_utc
+            if now_local.time() > win_end:
+                continue
+        cand_local = datetime.combine(cand_date, win_start)
+        if tz is not None:
+            return cand_local.replace(tzinfo=tz).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        return cand_local
+
+    return now_utc + timedelta(days=1)
 
 
 async def run_send_job():
@@ -1261,6 +1302,29 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
     log.info("send_slot_job: slot_id=%d firing at %s", slot_id, now.isoformat())
 
     async with AsyncSessionLocal() as session:
+        # ── Atomically claim QueueSlot (scheduled -> sending) ─────────────
+        utc_claim_now = time_provider.utcnow()
+        bind = session.bind
+        if bind is not None and bind.dialect.name == "postgresql":
+            lock_res = await session.execute(
+                select(QueueSlot.id)
+                .where(QueueSlot.id == slot_id, QueueSlot.status == "scheduled")
+                .with_for_update(skip_locked=True)
+            )
+            if lock_res.scalar_one_or_none() is None:
+                log.info("send_slot_job: slot %d locked, claimed, or already sent", slot_id)
+                return
+
+        claim_res = await session.execute(
+            sa_update(QueueSlot)
+            .where(QueueSlot.id == slot_id, QueueSlot.status == "scheduled")
+            .values(status="sending", processing_started_at=utc_claim_now)
+        )
+        if (claim_res.rowcount or 0) == 0:
+            await session.rollback()
+            log.info("send_slot_job: slot %d already claimed or sent – skipping", slot_id)
+            return
+
         # ── Load slot + all related entities in one query ────────────────
         slot_res = await session.execute(
             select(QueueSlot, CampaignLead, Campaign, Lead, Sequence, Inbox)
@@ -1278,6 +1342,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         )
         row = slot_res.first()
         if not row:
+            await session.rollback()
             log.info("send_slot_job: slot %d not found – already sent or cancelled", slot_id)
             return
 
@@ -1286,18 +1351,48 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         # Queue rule #5: serialize capacity checks + send per inbox.
         await _acquire_send_advisory_lock(session, inbox.id)
 
+        async def _release_claim(new_scheduled_date: datetime | None = None) -> None:
+            slot.status = "scheduled"
+            slot.processing_started_at = None
+            if new_scheduled_date is not None:
+                slot.scheduled_date = new_scheduled_date
+            await session.commit()
+
+        # Idempotency guard against hard crashes right after relay delivery:
+        already_delivered = await session.execute(
+            select(EmailLog.id).where(
+                EmailLog.lead_id == lead.id,
+                EmailLog.campaign_id == campaign.id,
+                EmailLog.sequence_index == slot.sequence_index,
+                EmailLog.message_id.isnot(None),
+                EmailLog.message_id != "",
+            ).limit(1)
+        )
+        if already_delivered.scalar_one_or_none() is not None:
+            log.warning(
+                "send_slot_job: slot %d already has a completed EmailLog; deleting without duplicate send",
+                slot_id,
+            )
+            slot.status = "sent"
+            await session.delete(slot)
+            await session.commit()
+            return
+
         # ── Pre-flight checks ────────────────────────────────────────────
         if inbox.paused:
-            log.info("send_slot_job: inbox %s paused, skipping slot %d", inbox.email, slot_id)
+            log.info("send_slot_job: inbox %s paused, releasing slot %d", inbox.email, slot_id)
+            await _release_claim()
             return
         if _inbox_auth_cooldown_active(inbox.id, now):
             log.warning(
-                "send_slot_job: inbox %s in auth-failure cooldown, skipping slot %d",
+                "send_slot_job: inbox %s in auth-failure cooldown, releasing slot %d",
                 inbox.email, slot_id,
             )
+            await _release_claim()
             return
         if getattr(campaign, "paused", False):
-            log.info("send_slot_job: campaign %d paused, skipping slot %d", campaign.id, slot_id)
+            log.info("send_slot_job: campaign %d paused, releasing slot %d", campaign.id, slot_id)
+            await _release_claim()
             return
         if not campaign_lead_may_receive_sends(cl, lead):
             log.info(
@@ -1308,8 +1403,12 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             await session.commit()
             return
         if not _in_sending_window(now, campaign):
-            log.info("send_slot_job: outside sending window for campaign %d, skipping slot %d",
-                     campaign.id, slot_id)
+            next_win = _next_sending_window_start(now, campaign)
+            log.info(
+                "send_slot_job: outside sending window for campaign %d, moving slot %d to %s",
+                campaign.id, slot_id, next_win.isoformat(),
+            )
+            await _release_claim(new_scheduled_date=next_win)
             return
 
         # ── Daily quota check ────────────────────────────────────────────
@@ -1329,15 +1428,19 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         )
         already_sent = sent_count_res.scalar() or 0
         if already_sent >= max_per_day:
+            next_day_win = _next_sending_window_start(
+                datetime.combine(now.date() + timedelta(days=1), time(0, 0)),
+                campaign,
+            )
             log.warning(
-                "send_slot_job: daily limit hit for inbox %s (sent=%d cap=%d), skipping slot %d",
-                inbox.email, already_sent, max_per_day, slot_id,
+                "send_slot_job: daily limit hit for inbox %s (sent=%d cap=%d), moving slot %d to %s",
+                inbox.email, already_sent, max_per_day, slot_id, next_day_win.isoformat(),
             )
             await fire_webhook_event(
                 session, "daily_limit",
                 {"inbox_id": inbox.id, "inbox_email": inbox.email, "date": str(today)},
             )
-            await session.commit()
+            await _release_claim(new_scheduled_date=next_day_win)
             return
 
         # ── Rate-limit check ─────────────────────────────────────────────
@@ -1352,10 +1455,13 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             delta = utc_now - last_sent_time
             required = timedelta(minutes=inbox.wait_minutes_between)
             if delta + timedelta(seconds=20) < required:
+                next_due = now + (required - delta)
+                if not _in_sending_window(next_due, campaign):
+                    next_due = _next_sending_window_start(next_due, campaign)
                 log.info(
                     "send_slot_job: rate limit for inbox %s – "
-                    "last sent %s ago (need %s), skipping slot %d",
-                    inbox.email, delta, required, slot_id,
+                    "last sent %s ago (need %s), rescheduling slot %d to %s",
+                    inbox.email, delta, required, slot_id, next_due.isoformat(),
                 )
                 await fire_webhook_event(
                     session, "rate_limit",
@@ -1366,7 +1472,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                         "wait_minutes": inbox.wait_minutes_between,
                     },
                 )
-                await session.commit()
+                await _release_claim(new_scheduled_date=next_due)
                 return
 
         # ── stop_on_reply check ──────────────────────────────────────────
@@ -1408,9 +1514,10 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             o365_account = o365_res.scalar_one_or_none()
             if o365_account is None:
                 log.warning(
-                    "send_slot_job: O365 inbox %s has no Office365Account – skipping slot %d",
+                    "send_slot_job: O365 inbox %s has no Office365Account – releasing slot %d",
                     inbox.email, slot_id,
                 )
+                await _release_claim()
                 return
         elif inbox.provider == "http_api":
             from app.models import HttpEmailAccount as _HttpEmailAccount2
@@ -1423,9 +1530,10 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     simulate_send = True
                 else:
                     log.warning(
-                        "send_slot_job: HTTP API inbox %s has no HttpEmailAccount – skipping slot %d",
+                        "send_slot_job: HTTP API inbox %s has no HttpEmailAccount – releasing slot %d",
                         inbox.email, slot_id,
                     )
+                    await _release_claim()
                     return
         elif inbox.provider == "smtp":
             from app.models import SmtpAccount as _SmtpAccount2
@@ -1442,9 +1550,10 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     simulate_send = True
                 else:
                     log.warning(
-                        "send_slot_job: SMTP inbox %s has no SmtpAccount – skipping slot %d",
+                        "send_slot_job: SMTP inbox %s has no SmtpAccount – releasing slot %d",
                         inbox.email, slot_id,
                     )
+                    await _release_claim()
                     return
         else:
             ga_result = await session.execute(
@@ -1462,13 +1571,18 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     simulate_send = True
                 else:
                     log.warning(
-                        "send_slot_job: Gmail inbox %s has no GmailAccount – skipping slot %d",
+                        "send_slot_job: Gmail inbox %s has no GmailAccount – releasing slot %d",
                         inbox.email, slot_id,
                     )
+                    await _release_claim()
                     return
 
         # ── Pre-send decision hook (off unless configured) ───────────────
         if not await _pre_send_hook_gate(session, slot, cl, lead, campaign):
+            if slot in session:
+                slot.status = "scheduled"
+                slot.processing_started_at = None
+                await session.commit()
             return
 
         # ── A/B variant selection ────────────────────────────────────────
@@ -1782,6 +1896,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     email_log_entry.id,
                 )
                 await session.delete(email_log_entry)
+                await _release_claim()
                 return
 
         # ── Append quoted previous email ──────────────────────────────────
@@ -1847,15 +1962,15 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             except Exception:
                 # Unexpected error from send_email: the pre-created EmailLog row
                 # was committed before the network call.  Drop it so it does not
-                # consume daily quota / count as a sent campaign step, then let
-                # _dispatch_slot's handler log it (the slot stays queued).
+                # consume daily quota / count as a sent campaign step, then release
+                # the slot claim so the next scan can retry safely.
                 log.exception(
                     "send_slot_job: send_email raised for slot %d (lead_id=%s); "
                     "rolling back pre-created email log",
                     slot_id, lead.id,
                 )
                 await session.delete(email_log_entry)
-                await session.commit()
+                await _release_claim()
                 raise
 
         # ── Permanent failure ─────────────────────────────────────────────
@@ -1894,15 +2009,22 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                         inbox.email, result.error_type,
                     )
                     inbox.paused = True
+                slot.status = "scheduled"
+                slot.processing_started_at = None
                 await fire_webhook_event(
                     session, "token_expired", _auth_failure_event_data(inbox, result)
                 )
+            else:
+                slot.status = "scheduled"
+                slot.processing_started_at = None
             await session.commit()
             return
 
         if not result:
-            # Transient failure – roll back the pre-created log; slot stays for retry
+            # Transient failure – roll back the pre-created log; release slot claim for retry
             await session.delete(email_log_entry)
+            slot.status = "scheduled"
+            slot.processing_started_at = None
             err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
             await _alert_repeated_send_failure(
                 session, inbox, err_hint
@@ -1914,10 +2036,12 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         # ── Success ───────────────────────────────────────────────────────
         email_log_entry.message_id = result.message_id
         email_log_entry.thread_id = result.thread_id or prev_thread_id
+        slot.status = "sent"
+        await session.flush()
         await session.delete(slot)
         await _update_enrollment_after_send(session, cl, campaign, sequence)
 
-        if inbox.provider not in ("office365", "smtp") and email_log_entry.thread_id:
+        if inbox.provider not in ("office365", "smtp", "http_api") and email_log_entry.thread_id:
             try:
                 from app.unibox import upsert_sent_message as _upsert_sent_gmail
                 await _upsert_sent_gmail(
@@ -2041,6 +2165,13 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
 # consecutive scans overlapping at the 60-second boundary don't double-send.
 _pending_slot_ids: set[int] = set()
 
+# Timestamp (naive UTC) of the last completed run_slot_scan_job DB cycle.
+_last_slot_scan_at: datetime | None = None
+
+# Slots stuck in "sending" longer than this window (e.g. abrupt process kill on
+# Render restart/redeploy) are reset to "scheduled" so they can be retried.
+STUCK_SENDING_TIMEOUT_SECONDS = 600
+
 # Upper bound on slots dispatched per scan tick.  Without it a backlog of tens
 # of thousands of overdue slots would be loaded and spawned in one tick.
 SLOT_SCAN_BATCH = 500
@@ -2048,6 +2179,184 @@ SLOT_SCAN_BATCH = 500
 # Rotation through overdue rows prevents a permanent unsendable prefix from
 # starving the rest of the backlog. Upcoming rows are always selected first.
 _overdue_scan_cursor: tuple[datetime, int, int] | None = None
+
+
+def get_last_slot_scan_at() -> datetime | None:
+    """Return the naive-UTC timestamp of the last completed slot scan, if any."""
+    return _last_slot_scan_at
+
+
+async def _recover_stuck_sending_slots(session: AsyncSession, utc_now: datetime) -> int:
+    """Reset slots left in 'sending' for >10 minutes back to 'scheduled'."""
+    cutoff = utc_now - timedelta(seconds=STUCK_SENDING_TIMEOUT_SECONDS)
+    res = await session.execute(
+        sa_update(QueueSlot)
+        .where(
+            QueueSlot.status == "sending",
+            (
+                (QueueSlot.processing_started_at <= cutoff)
+                | QueueSlot.processing_started_at.is_(None)
+            ),
+        )
+        .values(status="scheduled", processing_started_at=None)
+    )
+    recovered = int(res.rowcount or 0)
+    if recovered:
+        log.warning(
+            "run_slot_scan_job: recovered %d slot(s) stuck in 'sending' for >%d min back to 'scheduled'",
+            recovered,
+            STUCK_SENDING_TIMEOUT_SECONDS // 60,
+        )
+    return recovered
+
+
+async def _reconcile_overdue_slots(
+    session: AsyncSession,
+    now: datetime,
+    utc_now: datetime,
+    *,
+    space_backlog: bool = False,
+) -> int:
+    """Reconcile overdue 'scheduled' slots per inbox without dropping sends.
+
+    - Always moves overdue slots whose campaign sending window has closed or
+      whose inbox daily cap is already exhausted into ``_next_sending_window_start``.
+    - When ``space_backlog=True`` (startup catch-up after sleep/restart), keeps
+      at most one immediately eligible overdue slot per inbox at ``now`` and
+      persistently spaces remaining overdue backlog slots by
+      ``inbox.wait_minutes_between`` + jitter so a restart never bursts.
+    """
+    res = await session.execute(
+        select(QueueSlot, Campaign, Inbox)
+        .join(CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id)
+        .join(Campaign, CampaignLead.campaign_id == Campaign.id)
+        .join(Inbox, QueueSlot.inbox_id == Inbox.id)
+        .where(
+            QueueSlot.status == "scheduled",
+            QueueSlot.scheduled_date <= now,
+            Campaign.paused.isnot(True),
+            Inbox.paused.isnot(True),
+        )
+        .order_by(QueueSlot.inbox_id, QueueSlot.scheduled_date, QueueSlot.position_in_day, QueueSlot.id)
+        .limit(SLOT_SCAN_BATCH)
+    )
+    overdue_rows = res.all()
+    if not overdue_rows:
+        return 0
+
+    by_inbox: dict[int, list[tuple[QueueSlot, Campaign, Inbox]]] = {}
+    for slot, campaign, inbox in overdue_rows:
+        if slot.id in _pending_slot_ids:
+            continue
+        by_inbox.setdefault(inbox.id, []).append((slot, campaign, inbox))
+
+    if not by_inbox:
+        return 0
+
+    day_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1)
+    reconciled = 0
+
+    for inbox_id, items in by_inbox.items():
+        inbox = items[0][2]
+        wait_mins = max(0, int(inbox.wait_minutes_between or 0))
+        max_jitter = max(0, int(getattr(inbox, "max_jitter_seconds", 0) or 0))
+        max_per_day = compute_effective_daily_limit(inbox)
+
+        sent_count_res = await session.execute(
+            select(func.count(EmailLog.id)).where(
+                EmailLog.inbox_id == inbox_id,
+                EmailLog.sent_at >= day_start,
+                EmailLog.sent_at < day_end,
+            )
+        )
+        used_on_day = int(sent_count_res.scalar() or 0)
+
+        last_sent_res = await session.execute(
+            select(EmailLog.sent_at)
+            .where(EmailLog.inbox_id == inbox_id)
+            .order_by(EmailLog.sent_at.desc())
+            .limit(1)
+        )
+        last_sent_time = last_sent_res.scalar_one_or_none()
+
+        cursor = now
+        if space_backlog and last_sent_time is not None and wait_mins > 0:
+            delta = utc_now - last_sent_time
+            required = timedelta(minutes=wait_mins)
+            if delta + timedelta(seconds=20) < required:
+                cursor = now + (required - delta)
+
+        tracked_day = cursor.date()
+        for idx, (slot, campaign, _inbox) in enumerate(items):
+            in_win = _in_sending_window(cursor, campaign)
+            if not in_win:
+                cursor = _next_sending_window_start(cursor, campaign)
+            if cursor.date() != tracked_day:
+                tracked_day = cursor.date()
+                used_on_day = 0
+
+            cap_hit = used_on_day >= max_per_day
+            if cap_hit:
+                next_day_midnight = datetime.combine(cursor.date() + timedelta(days=1), time(0, 0))
+                cursor = _next_sending_window_start(next_day_midnight, campaign)
+                tracked_day = cursor.date()
+                used_on_day = 0
+
+            if not space_backlog:
+                # Regular 60s scan tick: only reschedule out-of-window or
+                # cap-exhausted overdue slots so ready overdue slots stay
+                # selectable in priority/round-robin order.
+                if (not in_win or cap_hit) and cursor > now:
+                    if slot.scheduled_date != cursor:
+                        slot.scheduled_date = cursor
+                        reconciled += 1
+                    used_on_day += 1
+                    jitter_secs = random.randint(0, max_jitter) if max_jitter > 0 else 0
+                    cursor = cursor + timedelta(minutes=wait_mins, seconds=jitter_secs)
+                continue
+
+            # Keep the first ready overdue slot immediately due (or move forward
+            # if window closed / rate-limited / capped); push remaining backlog
+            # slots into future spaced intervals so wake-up never bursts.
+            if idx == 0 and cursor <= now:
+                target_dt = slot.scheduled_date
+            else:
+                target_dt = cursor
+                if slot.scheduled_date != target_dt:
+                    slot.scheduled_date = target_dt
+                    reconciled += 1
+
+            used_on_day += 1
+            jitter_secs = random.randint(0, max_jitter) if max_jitter > 0 else 0
+            base_from = now if target_dt <= now else target_dt
+            cursor = base_from + timedelta(minutes=wait_mins, seconds=jitter_secs)
+
+    if reconciled:
+        log.info(
+            "run_slot_scan_job: reconciled %d overdue slot(s) across %d inbox(es)",
+            reconciled,
+            len(by_inbox),
+        )
+    return reconciled
+
+
+async def _record_slot_scan_heartbeat(session: AsyncSession, utc_now: datetime) -> None:
+    """Persist the latest completed slot scan timestamp for /healthz/deep."""
+    row = await session.get(SchedulerHeartbeat, 1)
+    if row is None:
+        session.add(SchedulerHeartbeat(id=1, last_scan_at=utc_now, updated_at=utc_now))
+        try:
+            await session.flush()
+        except SQLAlchemyError:
+            await session.rollback()
+            row = await session.get(SchedulerHeartbeat, 1)
+            if row is not None:
+                row.last_scan_at = utc_now
+                row.updated_at = utc_now
+    else:
+        row.last_scan_at = utc_now
+        row.updated_at = utc_now
 
 
 def _slot_scan_stmt(
@@ -2067,6 +2376,7 @@ def _slot_scan_stmt(
     the filter is ``IS NOT TRUE``.
     """
     conditions = [
+        QueueSlot.status == "scheduled",
         QueueSlot.scheduled_date <= now + timedelta(seconds=60),
         Campaign.paused.isnot(True),
         Inbox.paused.isnot(True),
@@ -2124,50 +2434,104 @@ async def _dispatch_slot(slot_id: int, delay: float) -> None:
 
 async def run_slot_scan_job() -> None:
     """Dispatch a bounded, fair mix of upcoming and overdue slots."""
-    global _overdue_scan_cursor
+    global _overdue_scan_cursor, _last_slot_scan_at
 
+    retry_delays = (0.5, 1.5)
     now = time_provider.now()
-    pending = set(_pending_slot_ids)
-    async with AsyncSessionLocal() as session:
-        upcoming = (
-            await session.execute(
-                _slot_scan_stmt(
-                    now,
-                    limit=SLOT_SCAN_BATCH,
-                    exclude_ids=pending,
-                    upcoming_only=True,
-                )
-            )
-        ).all()
+    upcoming = []
+    overdue = []
+    last_exc: Exception | None = None
 
-        overdue = []
-        remaining = SLOT_SCAN_BATCH - len(upcoming)
-        if remaining:
-            excluded = pending | {row.id for row in upcoming}
-            overdue = (
-                await session.execute(
-                    _slot_scan_stmt(
-                        now,
-                        limit=remaining,
-                        exclude_ids=excluded,
-                        overdue_only=True,
-                        after=_overdue_scan_cursor,
-                    )
-                )
-            ).all()
-            if len(overdue) < remaining and _overdue_scan_cursor is not None:
-                excluded |= {row.id for row in overdue}
-                wrapped = (
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            now = time_provider.now()
+            utc_now = time_provider.utcnow()
+            pending = set(_pending_slot_ids)
+            async with AsyncSessionLocal() as session:
+                await _recover_stuck_sending_slots(session, utc_now)
+                await _reconcile_overdue_slots(session, now, utc_now, space_backlog=False)
+
+                upcoming = (
                     await session.execute(
                         _slot_scan_stmt(
                             now,
-                            limit=remaining - len(overdue),
-                            exclude_ids=excluded,
-                            overdue_only=True,
+                            limit=SLOT_SCAN_BATCH,
+                            exclude_ids=pending,
+                            upcoming_only=True,
                         )
                     )
                 ).all()
-                overdue.extend(wrapped)
+
+                overdue = []
+                remaining = SLOT_SCAN_BATCH - len(upcoming)
+                if remaining:
+                    excluded = pending | {row.id for row in upcoming}
+                    overdue = (
+                        await session.execute(
+                            _slot_scan_stmt(
+                                now,
+                                limit=remaining,
+                                exclude_ids=excluded,
+                                overdue_only=True,
+                                after=_overdue_scan_cursor,
+                            )
+                        )
+                    ).all()
+                    if len(overdue) < remaining and _overdue_scan_cursor is not None:
+                        excluded |= {row.id for row in overdue}
+                        wrapped = (
+                            await session.execute(
+                                _slot_scan_stmt(
+                                    now,
+                                    limit=remaining - len(overdue),
+                                    exclude_ids=excluded,
+                                    overdue_only=True,
+                                )
+                            )
+                        ).all()
+                        overdue.extend(wrapped)
+
+                overdue_delays: dict[int, float] = {}
+                if len(overdue) > 1:
+                    meta_res = await session.execute(
+                        select(QueueSlot.id, Inbox.id, Inbox.wait_minutes_between, Inbox.max_jitter_seconds)
+                        .join(Inbox, QueueSlot.inbox_id == Inbox.id)
+                        .where(QueueSlot.id.in_([r.id for r in overdue]))
+                    )
+                    meta_map = {row[0]: (row[1], int(row[2] or 0), int(row[3] or 0)) for row in meta_res.all()}
+                    per_inbox_offset: dict[int, float] = {}
+                    for r in overdue:
+                        meta = meta_map.get(r.id)
+                        if meta is None:
+                            continue
+                        inbox_id, wait_mins, max_jitter = meta
+                        offset = per_inbox_offset.get(inbox_id, 0.0)
+                        overdue_delays[r.id] = offset
+                        step = max(0, wait_mins) * 60 + (random.randint(0, max_jitter) if max_jitter > 0 else 0)
+                        per_inbox_offset[inbox_id] = offset + float(step)
+
+                await _record_slot_scan_heartbeat(session, utc_now)
+                await session.commit()
+
+            _last_slot_scan_at = utc_now
+            last_exc = None
+            break
+        except (SQLAlchemyError, OSError) as exc:
+            last_exc = exc
+            if attempt < len(retry_delays):
+                wait_s = retry_delays[attempt]
+                log.warning(
+                    "run_slot_scan_job: transient DB error (attempt %d/%d), retrying in %.1fs: %s",
+                    attempt + 1,
+                    len(retry_delays) + 1,
+                    wait_s,
+                    exc,
+                )
+                await asyncio.sleep(wait_s)
+
+    if last_exc is not None:
+        log.error("run_slot_scan_job: failed after retries: %s", last_exc)
+        return
 
     if overdue:
         last = overdue[-1]
@@ -2181,6 +2545,8 @@ async def run_slot_scan_job() -> None:
         if slot_id in _pending_slot_ids:
             continue
         delay = (scheduled_date - now).total_seconds()
+        if slot_id in overdue_delays:
+            delay = max(delay, overdue_delays[slot_id])
         _pending_slot_ids.add(slot_id)
         asyncio.create_task(_dispatch_slot(slot_id, delay))
         dispatched += 1
@@ -2190,6 +2556,36 @@ async def run_slot_scan_job() -> None:
             "run_slot_scan_job: dispatched %d task(s) (window %s → +60 s)",
             dispatched, now.isoformat(),
         )
+
+
+async def run_startup_slot_catchup() -> None:
+    """Count overdue slots at startup, space backlog safely, and run an immediate scan."""
+    try:
+        now = time_provider.now()
+        utc_now = time_provider.utcnow()
+        async with AsyncSessionLocal() as session:
+            count_res = await session.execute(
+                select(func.count(QueueSlot.id))
+                .join(CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id)
+                .join(Campaign, CampaignLead.campaign_id == Campaign.id)
+                .join(Inbox, QueueSlot.inbox_id == Inbox.id)
+                .where(
+                    QueueSlot.status == "scheduled",
+                    QueueSlot.scheduled_date <= now,
+                    Campaign.paused.isnot(True),
+                    Inbox.paused.isnot(True),
+                )
+            )
+            overdue_count = int(count_res.scalar() or 0)
+            log.info("startup catch-up: %d overdue slots found", overdue_count)
+            if overdue_count > 0:
+                await _reconcile_overdue_slots(session, now, utc_now, space_backlog=True)
+                await session.commit()
+        await run_slot_scan_job()
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("startup catch-up: slot scan failed")
 
 
 async def run_telemetry_heartbeat_job() -> None:

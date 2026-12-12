@@ -430,6 +430,8 @@ class QueueSlot(Base):
         ),
         # Composite: send job filters by (inbox_id, scheduled_date) on every tick
         Index("ix_queue_slot_inbox_date", "inbox_id", "scheduled_date"),
+        # Composite: overdue & catch-up scan queries scheduled slots efficiently
+        Index("ix_queue_slot_status_scheduled", "status", "scheduled_date"),
     )
     id = Column(Integer, primary_key=True, index=True)
     campaign_lead_id = Column(Integer, ForeignKey("campaign_lead.id"), nullable=False)
@@ -437,6 +439,9 @@ class QueueSlot(Base):
     sequence_index = Column(Integer, nullable=False)  # 0, 1, 2 matching sequence position
     scheduled_date = Column(DateTime, nullable=False)  # date part used for "which day"
     position_in_day = Column(Integer, nullable=False)  # 1, 2, 3... for send order that day (per inbox)
+    # Atomic claim lifecycle: scheduled -> sending -> sent (deleted on completion)
+    status = Column(String(32), nullable=False, default="scheduled", server_default="scheduled")
+    processing_started_at = Column(DateTime, nullable=True, default=None)
     # Pre-assigned A/B variant (set during recalculation; None = default sequence content)
     variant_id = Column(
         Integer, ForeignKey("sequence_variant.id", ondelete="SET NULL"), nullable=True, default=None
@@ -1068,6 +1073,14 @@ class EmailNotificationConfig(Base):
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     user = relationship("User", back_populates="notification_config")
+
+
+class SchedulerHeartbeat(Base):
+    """Single-row heartbeat persisted by run_slot_scan_job for /healthz/deep."""
+    __tablename__ = "scheduler_heartbeat"
+    id = Column(Integer, primary_key=True)
+    last_scan_at = Column(DateTime, nullable=False, default=_utcnow)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
 # All supported webhook event types
