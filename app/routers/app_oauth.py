@@ -39,15 +39,12 @@ log = logging.getLogger("quickly.app_oauth")
 
 router = APIRouter(tags=["app-oauth"])
 
-# Google endpoints & scopes (app login — NOT inbox connection)
+# Google endpoints & scopes (app login — strictly non-sensitive identity scopes;
+# inbox Gmail scopes live exclusively in gmail_oauth.py)
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
-APP_GOOGLE_SCOPES = (
-    "openid email profile "
-    "https://www.googleapis.com/auth/gmail.send "
-    "https://www.googleapis.com/auth/userinfo.email"
-)
+APP_GOOGLE_SCOPES = "openid email profile"
 
 # Microsoft endpoints & scopes (app login — NOT inbox connection)
 MICROSOFT_AUTHORITY_BASE = "https://login.microsoftonline.com"
@@ -349,10 +346,12 @@ async def _resolve_user_and_login(
     if not user.is_active:
         raise HTTPException(403, "Account disabled")
 
-    # Update notification tokens
-    user.notif_access_token = access_token
-    user.notif_refresh_token = refresh_token
-    user.notif_token_expiry = token_expiry
+    # Update notification tokens only when offline mail-send tokens were granted
+    # (Google app login uses non-sensitive openid/email/profile scopes only).
+    if provider != "google" or refresh_token:
+        user.notif_access_token = access_token
+        user.notif_refresh_token = refresh_token
+        user.notif_token_expiry = token_expiry
     await db.flush()
 
     # Issue JWT tokens
@@ -399,8 +398,7 @@ async def app_google_authorize(setup_code: str = "", db: AsyncSession = Depends(
         "redirect_uri": settings.app_google_redirect_uri,
         "response_type": "code",
         "scope": APP_GOOGLE_SCOPES,
-        "access_type": "offline",
-        "prompt": "consent",
+        "prompt": "select_account",
         "state": state_token,
     }
     url = f"{GOOGLE_AUTH_URL}?{urllib.parse.urlencode(params)}"
@@ -435,8 +433,8 @@ async def app_google_callback(
     refresh_token = token_data.get("refresh_token", "")
     expires_in = token_data.get("expires_in", 3600)
 
-    if not refresh_token:
-        raise HTTPException(400, "No refresh token received. Revoke access at https://myaccount.google.com/permissions and try again.")
+    if not access_token:
+        raise HTTPException(502, "No access token received from Google")
 
     userinfo = _google_userinfo(access_token)
     if not userinfo or not userinfo.get("email"):
