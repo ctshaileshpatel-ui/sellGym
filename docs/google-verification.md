@@ -2,8 +2,8 @@
 
 **Product Name (must match Consent Screen):** `sellGym`  
 **Operated by:** CodeTheorem (India)  
-**Marketing Homepage:** `https://sell-gym-weld.vercel.app`  
-**Web Application & OAuth Redirect Host:** `https://sellgym-6022.onrender.com`  
+**Marketing Homepage:** `https://www.sellgym.in`  
+**Web Application & OAuth Redirect Host:** `https://app.sellgym.in`  
 **Audit Reference:** See [docs/data-inventory.md](data-inventory.md)
 
 ---
@@ -26,11 +26,11 @@
 > **Google Reviewer Rule:** You MUST keep the browser address bar clearly visible throughout the video so reviewers can verify the **`client_id=...`**, **`scope=...`**, and **`redirect_uri=...`** URL parameters, and ensure the video is uploaded to YouTube as **Unlisted** (not Private).
 
 ### Shot 1 (0:00–0:35) — Homepage, App Branding & Privacy Link
-- **Screen:** Open `https://sell-gym-weld.vercel.app` in Chrome. Slowly scroll down to show the `sellGym` logo, product overview, Google Workspace Transparency card, and click **Privacy Policy** (`https://sell-gym-weld.vercel.app/privacy`) showing the **Google User Data** section.
+- **Screen:** Open `https://www.sellgym.in` in Chrome. Slowly scroll down to show the `sellGym` logo, product overview, Google Workspace Transparency card, and click **Privacy Policy** (`https://www.sellgym.in/privacy`) showing the **Google User Data** section.
 - **Narration:** *"Hello Google OAuth Review Team. This is a walkthrough of sellGym, an automated B2B outreach and reply-tracking web application operated by CodeTheorem. On our homepage, the app name sellGym matches our Google OAuth consent screen, and our Privacy Policy is linked directly in the hero and footer, explaining exactly how Google User Data is handled under Google's Limited Use requirements."*
 
 ### Shot 2 (0:35–1:40) — Full OAuth Flow with Consent Screen & `client_id` Visible
-- **Screen:** Switch to `https://sellgym-6022.onrender.com`, log in, click **Inboxes -> Add Inbox -> Gmail / Google Workspace -> Connect with Google**. Pause briefly on the Google Sign-In & OAuth Consent Screen. Zoom/highlight the browser URL bar showing `client_id=YOUR_CLIENT_ID` and `scope=https://mail.google.com/...`. Show the requested permissions screen, check the consent boxes, and click **Continue**.
+- **Screen:** Switch to `https://app.sellgym.in`, log in, click **Inboxes -> Add Inbox -> Gmail / Google Workspace -> Connect with Google**. Pause briefly on the Google Sign-In & OAuth Consent Screen. Zoom/highlight the browser URL bar showing `client_id=YOUR_CLIENT_ID` and `scope=https://mail.google.com/...`. Show the requested permissions screen, check the consent boxes, and click **Continue**.
 - **Narration:** *"Now inside the sellGym dashboard, a user navigates to Inboxes, clicks Add Inbox, selects Gmail, and initiates the OAuth 2.0 flow. In the address bar, you can clearly see our Cloud Project client ID and the requested scopes. Here on the Google consent screen, the app branding matches sellGym. After reviewing the permissions for sending campaign emails and syncing inbox replies, the user clicks Continue and is redirected back to the Inboxes page showing the connected email address."*
 
 ### Shot 3 (1:40–2:30) — `gmail.send` / Sending & `Message-ID` Threading
@@ -51,13 +51,13 @@
 
 1. **Same-Origin Branding & Privacy URL Check (CRITICAL):**
    - Google OAuth Branding expects the **Application home page** and **Privacy policy link** to live under a **verified top-level domain you own** in **Google Search Console**, and expects the OAuth `redirect_uri` authorized domains to be verified too.
-   - **Recommended Production Setup:** Buy one custom domain (e.g., `sellgym.com` / `sellgym.in`), point `sellgym.com` -> Vercel (`marketing/`), point `app.sellgym.com` -> Render (`sellgym-6022.onrender.com`), verify `sellgym.com` once via DNS TXT in Google Search Console, and register `sellgym.com` in **Authorized Domains**. *(Free `.vercel.app` and `.onrender.com` shared subdomains are harder or blocked for Search Console ownership verification during Google Trust & Safety review!)*
+   - **Recommended Production Setup:** Buy one custom domain (e.g., `sellgym.com` / `sellgym.in`), point `sellgym.com` -> Vercel (`marketing/`), point `app.sellgym.com` -> Render (`app.sellgym.in`), verify `sellgym.com` once via DNS TXT in Google Search Console, and register `sellgym.com` in **Authorized Domains**. *(Free `.vercel.app` and `.onrender.com` shared subdomains are harder or blocked for Search Console ownership verification during Google Trust & Safety review!)*
 2. **Exact Branding Match:**
    - OAuth Consent Screen **App name**: `sellGym` (matches homepage header/logo/footer `sellGym`).
    - **App logo**: upload the square `sellGym` circuit-S emblem (`marketing/public/favicon.svg` exported as 120×120 PNG).
-   - **Application home page**: `https://sell-gym-weld.vercel.app` (or your custom domain once connected).
-   - **Privacy policy link**: `https://sell-gym-weld.vercel.app/privacy`.
-   - **Terms of service link**: `https://sell-gym-weld.vercel.app/terms`.
+   - **Application home page**: `https://www.sellgym.in` (or your custom domain once connected).
+   - **Privacy policy link**: `https://www.sellgym.in/privacy`.
+   - **Terms of service link**: `https://www.sellgym.in/terms`.
    - **User support email & Developer contact email**: `[YOUR_SUPPORT_EMAIL]` (must match a real monitored inbox you control!).
 3. **Publishing Status:**
    - Switch OAuth Audience from **Testing** (100-user cap, tokens expire in 7 days) to **In production** once ready to submit for verification.

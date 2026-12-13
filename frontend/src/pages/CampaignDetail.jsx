@@ -63,6 +63,7 @@ export default function CampaignDetail() {
   const [queueSentHasMore, setQueueSentHasMore] = useState(false);
   const [queueFilter, setQueueFilter] = useState(null);
   const queueRef = useRef(null);
+  const tabScrollRef = useRef(null);
   const [pastExpanded, setPastExpanded] = useState(false);
   const [recalcInProgress, setRecalcInProgress] = useState(false);
   const [error, setError] = useState(null);
@@ -261,29 +262,31 @@ export default function CampaignDetail() {
             </div>
             {pastExpanded && (
               <>
-                <table className="w-full text-sm border-collapse mb-3">
-                  <thead>
-                    <tr className="bg-gray-50">
-                      {['Date','Time','From','Lead','Sequence','Subject'].map(h => (
-                        <th key={h} className="px-3 py-2 text-left font-semibold text-gray-600">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {Object.keys(sent.reduce((acc,s)=>{const d=formatDateKey(s.sent_at||s.sent_date, tz); (acc[d]=acc[d]||[]).push(s); return acc;},{})).sort()
-                      .flatMap(d => sent.filter(s=>formatDateKey(s.sent_at||s.sent_date, tz)=== d).map((s,i)=>(
-                        <tr key={s.log_id} className={`border-b ${!queueFilter?'cursor-pointer hover:bg-gray-50':''}`}
-                          onClick={()=>!queueFilter&&setQueueFilter(s.lead_email)}>
-                          <td className="px-3 py-1.5">{i===0?d:''}</td>
-                          <td className="px-3 py-1.5">{formatTime(s.sent_at)}</td>
-                          <td className="px-3 py-1.5 font-mono text-xs max-w-[200px] truncate" title={s.inbox_email || ''}>{s.inbox_email || '—'}</td>
-                          <td className="px-3 py-1.5 font-mono">{s.lead_email}</td>
-                          <td className="px-3 py-1.5">Seq {s.sequence_index+1}</td>
-                          <td className="px-3 py-1.5">{s.subject||''}</td>
-                        </tr>
-                      )))}
-                  </tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm border-collapse mb-3">
+                    <thead>
+                      <tr className="bg-gray-50">
+                        {['Date','Time','From','Lead','Sequence','Subject'].map(h => (
+                          <th key={h} className="px-3 py-2 text-left font-semibold text-gray-600">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.keys(sent.reduce((acc,s)=>{const d=formatDateKey(s.sent_at||s.sent_date, tz); (acc[d]=acc[d]||[]).push(s); return acc;},{})).sort()
+                        .flatMap(d => sent.filter(s=>formatDateKey(s.sent_at||s.sent_date, tz)=== d).map((s,i)=>(
+                          <tr key={s.log_id} className={`border-b ${!queueFilter?'cursor-pointer hover:bg-gray-50':''}`}
+                            onClick={()=>!queueFilter&&setQueueFilter(s.lead_email)}>
+                            <td className="px-3 py-1.5">{i===0?d:''}</td>
+                            <td className="px-3 py-1.5">{formatTime(s.sent_at)}</td>
+                            <td className="px-3 py-1.5 font-mono text-xs max-w-[200px] truncate" title={s.inbox_email || ''}>{s.inbox_email || '—'}</td>
+                            <td className="px-3 py-1.5 font-mono">{s.lead_email}</td>
+                            <td className="px-3 py-1.5">Seq {s.sequence_index+1}</td>
+                            <td className="px-3 py-1.5">{s.subject||''}</td>
+                          </tr>
+                        )))}
+                    </tbody>
+                  </table>
+                </div>
                 {queuePageNav(queueSentPage, queueSentHasMore, queueSentTotal, loadQueueSent, 'sent')}
               </>
             )}
@@ -292,44 +295,46 @@ export default function CampaignDetail() {
         {upcoming.length > 0 && (
           <>
             <div className="text-gray-600 font-semibold py-2">Upcoming ({queueTotal.toLocaleString()} scheduled)</div>
-            <table className="w-full text-sm border-collapse">
-              <thead>
-                <tr className="bg-gray-50">
-                  {['Date','Est. time','#','From','Lead','Sequence'].map(h=>(
-                    <th key={h} className="px-3 py-2 text-left font-semibold text-gray-600">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {Object.keys(upcoming.reduce((acc,q)=>{const d=formatDateKey(q.scheduled_date, tz); (acc[d]=acc[d]||[]).push(q); return acc;},{})).sort()
-                  .flatMap(d => upcoming
-                    .filter(q=>formatDateKey(q.scheduled_date, tz)===d)
-                    .sort((a,b)=>(a.scheduled_date||'').localeCompare(b.scheduled_date||'')||a.position_in_day-b.position_in_day)
-                    .map((q,i)=>{
-                      const isPast = d < today;
-                      const t = q.scheduled_date?.includes('T') ? formatTime(q.scheduled_date) : estimatedTime(q.position_in_day);
-                      return (
-                        <tr key={q.slot_id} className={`border-b ${isPast?'text-gray-400':''} ${!queueFilter?'cursor-pointer hover:bg-gray-50':''}`}
-                          onClick={()=>!queueFilter&&setQueueFilter(q.lead_email)}>
-                          <td className="px-3 py-1.5">
-                            {i===0 ? (
-                              <>
-                                {d}
-                                {d === today && <span className="ml-1 text-xs text-green-600">today</span>}
-                                {d === tomorrow && <span className="ml-1 text-xs text-blue-600">tomorrow</span>}
-                              </>
-                            ) : ''}
-                          </td>
-                          <td className="px-3 py-1.5">{t}</td>
-                          <td className="px-3 py-1.5">{q.position_in_day}</td>
-                          <td className="px-3 py-1.5 font-mono text-xs max-w-[200px] truncate" title={q.inbox_email || ''}>{q.inbox_email || '—'}</td>
-                          <td className="px-3 py-1.5 font-mono">{q.lead_email}</td>
-                          <td className="px-3 py-1.5">Seq {q.sequence_index+1}</td>
-                        </tr>
-                      );
-                    }))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="bg-gray-50">
+                    {['Date','Est. time','#','From','Lead','Sequence'].map(h=>(
+                      <th key={h} className="px-3 py-2 text-left font-semibold text-gray-600">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.keys(upcoming.reduce((acc,q)=>{const d=formatDateKey(q.scheduled_date, tz); (acc[d]=acc[d]||[]).push(q); return acc;},{})).sort()
+                    .flatMap(d => upcoming
+                      .filter(q=>formatDateKey(q.scheduled_date, tz)===d)
+                      .sort((a,b)=>(a.scheduled_date||'').localeCompare(b.scheduled_date||'')||a.position_in_day-b.position_in_day)
+                      .map((q,i)=>{
+                        const isPast = d < today;
+                        const t = q.scheduled_date?.includes('T') ? formatTime(q.scheduled_date) : estimatedTime(q.position_in_day);
+                        return (
+                          <tr key={q.slot_id} className={`border-b ${isPast?'text-gray-400':''} ${!queueFilter?'cursor-pointer hover:bg-gray-50':''}`}
+                            onClick={()=>!queueFilter&&setQueueFilter(q.lead_email)}>
+                            <td className="px-3 py-1.5">
+                              {i===0 ? (
+                                <>
+                                  {d}
+                                  {d === today && <span className="ml-1 text-xs text-green-600">today</span>}
+                                  {d === tomorrow && <span className="ml-1 text-xs text-blue-600">tomorrow</span>}
+                                </>
+                              ) : ''}
+                            </td>
+                            <td className="px-3 py-1.5">{t}</td>
+                            <td className="px-3 py-1.5">{q.position_in_day}</td>
+                            <td className="px-3 py-1.5 font-mono text-xs max-w-[200px] truncate" title={q.inbox_email || ''}>{q.inbox_email || '—'}</td>
+                            <td className="px-3 py-1.5 font-mono">{q.lead_email}</td>
+                            <td className="px-3 py-1.5">Seq {q.sequence_index+1}</td>
+                          </tr>
+                        );
+                      }))}
+                </tbody>
+              </table>
+            </div>
             {queuePageNav(queuePage, queueHasMore, queueTotal, loadQueue, 'slots')}
           </>
         )}
@@ -361,32 +366,39 @@ export default function CampaignDetail() {
   if (loading||!campaign) return <div className="min-h-0 flex-1 overflow-y-auto p-8 text-gray-400">Loading…</div>;
 
   return (
-    <div className="max-w-full min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
-      {/* header */}
-      <div className="flex items-center gap-3 mb-6">
-        <h1 className="text-2xl font-bold flex-1 truncate">{campaign.name}</h1>
-        {campaign.paused && (
-          <span className="px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-full text-xs font-semibold">Paused</span>
-        )}
+    <div className="flex max-w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* Pinned campaign header + sub-navigation bar so tabs never clip while scrolling */}
+      <div className="shrink-0 px-6 pt-6 border-b border-gray-200 bg-white/75 backdrop-blur-sm">
+        <div className="flex items-center gap-3 mb-4">
+          <h1 className="text-2xl font-bold flex-1 truncate">{campaign.name}</h1>
+          {campaign.paused && (
+            <span className="px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-full text-xs font-semibold">Paused</span>
+          )}
+        </div>
+
+        <div className="flex gap-1 overflow-x-auto">
+          {TABS.map(tab => (
+            <button
+              key={tab}
+              onClick={() => {
+                setActiveTab(tab);
+                if (tabScrollRef.current) tabScrollRef.current.scrollTop = 0;
+              }}
+              className={
+                'px-5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors border-b-2 ' +
+                (activeTab === tab
+                  ? 'border-teal-500 text-teal-600'
+                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300')
+              }
+            >
+              {TAB_LABELS[tab]}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* tab bar */}
-      <div className="flex gap-1 mb-6 border-b border-gray-200">
-        {TABS.map(tab => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={
-              'px-5 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ' +
-              (activeTab === tab
-                ? 'border-teal-500 text-teal-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300')
-            }
-          >
-            {TAB_LABELS[tab]}
-          </button>
-        ))}
-      </div>
+      {/* Scrollable tab body */}
+      <div ref={tabScrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
 
       {/* Sequences tab */}
       {activeTab === 'sequences' && (
@@ -414,7 +426,7 @@ export default function CampaignDetail() {
           onViewQueue={email => {
             setQueueFilter(email);
             setActiveTab('queue');
-            setTimeout(() => queueRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+            setTimeout(() => queueRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
           }}
         />
       )}
@@ -431,8 +443,8 @@ export default function CampaignDetail() {
 
       {/* Queue tab */}
       {activeTab === 'queue' && (
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-4" ref={queueRef}>
+        <div className="pt-1">
+          <div className="flex flex-wrap items-center gap-2 mb-4 scroll-mt-4" ref={queueRef}>
             <Button variant="outline" size="sm" onClick={recalculateQueue} disabled={recalcInProgress}>
               {recalcInProgress ? 'Recalculating…' : 'Recalculate queue'}
             </Button>
@@ -500,6 +512,7 @@ export default function CampaignDetail() {
           campaignId={id}
         />
       )}
+      </div>
     </div>
   );
 }

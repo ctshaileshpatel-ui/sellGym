@@ -300,20 +300,31 @@ async def _cache_hashed_assets(request: Request, call_next):
     return response
 
 # ---------------------------------------------------------------------------
-# Security middleware (CSP, HSTS, X-Frame-Options, …)
+# Security middleware (CSP, HSTS, X-Frame-Options, …) + Reverse Proxy trust
 # ---------------------------------------------------------------------------
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware  # noqa: E402
 from app.security import SecurityHeadersMiddleware  # noqa: E402
 
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 
 # ---------------------------------------------------------------------------
-# CORS – configurable from environment, defaults to localhost dev setup.
+# CORS – configurable from environment, strips whitespace & trailing slashes.
 # ---------------------------------------------------------------------------
 import os as _os
 from fastapi.middleware.cors import CORSMiddleware
 
-_cors_origins_str = _os.getenv("CORS_ORIGINS", "http://localhost:5173")
-_cors_origins = [o.strip() for o in _cors_origins_str.split(",") if o.strip()]
+_is_prod_cors = (
+    _os.getenv("QUICKLY_MODE", "").strip().lower() == "production"
+    or bool(_os.getenv("RENDER", "").strip())
+)
+_default_cors = (
+    "https://app.sellgym.in,https://www.sellgym.in,https://sellgym.in"
+    if _is_prod_cors
+    else "http://localhost:5173"
+)
+_cors_origins_str = _os.getenv("CORS_ORIGINS", _default_cors)
+_cors_origins = [o.strip().rstrip("/") for o in _cors_origins_str.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,

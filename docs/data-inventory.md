@@ -66,8 +66,8 @@ Optional "Sign in with Google" for the application itself (`APP_GOOGLE_SCOPES`):
 
 ## 4. Third Parties / Sub-Processors
 
-1. **Vercel** (`sell-gym-weld.vercel.app`) — Static edge CDN hosting for the public marketing website and privacy-preserving **Vercel Web Analytics** (`@vercel/analytics`, aggregate pageview telemetry without third-party ad cookies).
-2. **Render** (`sellgym-6022.onrender.com`) — Application container hosting for the FastAPI backend, APScheduler send queue, and React dashboard SPA.
+1. **Vercel** (`www.sellgym.in`) — Static edge CDN hosting for the public marketing website and privacy-preserving **Vercel Web Analytics** (`@vercel/analytics`, aggregate pageview telemetry without third-party ad cookies).
+2. **Render** (`app.sellgym.in`) — Application container hosting for the FastAPI backend, APScheduler send queue, and React dashboard SPA.
 3. **Supabase (PostgreSQL)** — Primary cloud relational database hosting tenant, campaign, lead, token, and Unibox mirror tables (TLS in transit).
 4. **Google LLC (Gmail API / Google OAuth 2.0)** — Authentication and email delivery/sync only for users who connect a Google account or Gmail inbox.
 5. **Microsoft Corporation (Microsoft Graph / Entra ID)** — Only if the user connects an Outlook / Office 365 inbox or Microsoft login.
@@ -94,4 +94,4 @@ Optional "Sign in with Google" for the application itself (`APP_GOOGLE_SCOPES`):
    - **Impact:** Requesting `https://mail.google.com/` places the app under Google **Restricted Scope Verification**, which requires passing a paid **CASA Tier 2 Security Assessment** in addition to standard brand & homepage verification.  
    - **Options:** Either complete CASA Tier 2 for Unibox Gmail sync (`https://mail.google.com/` or `gmail.send` + `gmail.readonly`), **OR** drop Gmail read/sync scope if using `gmail.send` (**Sensitive Scope — NO CASA audit required**) plus IMAP for reply sync.
 5. **Custom Domain & Redirect URI Consistency (`render.com` vs `vercel.app`):**  
-   - **Impact:** Currently the marketing site lives on `https://sell-gym-weld.vercel.app` while the app & OAuth callback live on `https://sellgym-6022.onrender.com`. Google OAuth Branding verification requires **Authorized Domains** to list every domain hosting the homepage, privacy policy, terms, and OAuth redirect URI (e.g., `vercel.app` / custom domain AND `onrender.com` — note Google prefers custom owned domains verified via Google Search Console rather than shared `.onrender.com` / `.vercel.app` subdomains!).
+   - **Impact:** Currently the marketing site lives on `https://www.sellgym.in` while the app & OAuth callback live on `https://app.sellgym.in`. Google OAuth Branding verification requires **Authorized Domains** to list every domain hosting the homepage, privacy policy, terms, and OAuth redirect URI (e.g., `vercel.app` / custom domain AND `onrender.com` — note Google prefers custom owned domains verified via Google Search Console rather than shared `.onrender.com` / `.vercel.app` subdomains!).

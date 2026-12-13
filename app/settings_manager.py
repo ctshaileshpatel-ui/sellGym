@@ -21,6 +21,27 @@ load_dotenv()
 log = logging.getLogger("quickly.settings")
 
 
+def _is_production_env() -> bool:
+    """Return True when running in production mode or on Render."""
+    import os
+    return (
+        os.getenv("QUICKLY_MODE", "").strip().lower() == "production"
+        or bool(os.getenv("RENDER", "").strip())
+    )
+
+
+def _normalize_base_url(raw: str) -> str:
+    """Trim trailing slashes and enforce https:// for non-local production URLs."""
+    val = (raw or "").strip().rstrip("/")
+    if not val:
+        return "https://app.sellgym.in" if _is_production_env() else "http://localhost:8000"
+    if _is_production_env() and val.startswith("http://"):
+        host = val[len("http://"):].split("/", 1)[0].split(":", 1)[0].lower()
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            val = "https://" + val[len("http://"):]
+    return val
+
+
 class Settings:
     """In-memory cache of application settings loaded from database."""
     
@@ -40,7 +61,10 @@ class Settings:
         
         # Base URL (used by Google redirect calculation, links, etc.). Initial
         # default from env; DB restore may overwrite until startup reconciliation.
-        self.base_url: str = os.getenv("BASE_URL", "http://localhost:8000")
+        default_base = (
+            "https://app.sellgym.in" if _is_production_env() else "http://localhost:8000"
+        )
+        self.base_url: str = _normalize_base_url(os.getenv("BASE_URL", "") or default_base)
         
         # Google OAuth (also stored in AppSetting for backward compat)
         self.google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -117,7 +141,11 @@ class Settings:
         if "database_url" in data:
             self.database_url = data["database_url"]
         if "base_url" in data:
-            self.base_url = data["base_url"]
+            db_base = (data["base_url"] or "").strip()
+            if _is_production_env() and "onrender.com" in db_base.lower():
+                self.base_url = "https://app.sellgym.in"
+            else:
+                self.base_url = _normalize_base_url(db_base)
         # Google OAuth credentials are supplied exclusively via environment
         # variables (or a `.env` file) and are **not** read from the
         # database.  Prior releases stored them in the `app_setting` table,
@@ -187,16 +215,21 @@ async def _sync_base_url_from_environment(db: AsyncSession) -> None:
 
     Restores from backup can reintroduce an old public URL; deployment config
     (compose, platform env, ``.env``) should be authoritative whenever it is set.
+    Also replaces legacy ``onrender.com`` URLs in production with ``https://app.sellgym.in``.
     """
     import os
 
     env_base = (os.getenv("BASE_URL") or "").strip()
-    if not env_base:
+    if env_base:
+        normalized = _normalize_base_url(env_base)
+    elif _is_production_env() and "onrender.com" in (settings.base_url or "").lower():
+        normalized = "https://app.sellgym.in"
+    else:
         return
-    settings.base_url = env_base
-    await save_setting_to_db(db, "base_url", env_base)
+    settings.base_url = normalized
+    await save_setting_to_db(db, "base_url", normalized)
     await db.commit()
-    log.info("BASE_URL taken from environment (database value updated to match).")
+    log.info("BASE_URL synchronized to %s.", normalized)
 
 
 async def reload_settings(db: AsyncSession):

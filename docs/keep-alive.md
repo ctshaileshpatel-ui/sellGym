@@ -2,7 +2,7 @@
 
 ## Why Keep-Alive Is Needed
 
-The sellGym backend and React UI run on Render's **Free** Web Service tier (`https://sellgym-6022.onrender.com`).
+The sellGym backend and React UI run on Render's **Free** Web Service tier (`https://app.sellgym.in`).
 
 On Render's Free tier:
 - If a web service receives **no inbound HTTP traffic for 15 minutes**, Render spins the container down to save compute.
@@ -32,7 +32,7 @@ Because there is no `render.yaml` in this repository, configure the health check
 1. Sign in to [cron-job.org](https://cron-job.org) (free tier supports 1-minute or 5-minute intervals).
 2. Click **Create cronjob** and enter these exact values:
    - **Title:** `sellGym Keep-Alive`
-   - **URL:** `https://sellgym-6022.onrender.com/healthz`
+   - **URL:** `https://app.sellgym.in/healthz`
    - **Execution schedule:** Every **5 minutes** (`*/5 * * * *`)
    - **Request method:** `GET`
    - **Expected response / status:** `200` (2xx OK)
@@ -40,7 +40,7 @@ Because there is no `render.yaml` in this repository, configure the health check
    - **Authentication:** None (the `/healthz` route is public, exempt from auth and rate limiting, does zero database queries, and returns `{"status":"ok"}` with `Cache-Control: no-store`)
 3. Enable email failure alerts if the job fails multiple times in a row, then click **Create**.
 
-*(Optional monitoring)*: If you want an alert when Postgres is unreachable, APScheduler stops, or `run_slot_scan_job` has not completed in the last 3 minutes, set up a second monitor targeting `GET https://sellgym-6022.onrender.com/healthz/deep` (returns HTTP `200` when healthy, `503` when unhealthy). Do **not** use `/healthz/deep` as the primary keep-alive ping if you want zero idle DB load every 5 minutes — keep `cron-job.org` keep-alive pointed at `/healthz`.
+*(Optional monitoring)*: If you want an alert when Postgres is unreachable, APScheduler stops, or `run_slot_scan_job` has not completed in the last 3 minutes, set up a second monitor targeting `GET https://app.sellgym.in/healthz/deep` (returns HTTP `200` when healthy, `503` when unhealthy). Do **not** use `/healthz/deep` as the primary keep-alive ping if you want zero idle DB load every 5 minutes — keep `cron-job.org` keep-alive pointed at `/healthz`.
 
 ---
 
@@ -50,14 +50,14 @@ After deploying:
 
 1. **Liveness (`GET` and `HEAD`):**
    ```bash
-   curl -i https://sellgym-6022.onrender.com/healthz
-   curl -I https://sellgym-6022.onrender.com/healthz
+   curl -i https://app.sellgym.in/healthz
+   curl -I https://app.sellgym.in/healthz
    ```
    Expected: `HTTP/2 200`, `Cache-Control: no-store`, body `{"status":"ok"}` (not the React SPA HTML).
 
 2. **Deep Readiness (`GET`):**
    ```bash
-   curl -i https://sellgym-6022.onrender.com/healthz/deep
+   curl -i https://app.sellgym.in/healthz/deep
    ```
    Expected when healthy: `HTTP/2 200`, `{"ok":true,"database":true,"scheduler":true,"scan_recent":true,"last_scan_at":"..."}`.
 
