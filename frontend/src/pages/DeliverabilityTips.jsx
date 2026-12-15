@@ -7,6 +7,7 @@ import {
   RiAlertLine,
   RiCheckLine,
   RiArrowDownSLine,
+  RiFileCopyLine,
 } from 'react-icons/ri';
 
 const sections = [
@@ -123,6 +124,38 @@ const sections = [
       },
     ],
   },
+  {
+    id: 'templates',
+    label: 'Email Templates & Playbook',
+    icon: RiFileTextLine,
+    rules: [
+      {
+        title: 'Step 1 Opener — Short Problem + 15-Minute Ask (Under 80 Words)',
+        tag: 'Tip',
+        body:
+          'Subject: {first_name}, quick question on {company}\n\n' +
+          'Hi {first_name},\n\n' +
+          'Are there any day-to-day workflows at {company} that your team wants to simplify with better automation?\n\n' +
+          'We help teams streamline manual processes and save 5+ hours per week without changing their core stack.\n\n' +
+          'Open to a quick 15-minute chat next week?',
+      },
+      {
+        title: 'Step 2 Follow-Up (Wait 3 Days · Leave Subject Blank to Thread)',
+        tag: 'Recommended',
+        body:
+          'Subject: (leave blank so it threads as Re: Step 1)\n\n' +
+          'Hi {first_name},\n\n' +
+          'Floating this back to the top of your inbox in case it got buried. Happy to send a 60-second summary tailored to {company} instead of a call.\n\n' +
+          'Worth sharing?',
+      },
+      {
+        title: 'Step 3 Polite Breakup (Wait 5 Days)',
+        tag: null,
+        body:
+          'Hi {first_name} — assuming this isn’t a priority at {company} right now, so I won’t follow up again. Feel free to reply anytime if priorities shift this quarter.',
+      },
+    ],
+  },
 ];
 
 const tagStyles = {
@@ -152,6 +185,7 @@ function Tag({ label }) {
 
 function Rule({ rule, index }) {
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   return (
     <div
       onClick={() => setOpen(v => !v)}
@@ -178,9 +212,22 @@ function Rule({ rule, index }) {
       {/* Animated body — grid trick for smooth height transition */}
       <div className={`grid transition-all duration-300 ease-in-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
         <div className="overflow-hidden">
-          <p className="px-5 py-4 pl-14 text-sm text-gray-600 leading-relaxed border-t border-gray-100">
-            {rule.body}
-          </p>
+          <div className="px-5 py-4 pl-14 text-sm text-gray-600 leading-relaxed border-t border-gray-100 space-y-3">
+            <p className="whitespace-pre-line">{rule.body}</p>
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                navigator.clipboard?.writeText(rule.body);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1800);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+            >
+              <RiFileCopyLine size={13} />
+              <span>{copied ? 'Copied!' : 'Copy snippet'}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

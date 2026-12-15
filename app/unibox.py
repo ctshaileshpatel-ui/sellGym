@@ -953,9 +953,14 @@ async def _upsert_message_from_gmail(
         campaign_ids_from_thread_only: list[int] | None = None
 
         if from_email_addr:
-            lead_res = await db.execute(
-                select(Lead).where(func.lower(Lead.email) == from_email_addr)
-            )
+            inbox_owner_row = await db.execute(select(Inbox.owner_id).where(Inbox.id == inbox_id))
+            inbox_owner_id = inbox_owner_row.scalar_one_or_none()
+            lead_stmt = select(Lead).where(func.lower(Lead.email) == from_email_addr)
+            if inbox_owner_id is not None:
+                lead_stmt = lead_stmt.where(Lead.owner_id == inbox_owner_id)
+            else:
+                lead_stmt = lead_stmt.where(Lead.owner_id.is_(None))
+            lead_res = await db.execute(lead_stmt)
             lead = lead_res.scalar_one_or_none()
 
         if lead is None:

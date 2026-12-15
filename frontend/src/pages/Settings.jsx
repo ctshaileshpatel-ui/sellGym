@@ -130,6 +130,47 @@ export default function Settings() {
     }
   };
 
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [inviteForm, setInviteForm] = useState({ username: '', email: '', password: '' });
+  const [inviteBusy, setInviteBusy] = useState(false);
+
+  const loadAdminUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const list = await api.get('/auth/users');
+      setAdminUsers(Array.isArray(list) ? list : []);
+    } catch {
+      setAdminUsers([]);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    loadAdminUsers();
+  }, [loadAdminUsers]);
+
+  const handleCreateUser = async e => {
+    e.preventDefault();
+    if (!inviteForm.username.trim() || !inviteForm.email.trim() || inviteForm.password.length < 8) {
+      notify({ type: 'error', message: 'Provide username, valid email, and password (8+ chars).' });
+      return;
+    }
+    setInviteBusy(true);
+    try {
+      await api.post('/auth/users', {
+        username: inviteForm.username.trim(),
+        email: inviteForm.email.trim(),
+        password: inviteForm.password,
+      });
+      notify({ type: 'success', message: 'Workspace user created.' });
+      setInviteForm({ username: '', email: '', password: '' });
+      loadAdminUsers();
+    } catch (err) {
+      notify({ type: 'error', message: err.message || 'Could not create user' });
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
   /* ── state ── */
   const [strategy, setStrategy] = useState('priority');
   const [testMode, setTestMode] = useState(false);
@@ -1054,6 +1095,55 @@ export default function Settings() {
               </div>
 
               <Button size="sm" variant="outline" onClick={logout}>Log Out</Button>
+
+              {isAdmin && (
+                <div className="mt-6 rounded-xl border border-gray-200 dark:border-gray-700 p-4 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Admin Panel — Workspace Users</h3>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">View registered accounts and add team users.</p>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800 text-xs">
+                    {adminUsers.map(u => (
+                      <div key={u.id} className="py-2 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="font-medium text-gray-900 dark:text-gray-100">{u.username}</span>
+                          <span className="ml-2 text-gray-500">{u.email}</span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 uppercase text-[10px] font-semibold">
+                          {u.role}
+                        </span>
+                      </div>
+                    ))}
+                    {adminUsers.length === 0 && <p className="text-gray-400 py-2">No users loaded.</p>}
+                  </div>
+                  <form onSubmit={handleCreateUser} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                    <input
+                      type="text"
+                      placeholder="Username"
+                      value={inviteForm.username}
+                      onChange={e => setInviteForm(p => ({ ...p, username: e.target.value }))}
+                      className="border rounded-lg px-2.5 py-1.5 text-xs dark:bg-gray-900 dark:border-gray-700"
+                    />
+                    <input
+                      type="email"
+                      placeholder="Email"
+                      value={inviteForm.email}
+                      onChange={e => setInviteForm(p => ({ ...p, email: e.target.value }))}
+                      className="border rounded-lg px-2.5 py-1.5 text-xs dark:bg-gray-900 dark:border-gray-700"
+                    />
+                    <input
+                      type="password"
+                      placeholder="Password (8+ chars)"
+                      value={inviteForm.password}
+                      onChange={e => setInviteForm(p => ({ ...p, password: e.target.value }))}
+                      className="border rounded-lg px-2.5 py-1.5 text-xs dark:bg-gray-900 dark:border-gray-700"
+                    />
+                    <Button size="sm" type="submit" disabled={inviteBusy}>
+                      {inviteBusy ? 'Adding…' : 'Add User'}
+                    </Button>
+                  </form>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1079,7 +1169,7 @@ export default function Settings() {
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-sm font-medium">
-                  Quickly{' '}
+                  sellGym{' '}
                   <span className="font-mono">{about.version || '—'}</span>
                 </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
@@ -1558,7 +1648,7 @@ export default function Settings() {
                     const blob = await res.blob();
                     const dispo = res.headers.get('Content-Disposition');
                     const m = dispo && dispo.match(/filename="([^"]+)"/);
-                    const name = m ? m[1] : 'quickly-backup.qbk';
+                    const name = m ? m[1] : 'sellgym-backup.qbk';
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(blob);
                     a.download = name;

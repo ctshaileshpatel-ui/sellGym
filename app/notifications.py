@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import EmailNotificationConfig, Inbox, Notification, User
+from app.models import Campaign, EmailNotificationConfig, Inbox, Lead, Notification, User
 from app import time as time_provider
 from app.settings_manager import settings
 
@@ -145,7 +145,7 @@ def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
                 f"Please reconnect the inbox."
             )
     else:
-        title = f"Quickly notification — {event_type}"
+        title = f"sellGym notification — {event_type}"
         message = f"Event: {event_type} at {ts}"
 
     return {
@@ -364,21 +364,56 @@ async def get_unread_notification_count(db: AsyncSession, user_id: int) -> int:
 # Main entry point — called from fire_webhook_event
 # ---------------------------------------------------------------------------
 
+async def _resolve_notification_owner_id(db: AsyncSession, data: dict[str, Any]) -> int | None:
+    """Resolve the owning tenant user_id for a webhook/notification payload."""
+    explicit_uid = data.get("user_id")
+    if explicit_uid is not None:
+        try:
+            return int(explicit_uid)
+        except (TypeError, ValueError):
+            pass
+
+    campaign_id = data.get("campaign_id")
+    if campaign_id:
+        res = await db.execute(select(Campaign.owner_id).where(Campaign.id == int(campaign_id)))
+        owner_id = res.scalar_one_or_none()
+        if owner_id is not None:
+            return int(owner_id)
+
+    inbox_id = data.get("inbox_id")
+    if inbox_id:
+        res = await db.execute(select(Inbox.owner_id).where(Inbox.id == int(inbox_id)))
+        owner_id = res.scalar_one_or_none()
+        if owner_id is not None:
+            return int(owner_id)
+
+    lead_id = data.get("lead_id")
+    if lead_id:
+        res = await db.execute(select(Lead.owner_id).where(Lead.id == int(lead_id)))
+        owner_id = res.scalar_one_or_none()
+        if owner_id is not None:
+            return int(owner_id)
+
+    return None
+
+
 async def dispatch_notification(
     db: AsyncSession, event_type: str, data: dict[str, Any]
 ) -> None:
-    """Create in-app notifications for all active users and optionally send emails.
+    """Create in-app notifications strictly for the owning user (or admins if unowned).
 
-    In-app notifications are always created for every active user.
-    Email delivery is checked per-user via their EmailNotificationConfig (if one exists).
-    Per-user event filtering and email rate limiting are applied.
-    Failures are logged but never raised.
+    Prevents leaking one workspace/tenant's campaign events into other users'
+    notification feeds on login.
     """
     try:
-        # Query all active users and their optional notification configs
-        users_result = await db.execute(
-            select(User).where(User.is_active == True)  # noqa: E712
-        )
+        owner_id = await _resolve_notification_owner_id(db, data)
+        if owner_id is not None:
+            users_stmt = select(User).where(User.id == owner_id, User.is_active == True)  # noqa: E712
+        else:
+            # Unowned / legacy system events only go to admins, never regular tenants.
+            users_stmt = select(User).where(User.role == "admin", User.is_active == True)  # noqa: E712
+
+        users_result = await db.execute(users_stmt)
         users = users_result.scalars().all()
 
         if not users:
@@ -435,7 +470,7 @@ async def dispatch_notification(
             info = build_notification(event_type, data)
             body = info["message"] + (
                 f"\n\n—\n"
-                f"View in Quickly: {_deep_link('/notifications')}\n"
+                f"View in sellGym: {_deep_link('/notifications')}\n"
             )
             if info.get("lead_id"):
                 body += f"View lead: {_deep_link(f'/leads/{info['lead_id']}')}\n"

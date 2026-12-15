@@ -5,6 +5,7 @@ import Sidebar from './ui/Sidebar';
 import TestModeBanner from './TestModeBanner';
 import AppNotices from './AppNotices';
 import Onboarding from './Onboarding';
+import HelpChatWidget from './HelpChatWidget';
 import { NotificationProvider } from '../context/NotificationContext';
 import { LoadingProvider } from '../context/LoadingContext';
 import { ConfirmProvider } from '../context/ConfirmContext';
@@ -86,6 +87,7 @@ export default function Layout({ children }) {
                 >
                   {children}
                 </LayoutInner>
+                <HelpChatWidget />
               </OnboardingProvider>
             </AppModeProvider>
           </UniboxNotificationsProvider>

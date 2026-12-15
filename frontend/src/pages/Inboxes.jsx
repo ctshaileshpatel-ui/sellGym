@@ -556,7 +556,7 @@ function InboxTrackingOptions({
                 rel="noopener noreferrer"
                 className="text-blue-700 hover:underline break-all"
               >
-                Full setup guide (Quickly repo → INSTALL.md)
+                Full setup guide (sellGym docs → INSTALL.md)
               </a>
             </p>
           </CollapsibleInfo>

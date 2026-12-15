@@ -477,6 +477,46 @@ async def _run_migrations(conn) -> None:
         )
     )
 
+    # 2026-12-15: One-time cleanup of cross-tenant Notification rows leaked before
+    # dispatch_notification scoped events to resource owner_id.
+    notif_cleanup = await conn.execute(
+        text(
+            """
+            INSERT INTO _app_schema_migrations (id)
+            VALUES ('20261215_cleanup_cross_tenant_notifications')
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+            """
+        )
+    )
+    if notif_cleanup.fetchone() is not None:
+        await conn.execute(
+            text(
+                """
+                DELETE FROM notification AS n
+                USING app_user AS u
+                WHERE u.id = n.user_id
+                  AND (
+                    (n.campaign_id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM campaign c WHERE c.id = n.campaign_id
+                          AND ((c.owner_id IS NOT NULL AND c.owner_id <> n.user_id)
+                               OR (c.owner_id IS NULL AND u.role <> 'admin'))
+                    ))
+                    OR (n.inbox_id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM inbox i WHERE i.id = n.inbox_id
+                          AND ((i.owner_id IS NOT NULL AND i.owner_id <> n.user_id)
+                               OR (i.owner_id IS NULL AND u.role <> 'admin'))
+                    ))
+                    OR (n.lead_id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM lead l WHERE l.id = n.lead_id
+                          AND ((l.owner_id IS NOT NULL AND l.owner_id <> n.user_id)
+                               OR (l.owner_id IS NULL AND u.role <> 'admin'))
+                    ))
+                  )
+                """
+            )
+        )
+
 
 async def init_db():
     from app import models  # noqa: F401 - so Base.metadata has all tables

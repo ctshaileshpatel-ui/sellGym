@@ -863,17 +863,21 @@ async def create_sequence(
     db.add(seq)
     await db.flush()
     log.info("create_sequence: campaign=%s position=%s type=%s id=%s", campaign_id, data.position, seq.sequence_type, seq.id)
+    from app.queue_logic import reopen_completed_leads_for_new_steps
+    await reopen_completed_leads_for_new_steps(db, campaign_id)
+
     # If this is a personalized sequence, reconcile existing leads' statuses
     if getattr(seq, "sequence_type", "standard") == "personalized":
         await reconcile_personalized_status(db, campaign_id, background_tasks)
+
     # Recalculate queue so already-enrolled leads get slots for the new sequence
     cl_res = await db.execute(select(CampaignLead.id).where(CampaignLead.campaign_id == campaign_id))
     cl_ids = [r[0] for r in cl_res.all()]
     if cl_ids:
         await db.commit()
-        from app.routers.schedule import enqueue_global_recalculate
+        from app.routers.schedule import enqueue_campaign_recalculate
 
-        await enqueue_global_recalculate(background_tasks)
+        await enqueue_campaign_recalculate(campaign_id, background_tasks)
     # Re-query with variants eagerly loaded
     result2 = await db.execute(
         select(Sequence).options(selectinload(Sequence.variants)).where(Sequence.id == seq.id)

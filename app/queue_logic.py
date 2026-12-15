@@ -2355,11 +2355,88 @@ async def recalculate_campaign(
         raise
 
 
+async def reopen_completed_leads_for_new_steps(
+    session: AsyncSession,
+    campaign_id: int,
+) -> int:
+    """Re-open 'completed' CampaignLead rows when new follow-up steps exist.
+
+    When a campaign finishes all existing steps, ``_update_enrollment_after_send``
+    marks leads as ``completed``.  If the user later appends a new follow-up
+    step, those leads remain invisible to ``campaign_lead_schedule_eligibility_clause``
+    unless transitioned back to ``contacted`` (or ``active``).  Replied,
+    bounced, unsubscribed, wrong-person, paused, and negative-interest leads
+    are left untouched.
+    """
+    camp = await session.get(Campaign, campaign_id)
+    if camp is None:
+        return 0
+    max_seq_pos = await session.scalar(
+        select(func.max(Sequence.position)).where(Sequence.campaign_id == campaign_id)
+    )
+    if max_seq_pos is None:
+        return 0
+
+    completed_res = await session.execute(
+        select(CampaignLead)
+        .where(
+            CampaignLead.campaign_id == campaign_id,
+            CampaignLead.enrollment_status == "completed",
+            CampaignLead.sending_paused.is_(False),
+        )
+    )
+    completed_leads = list(completed_res.scalars().all())
+    if not completed_leads:
+        return 0
+
+    lead_ids = [cl.lead_id for cl in completed_leads]
+    replied_ids: set[int] = set()
+    if getattr(camp, "stop_on_reply", True):
+        reply_res = await session.execute(
+            select(LeadReply.lead_id).where(
+                LeadReply.campaign_id == campaign_id,
+                LeadReply.lead_id.in_(lead_ids),
+            )
+        )
+        replied_ids = {int(r[0]) for r in reply_res.all()}
+
+    max_sent_res = await session.execute(
+        select(EmailLog.lead_id, func.max(EmailLog.sequence_index))
+        .where(
+            EmailLog.campaign_id == campaign_id,
+            EmailLog.lead_id.in_(lead_ids),
+        )
+        .group_by(EmailLog.lead_id)
+    )
+    max_sent_map = {int(lid): int(m) for lid, m in max_sent_res.all() if m is not None}
+
+    reopened = 0
+    for cl in completed_leads:
+        if cl.lead_id in replied_ids:
+            continue
+        if getattr(cl, "interest_status", None) in ("not_interested", "out_of_office"):
+            continue
+        last_pos = max_sent_map.get(cl.lead_id, -1)
+        if last_pos < max_seq_pos:
+            cl.enrollment_status = "contacted" if last_pos >= 0 else "active"
+            reopened += 1
+
+    if reopened:
+        await session.flush()
+        log.info(
+            "reopen_completed_leads_for_new_steps: campaign=%s reopened %d completed lead(s) for seq<=%s",
+            campaign_id, reopened, max_seq_pos,
+        )
+    return reopened
+
+
 async def _recalculate_campaign_inner(
     session: AsyncSession,
     campaign_id: int,
     batch_size: int,
 ) -> dict:
+    await reopen_completed_leads_for_new_steps(session, campaign_id)
+
     data = await _fetch_campaign_scheduling_data(session, campaign_id)
     if not data:
         log.info("recalculate_campaign: campaign %s not found; ignoring", campaign_id)

@@ -134,7 +134,146 @@ faqTriggers.forEach(trigger => {
   });
 });
 
-// 6. Scroll Reveal Observer
+// 6. Interactive 4-Screen Product Tour Series (#tour)
+const tourButtons = document.querySelectorAll('[data-tour-step]');
+const tourPanels = document.querySelectorAll('[data-tour-panel]');
+const tourPrev = document.getElementById('tour-prev');
+const tourNext = document.getElementById('tour-next');
+const tourCounter = document.getElementById('tour-counter');
+let currentTourStep = 0;
+
+function setTourStep(step) {
+  if (!tourPanels.length) return;
+  currentTourStep = ((step % tourPanels.length) + tourPanels.length) % tourPanels.length;
+  tourButtons.forEach((btn, idx) => {
+    const active = idx === currentTourStep;
+    btn.classList.toggle('bg-[#062056]', active);
+    btn.classList.toggle('text-white', active);
+    btn.classList.toggle('text-slate-600', !active);
+    btn.classList.toggle('hover:bg-slate-100', !active);
+  });
+  tourPanels.forEach((panel, idx) => {
+    panel.classList.toggle('hidden', idx !== currentTourStep);
+  });
+  if (tourCounter) {
+    tourCounter.textContent = `${currentTourStep + 1} / ${tourPanels.length}`;
+  }
+}
+
+if (tourPanels.length) {
+  tourButtons.forEach((btn, idx) => {
+    btn.addEventListener('click', () => setTourStep(idx));
+  });
+  if (tourPrev) tourPrev.addEventListener('click', () => setTourStep(currentTourStep - 1));
+  if (tourNext) tourNext.addEventListener('click', () => setTourStep(currentTourStep + 1));
+}
+
+// 7. sellGym Interactive Help & Onboarding Chatbot Widget
+(function mountSellGymAssistant() {
+  const answers = [
+    {
+      match: /pric|cost|free|plan|razorpay|trial|inbox|20\.99/,
+      reply:
+        'Starter is <strong>3 months free for 1 connected inbox</strong> (no card needed). When you need up to 5 inboxes, Growth is <strong>$20.99/month</strong> via Razorpay.',
+    },
+    {
+      match: /write|template|subject|copy|spam|cold email|guide/,
+      reply:
+        'Keep subjects 2–4 words, body under 90 words, and use 2–3 follow-ups. Check our <a href="/guide" class="underline font-bold text-[#0B2F70]">Cold Email Writing Playbook →</a> for ready-to-paste templates!',
+    },
+    {
+      match: /gmail|oauth|smtp|connect|setup|inbox/,
+      reply:
+        'Sign in at <a href="https://app.sellgym.in" class="underline font-bold text-[#0B2F70]">app.sellgym.in</a> → open <strong>Inboxes → Add Inbox</strong>. Choose Gmail OAuth, SMTP/IMAP, or Resend/Brevo/SendGrid and set 20–50/day with warm-up enabled.',
+    },
+    {
+      match: /follow|reply|unibox|stop|sequence/,
+      reply:
+        'Add follow-up steps inside <strong>Campaigns → Sequences</strong> (e.g., Wait 3 days, Wait 5 days). sellGym threads replies automatically and stops all future follow-ups the moment a prospect replies in Unibox.',
+    },
+    {
+      match: /support|contact|email|help|human/,
+      reply:
+        'You can reach our team anytime at <a href="mailto:support@sellgym.in" class="underline font-bold text-[#0B2F70]">support@sellgym.in</a> (or visit <a href="/contact" class="underline font-bold text-[#0B2F70]">/contact</a>).',
+    },
+  ];
+
+  const root = document.createElement('div');
+  root.className = 'fixed bottom-5 right-5 z-50 font-sans';
+  root.innerHTML = `
+    <div id="sg-chat-box" class="hidden mb-3 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+      <div class="bg-[#062056] text-white px-4 py-3 flex items-center justify-between">
+        <div>
+          <div class="text-sm font-extrabold">sell<span class="text-[#84F500]">G</span>ym Guide</div>
+          <div class="text-[11px] text-slate-300">Ask about setup, email copy, or pricing</div>
+        </div>
+        <button id="sg-chat-close" type="button" aria-label="Close help assistant" class="text-slate-300 hover:text-white text-lg leading-none px-1">✕</button>
+      </div>
+      <div id="sg-chat-messages" class="p-3.5 space-y-2.5 max-h-72 overflow-y-auto text-xs bg-slate-50">
+        <div class="rounded-xl bg-white border border-slate-200 p-2.5 text-slate-700 leading-relaxed">
+          Hi! Need help launching your first campaign, connecting Gmail/SMTP, or writing cold emails? Pick a quick topic below or ask a question.
+        </div>
+      </div>
+      <div class="px-3 py-2 flex flex-wrap gap-1.5 border-t border-slate-100 bg-white">
+        <button type="button" data-sg-q="How does pricing work?" class="rounded-full bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056]">Pricing</button>
+        <button type="button" data-sg-q="How do I write cold emails?" class="rounded-full bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056]">Email Guide</button>
+        <button type="button" data-sg-q="How do I connect Gmail or SMTP?" class="rounded-full bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056]">Connect Inbox</button>
+        <button type="button" data-sg-q="Contact support email" class="rounded-full bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056]">Support</button>
+      </div>
+      <form id="sg-chat-form" class="p-2.5 border-t border-slate-200 bg-white flex gap-2">
+        <input id="sg-chat-input" type="text" placeholder="Ask anything about sellGym..." class="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:border-[#062056]" />
+        <button type="submit" class="rounded-xl bg-[#062056] text-white px-3 py-1.5 text-xs font-bold hover:bg-[#0B2F70]">Ask</button>
+      </form>
+    </div>
+    <button id="sg-chat-toggle" type="button" class="ml-auto flex items-center gap-2 rounded-full bg-[#062056] text-white px-4 py-3 text-xs font-extrabold shadow-xl ring-2 ring-[#84F500] hover:bg-[#0B2F70] transition-transform hover:-translate-y-0.5">
+      <span class="h-2 w-2 rounded-full bg-[#84F500]"></span>
+      <span>Help &amp; Guide</span>
+    </button>
+  `;
+  document.body.appendChild(root);
+
+  const box = root.querySelector('#sg-chat-box');
+  const toggle = root.querySelector('#sg-chat-toggle');
+  const close = root.querySelector('#sg-chat-close');
+  const msgs = root.querySelector('#sg-chat-messages');
+  const form = root.querySelector('#sg-chat-form');
+  const input = root.querySelector('#sg-chat-input');
+
+  function appendMsg(html, fromUser = false) {
+    const el = document.createElement('div');
+    el.className = fromUser
+      ? 'ml-8 rounded-xl bg-[#062056] text-white p-2.5 leading-relaxed'
+      : 'mr-4 rounded-xl bg-white border border-slate-200 p-2.5 text-slate-700 leading-relaxed';
+    el.innerHTML = html;
+    msgs.appendChild(el);
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+
+  function respond(question) {
+    const clean = question.replace(/[<>]/g, '');
+    appendMsg(clean, true);
+    const hit = answers.find(a => a.match.test(question.toLowerCase()));
+    const reply = hit
+      ? hit.reply
+      : 'Good question! Start with our <a href="/guide" class="underline font-bold text-[#0B2F70]">Cold Email Playbook</a> or email us directly at <a href="mailto:support@sellgym.in" class="underline font-bold text-[#0B2F70]">support@sellgym.in</a>.';
+    setTimeout(() => appendMsg(reply, false), 150);
+  }
+
+  toggle.addEventListener('click', () => box.classList.toggle('hidden'));
+  close.addEventListener('click', () => box.classList.add('hidden'));
+  root.querySelectorAll('[data-sg-q]').forEach(btn => {
+    btn.addEventListener('click', () => respond(btn.getAttribute('data-sg-q') || ''));
+  });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const val = (input.value || '').trim();
+    if (!val) return;
+    input.value = '';
+    respond(val);
+  });
+})();
+
+// 8. Scroll Reveal Observer
 const revealEls = document.querySelectorAll('.reveal');
 if ('IntersectionObserver' in window && revealEls.length > 0) {
   const observer = new IntersectionObserver(
