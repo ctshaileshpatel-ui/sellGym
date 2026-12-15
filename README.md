@@ -112,4 +112,4 @@ See [`.env.example`](.env.example) for the complete reference and [docs/keep-ali
 
 ## Support
 
-Questions, onboarding help, or bug reports? Contact **support@sellgym.in** or visit [www.sellgym.in/contact](https://www.sellgym.in/contact).
+Questions, onboarding help, or bug reports? Contact **shaileshvpatel18@gmail.com** or visit [www.sellgym.in/contact](https://www.sellgym.in/contact).

@@ -58,7 +58,7 @@
    - **Application home page**: `https://www.sellgym.in` (or your custom domain once connected).
    - **Privacy policy link**: `https://www.sellgym.in/privacy`.
    - **Terms of service link**: `https://www.sellgym.in/terms`.
-   - **User support email & Developer contact email**: `support@sellgym.in` (must match a real monitored inbox you control!).
+   - **User support email & Developer contact email**: `shaileshvpatel18@gmail.com` (must match a real monitored inbox you control!).
 3. **Publishing Status:**
    - Switch OAuth Audience from **Testing** (100-user cap, tokens expire in 7 days) to **In production** once ready to submit for verification.
 4. **Sensitive vs. Restricted Scope Audit Decision:**
@@ -72,7 +72,7 @@
 Carried over verbatim from [docs/data-inventory.md](data-inventory.md#L101):
 
 1. **Encrypt `GmailAccount` & `Office365Account` tokens at rest (`app/models.py`):** Change `access_token` and `refresh_token` from `Column(Text)` to `Column(EncryptedText)` so Google OAuth tokens share the same Fernet encryption already implemented for `User.notif_access_token`, `SmtpAccount`, and `HttpEmailAccount`.
-2. **Add self-serve Account Deletion endpoint (`DELETE /api/auth/me`):** Currently users delete inboxes/leads/campaigns in-app and must email `support@sellgym.in` for full `app_user` deletion. Adding a one-click "Delete Account" endpoint satisfies stricter reviewer & DPDP/GDPR expectations.
+2. **Add self-serve Account Deletion endpoint (`DELETE /api/auth/me`):** Currently users delete inboxes/leads/campaigns in-app and must email `shaileshvpatel18@gmail.com` for full `app_user` deletion. Adding a one-click "Delete Account" endpoint satisfies stricter reviewer & DPDP/GDPR expectations.
 3. **Call `https://oauth2.googleapis.com/revoke` on Gmail disconnect (`app/routers/gmail_oauth.py`):** Programmatically revoke the refresh/access token with Google on `DELETE /api/gmail/accounts/{id}` and `DELETE /api/inboxes/{id}`, and apply `owner_clause`/`ensure_owner` scoping to `app/routers/gmail_oauth.py`.
 4. **Verify custom domain ownership & update Authorized Redirect URIs:** Move off shared `*.vercel.app` / `*.onrender.com` URLs onto your own verified root domain (`yourdomain.com` + `app.yourdomain.com`) before pressing "Submit for Verification" in Google Cloud Console.
 5. **Narrow Gmail scope if avoiding CASA Tier 2 cost:** Either complete CASA Tier 2 for `https://mail.google.com/` or narrow `GMAIL_SCOPE` to `https://www.googleapis.com/auth/gmail.send` (Sensitive only) if Unibox Gmail API sync isn't required during initial launch.

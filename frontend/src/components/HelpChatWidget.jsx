@@ -30,7 +30,7 @@ const KNOWLEDGE_BASE = [
   {
     match: /price|pricing|plan|razorpay|trial|billing|support|help/i,
     answer:
-      'sellGym gives you 3 months free for 1 inbox, and Growth ($20.99/mo) unlocks up to 5 inboxes. For billing or technical support, email support@sellgym.in.',
+      'sellGym gives you 1 month free for 1 inbox, and Growth ($20.99/mo) unlocks up to 5 inboxes. For billing or technical support, email shaileshvpatel18@gmail.com.',
     action: null,
   },
 ];
@@ -69,7 +69,7 @@ export default function HelpChatWidget() {
       ? { from: 'bot', text: hit.answer, action: hit.action }
       : {
           from: 'bot',
-          text: 'Check our Deliverability & Email Writing Guide inside the app, or reach support anytime at support@sellgym.in.',
+          text: 'Check our Deliverability & Email Writing Guide inside the app, or reach support anytime at shaileshvpatel18@gmail.com.',
           action: { label: 'Open Email Guide', to: '/deliverability-tips' },
         };
     setMessages(prev => [...prev, { from: 'user', text: clean }, reply]);

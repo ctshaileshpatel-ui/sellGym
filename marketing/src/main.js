@@ -245,7 +245,7 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
     {
       match: /pric|cost|free|plan|razorpay|trial|inbox|20\.99/,
       reply:
-        'Starter is <strong>3 months free for 1 connected inbox</strong> (no card needed). When you need up to 5 inboxes, Growth is <strong>$20.99/month</strong> via Razorpay.',
+        'Starter is <strong>1 month free for 1 connected inbox</strong> (no card needed). When you need up to 5 inboxes, Growth is <strong>$20.99/month</strong> via Razorpay.',
     },
     {
       match: /write|template|subject|copy|spam|cold email|guide/,
@@ -265,7 +265,7 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
     {
       match: /support|contact|email|help|human/,
       reply:
-        'You can reach our team anytime at <a href="mailto:support@sellgym.in" class="underline font-bold text-[#0B2F70]">support@sellgym.in</a> (or visit <a href="/contact" class="underline font-bold text-[#0B2F70]">/contact</a>).',
+        'You can reach our team anytime at <a href="mailto:shaileshvpatel18@gmail.com" class="underline font-bold text-[#0B2F70]">shaileshvpatel18@gmail.com</a> (or visit <a href="/contact" class="underline font-bold text-[#0B2F70]">/contact</a>).',
     },
   ];
 
@@ -326,7 +326,7 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
     const hit = answers.find(a => a.match.test(question.toLowerCase()));
     const reply = hit
       ? hit.reply
-      : 'Good question! Start with our <a href="/guide" class="underline font-bold text-[#0B2F70]">Cold Email Playbook</a> or email us directly at <a href="mailto:support@sellgym.in" class="underline font-bold text-[#0B2F70]">support@sellgym.in</a>.';
+      : 'Good question! Start with our <a href="/guide" class="underline font-bold text-[#0B2F70]">Cold Email Playbook</a> or email us directly at <a href="mailto:shaileshvpatel18@gmail.com" class="underline font-bold text-[#0B2F70]">shaileshvpatel18@gmail.com</a>.';
     setTimeout(() => appendMsg(reply, false), 150);
   }
 

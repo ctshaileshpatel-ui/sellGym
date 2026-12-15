@@ -85,7 +85,7 @@ Optional "Sign in with Google" for the application itself (`APP_GOOGLE_SCOPES`):
    - **Impact:** Unlike `User.notif_access_token` and `HttpEmailAccount.api_key` (which use Fernet `EncryptedText`), `gmail_account.access_token`, `gmail_account.refresh_token`, `office365_account.access_token`, and `office365_account.refresh_token` are not yet app-layer Fernet-encrypted.  
    - **Fix:** Change those four columns in `app/models.py` to `EncryptedText` (Fernet's `decrypt()` already passes through legacy plaintext non-destructively!).
 2. **No self-serve Account Deletion Endpoint (`DELETE /api/auth/me`):**  
-   - **Impact:** Users can delete inboxes, leads, and campaigns in the dashboard, and revoke Google access, but must email [support@sellgym.in](mailto:support@sellgym.in) to delete their `app_user` row completely.  
+   - **Impact:** Users can delete inboxes, leads, and campaigns in the dashboard, and revoke Google access, but must email [shaileshvpatel18@gmail.com](mailto:shaileshvpatel18@gmail.com) to delete their `app_user` row completely.  
    - **Fix:** Add `DELETE /api/auth/me` (cascading all owned `Inbox`, `Campaign`, `Lead`, `Webhook`, `APIKey`, `Notification`, and `User` rows).
 3. **`disconnect_gmail` does not call Google's Revocation Endpoint (`app/routers/gmail_oauth.py`):**  
    - **Impact:** `DELETE /api/gmail/accounts/{id}` removes tokens from Postgres locally, but does not POST to `https://oauth2.googleapis.com/revoke?token=...`. Also, `DELETE /api/gmail/accounts/{id}` currently leaves the `Inbox` row with `provider="resend"` rather than explicitly removing unless the user clicks Delete Inbox (`DELETE /api/inboxes/{id}`).  
