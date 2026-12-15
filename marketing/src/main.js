@@ -168,6 +168,77 @@ if (tourPanels.length) {
   if (tourNext) tourNext.addEventListener('click', () => setTourStep(currentTourStep + 1));
 }
 
+// 6b. Cold Email Masterclass Interactive Tabs + Copy Template Buttons (/guide)
+const mcTabs = document.querySelectorAll('[data-mc-tab]');
+const mcPanels = document.querySelectorAll('[data-mc-panel]');
+const mcShowAllBtn = document.getElementById('mc-show-all');
+let mcShowingAll = false;
+
+function activateMcLesson(idx) {
+  mcShowingAll = false;
+  if (mcShowAllBtn) mcShowAllBtn.textContent = 'View All';
+  mcTabs.forEach((btn, i) => {
+    const active = i === idx;
+    btn.classList.toggle('bg-[#062056]', active);
+    btn.classList.toggle('text-white', active);
+    btn.classList.toggle('shadow-sm', active);
+    btn.classList.toggle('bg-slate-50', !active);
+    btn.classList.toggle('hover:bg-slate-100', !active);
+    btn.classList.toggle('text-slate-800', !active);
+    btn.classList.toggle('border', !active);
+    btn.classList.toggle('border-slate-200', !active);
+    const label = btn.querySelector('div:first-child');
+    if (label) {
+      label.classList.toggle('text-[#84F500]', active);
+      label.classList.toggle('text-[#0B2F70]', !active);
+    }
+    const sub = btn.querySelector('div:last-child');
+    if (sub) {
+      sub.classList.toggle('opacity-80', active);
+      sub.classList.toggle('text-slate-500', !active);
+    }
+  });
+  mcPanels.forEach((panel, i) => {
+    panel.classList.toggle('hidden', i !== idx);
+  });
+  window.scrollTo({ top: 180, behavior: 'smooth' });
+}
+
+if (mcTabs.length && mcPanels.length) {
+  mcTabs.forEach((btn, idx) => {
+    btn.addEventListener('click', () => activateMcLesson(idx));
+  });
+  document.querySelectorAll('[data-mc-next]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextIdx = Number(btn.getAttribute('data-mc-next') || '0');
+      activateMcLesson(nextIdx);
+    });
+  });
+  if (mcShowAllBtn) {
+    mcShowAllBtn.addEventListener('click', () => {
+      mcShowingAll = !mcShowingAll;
+      mcShowAllBtn.textContent = mcShowingAll ? 'Single Lesson' : 'View All';
+      mcPanels.forEach((panel, i) => {
+        panel.classList.toggle('hidden', !mcShowingAll && i !== 0);
+      });
+    });
+  }
+}
+
+document.querySelectorAll('[data-copy-target]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const targetId = btn.getAttribute('data-copy-target');
+    const el = targetId ? document.getElementById(targetId) : null;
+    if (!el) return;
+    navigator.clipboard?.writeText(el.textContent || '');
+    const orig = btn.textContent;
+    btn.textContent = 'Copied ✓';
+    setTimeout(() => {
+      btn.textContent = orig;
+    }, 1800);
+  });
+});
+
 // 7. sellGym Interactive Help & Onboarding Chatbot Widget
 (function mountSellGymAssistant() {
   const answers = [

@@ -1,5 +1,15 @@
 export default {
-  content: ['./index.html', './src/**/*.{js,ts}'],
+  content: [
+    './index.html',
+    './guide/**/*.html',
+    './privacy/**/*.html',
+    './terms/**/*.html',
+    './acceptable-use/**/*.html',
+    './data-deletion/**/*.html',
+    './security/**/*.html',
+    './contact/**/*.html',
+    './src/**/*.{js,ts}',
+  ],
   theme: {
     extend: {
       colors: {
