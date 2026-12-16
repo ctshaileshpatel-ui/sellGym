@@ -2667,3 +2667,72 @@ async def test_batch_preferred_inboxes_no_per_lead_queries(session):
     await session.flush()
     result = await _batch_preferred_inboxes(session, cls, [inbox.id])
     assert result == {}
+
+
+@pytest.mark.asyncio
+async def test_reopen_completed_leads_and_recalculate_followups(session):
+    """Completed leads with remaining steps reopen on recalculate_campaign / recalculate_all_campaigns."""
+    from app.models import LeadReply
+    from app.queue_logic import reopen_completed_leads_for_new_steps, recalculate_campaign
+    from app.routers.schedule import recalculate_all_campaigns
+    from app.queue_classic import recalculate_campaign_classic
+
+    inbox = await make_inbox(session, email="sender@test.com", max_emails_per_day=50, wait_minutes_between=5)
+    campaign = await make_campaign(session)
+    await make_campaign_inbox(session, campaign.id, inbox.id)
+    await make_sequence(session, campaign.id, position=0, wait_days_after_previous=0)
+    await make_sequence(session, campaign.id, position=1, wait_days_after_previous=2)
+
+    lead_open = await make_lead(session, email="open@test.com")
+    cl_open = await make_campaign_lead(session, campaign.id, lead_open.id, enrollment_status="completed")
+    await make_email_log(session, lead_open.id, campaign.id, inbox.id, sequence_index=0)
+
+    lead_replied = await make_lead(session, email="replied@test.com")
+    cl_replied = await make_campaign_lead(session, campaign.id, lead_replied.id, enrollment_status="completed")
+    await make_email_log(session, lead_replied.id, campaign.id, inbox.id, sequence_index=0)
+    session.add(LeadReply(lead_id=lead_replied.id, campaign_id=campaign.id))
+    await session.flush()
+
+    reopened = await reopen_completed_leads_for_new_steps(session, campaign.id)
+    assert reopened == 1
+    await session.refresh(cl_open)
+    await session.refresh(cl_replied)
+    assert cl_open.enrollment_status == "contacted"
+    assert cl_replied.enrollment_status == "completed"
+
+    # Also verify full recalculation paths reopen completed leads and schedule Step 2
+    cl_open.enrollment_status = "completed"
+    await session.flush()
+    res_camp = await recalculate_campaign(session, campaign.id)
+    assert res_camp["slots"] == 1
+    await session.refresh(cl_open)
+    assert cl_open.enrollment_status == "contacted"
+
+    cl_open.enrollment_status = "completed"
+    await session.flush()
+    res_global = await recalculate_all_campaigns(session)
+    assert res_global["total_slots"] == 1
+
+    cl_open.enrollment_status = "completed"
+    await session.flush()
+    res_classic = await recalculate_campaign_classic(session, campaign.id)
+    assert res_classic["slots"] == 1
+
+
+@pytest.mark.asyncio
+async def test_update_enrollment_after_send_respects_max_position(session):
+    """_update_enrollment_after_send marks completed only after the final sequence position."""
+    from app.jobs import _update_enrollment_after_send
+
+    campaign = await make_campaign(session)
+    seq0 = await make_sequence(session, campaign.id, position=0, wait_days_after_previous=0)
+    seq2 = await make_sequence(session, campaign.id, position=2, wait_days_after_previous=2)
+    lead = await make_lead(session, email="seqcheck@test.com")
+    cl = await make_campaign_lead(session, campaign.id, lead.id, enrollment_status="active")
+    await session.flush()
+
+    await _update_enrollment_after_send(session, cl, campaign, seq0)
+    assert cl.enrollment_status == "contacted"
+
+    await _update_enrollment_after_send(session, cl, campaign, seq2)
+    assert cl.enrollment_status == "completed"

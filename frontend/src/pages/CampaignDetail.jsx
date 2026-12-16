@@ -354,6 +354,7 @@ export default function CampaignDetail() {
         loadQueue(queuePage);
         loadQueueSent(queueSentPage);
         loadQueueSummary();
+        refreshLeads();
       }, 4000);
     } catch (e) {
       notify({ type: 'error', message: e.message });

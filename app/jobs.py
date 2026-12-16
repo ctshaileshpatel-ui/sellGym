@@ -224,14 +224,12 @@ async def _pre_send_hook_gate(
 
 
 async def _update_enrollment_after_send(session: AsyncSession, cl: CampaignLead, campaign: Campaign, sequence: Sequence) -> None:
-    n_seq = (
-        await session.execute(
-            select(func.count(Sequence.id)).where(Sequence.campaign_id == campaign.id)
-        )
-    ).scalar() or 0
-    if getattr(cl, "enrollment_status", None) == "active":
+    max_seq_pos = await session.scalar(
+        select(func.max(Sequence.position)).where(Sequence.campaign_id == campaign.id)
+    )
+    if (getattr(cl, "enrollment_status", None) or "active") == "active":
         cl.enrollment_status = "contacted"
-    if n_seq > 0 and sequence.position >= n_seq - 1:
+    if max_seq_pos is not None and sequence.position >= max_seq_pos:
         cl.enrollment_status = "completed"
 
 # Updated each time run_send_job finishes (for /api/status)

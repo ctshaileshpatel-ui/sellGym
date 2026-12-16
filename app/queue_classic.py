@@ -306,6 +306,9 @@ async def recalculate_all_campaigns(db: AsyncSession) -> dict:
     # round-robin path (recalculate_queue_round_robin) has no per-campaign
     # paused check and would otherwise re-create slots for paused campaigns.
     active_campaign_ids = [c.id for c in campaigns if not getattr(c, "paused", False)]
+    from app.queue_logic import reopen_completed_leads_for_new_steps
+    for cid in active_campaign_ids:
+        await reopen_completed_leads_for_new_steps(db, cid)
     _sched_eligible = campaign_lead_schedule_eligibility_clause()
     cl_result = await db.execute(
         select(CampaignLead)
@@ -433,6 +436,8 @@ async def recalculate_campaign_classic(
 
         leads_processed = 0
         if campaign is not None and not getattr(campaign, "paused", False):
+            from app.queue_logic import reopen_completed_leads_for_new_steps
+            await reopen_completed_leads_for_new_steps(db, campaign_id)
             rows = await db.execute(
                 select(CampaignLead)
                 .join(Lead, CampaignLead.lead_id == Lead.id)

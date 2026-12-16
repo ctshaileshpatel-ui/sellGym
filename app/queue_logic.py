@@ -14,7 +14,7 @@ except ImportError:
     ZoneInfo = None  # type: ignore[assignment,misc]  # Python < 3.9 fallback
 
 from app.campaign_lead_status import campaign_lead_schedule_eligibility_clause
-from app.models import Campaign, Sequence, CampaignLead, QueueSlot, Inbox, EmailLog, CampaignInbox, Lead
+from app.models import Campaign, Sequence, CampaignLead, QueueSlot, Inbox, EmailLog, CampaignInbox, Lead, LeadReply
 
 log = logging.getLogger("quickly.queue")
 
@@ -2041,6 +2041,7 @@ async def _extend_queue_horizon_inner(
     _elig = campaign_lead_schedule_eligibility_clause()
 
     for campaign in campaigns:
+        await reopen_completed_leads_for_new_steps(db, campaign.id)
         data = await _fetch_campaign_scheduling_data(db, campaign.id)
         if not data:
             continue
@@ -2392,23 +2393,28 @@ async def reopen_completed_leads_for_new_steps(
     lead_ids = [cl.lead_id for cl in completed_leads]
     replied_ids: set[int] = set()
     if getattr(camp, "stop_on_reply", True):
-        reply_res = await session.execute(
-            select(LeadReply.lead_id).where(
-                LeadReply.campaign_id == campaign_id,
-                LeadReply.lead_id.in_(lead_ids),
+        for _chunk in _chunked(lead_ids, IN_CLAUSE_CHUNK_SIZE):
+            reply_res = await session.execute(
+                select(LeadReply.lead_id).where(
+                    LeadReply.campaign_id == campaign_id,
+                    LeadReply.lead_id.in_(_chunk),
+                )
             )
-        )
-        replied_ids = {int(r[0]) for r in reply_res.all()}
+            replied_ids.update(int(r[0]) for r in reply_res.all())
 
-    max_sent_res = await session.execute(
-        select(EmailLog.lead_id, func.max(EmailLog.sequence_index))
-        .where(
-            EmailLog.campaign_id == campaign_id,
-            EmailLog.lead_id.in_(lead_ids),
+    max_sent_map: dict[int, int] = {}
+    for _chunk in _chunked(lead_ids, IN_CLAUSE_CHUNK_SIZE):
+        max_sent_res = await session.execute(
+            select(EmailLog.lead_id, func.max(EmailLog.sequence_index))
+            .where(
+                EmailLog.campaign_id == campaign_id,
+                EmailLog.lead_id.in_(_chunk),
+            )
+            .group_by(EmailLog.lead_id)
         )
-        .group_by(EmailLog.lead_id)
-    )
-    max_sent_map = {int(lid): int(m) for lid, m in max_sent_res.all() if m is not None}
+        for lid, m in max_sent_res.all():
+            if m is not None:
+                max_sent_map[int(lid)] = int(m)
 
     reopened = 0
     for cl in completed_leads:

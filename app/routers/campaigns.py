@@ -2235,10 +2235,14 @@ async def recalculate_campaign_queue(
     ).scalar_one_or_none()
     if campaign is None:
         raise HTTPException(404, "Campaign not found")
+    from app.queue_logic import reopen_completed_leads_for_new_steps
     from app.routers.schedule import enqueue_campaign_recalculate
 
+    reopened = await reopen_completed_leads_for_new_steps(db, campaign_id)
+    if reopened:
+        await db.commit()
     await enqueue_campaign_recalculate(campaign_id, background_tasks)
-    return {"queued": True}
+    return {"queued": True, "reopened": reopened}
 
 
 @router.get("/{campaign_id}/queue/summary")
