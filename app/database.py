@@ -97,58 +97,150 @@ async def get_db():
 # A clean database will be created by init_db() using SQLAlchemy metadata.
 
 
+async def _set_ddl_timeouts(conn) -> None:
+    """Apply explicit statement and lock timeouts for startup DDL operations."""
+    from sqlalchemy import text
+
+    await conn.execute(text("SET statement_timeout = '60s'"))
+    await conn.execute(text("SET lock_timeout = '8s'"))
+
+
+async def _terminate_idle_in_transactions(conn, log: logging.Logger) -> int:
+    """Safely terminate abandoned idle-in-transaction blockers older than 10 seconds."""
+    from sqlalchemy import text
+
+    try:
+        res = await conn.execute(
+            text(
+                """
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND state = 'idle in transaction'
+                  AND state_change < now() - interval '10 seconds'
+                """
+            )
+        )
+        rows = res.fetchall()
+        terminated = sum(1 for r in rows if r and r[0])
+        if terminated:
+            log.warning(
+                "[DB-MIGRATION] Cleared %d stuck idle-in-transaction backend(s)",
+                terminated,
+            )
+        return terminated
+    except Exception as exc:
+        log.debug("[DB-MIGRATION] Skipping idle-in-transaction cleanup: %s", exc)
+        return 0
+
+
 async def _run_migrations(conn) -> None:
     """Apply incremental schema changes to existing databases.
 
-    DDL is idempotent (IF NOT EXISTS, etc.). One-time data backfills are
-    gated via ``_app_schema_migrations`` so they do not overwrite newer state
-    on every startup.
+    Postgres migrations execute on an isolated AUTOCOMMIT connection so every
+    DDL statement runs outside a long-lived transaction. Before running any
+    ALTER/CREATE/DROP statement, ``information_schema`` / ``pg_indexes`` is
+    queried lock-free so already-applied schema incurs zero table locks. When
+    DDL is actually needed, stuck ``idle in transaction`` blockers are safely
+    cleared and each statement retries up to 5 times under explicit
+    ``statement_timeout`` and ``lock_timeout`` guards.
     """
-    from sqlalchemy import text
+    import asyncio
     import re
+    from sqlalchemy import text
+
+    log = logging.getLogger("quickly.database")
 
     # Postgres-only: ADD COLUMN IF NOT EXISTS is not valid on SQLite builds used in CI;
     # tests use create_all() from models (schema already current).
     if conn.dialect.name != "postgresql":
         return
 
-    # Inspect current schema once so already-applied DDL never requests an
-    # ACCESS EXCLUSIVE table lock during rolling redeploys (which can stall
-    # behind active queries until statement_timeout).
-    existing_tables = {
-        row[0].lower()
-        for row in (
-            await conn.execute(
-                text(
-                    "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema = current_schema()"
+    await _set_ddl_timeouts(conn)
+
+    async def _terminate_idle_in_tx() -> int:
+        return await _terminate_idle_in_transactions(conn, log)
+
+    async def _column_nullable(table_name: str, column_name: str) -> str | None:
+        res = await conn.execute(
+            text(
+                """
+                SELECT is_nullable
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = :table
+                  AND column_name = :col
+                LIMIT 1
+                """
+            ),
+            {"table": table_name.lower(), "col": column_name.lower()},
+        )
+        row = res.first()
+        return str(row[0]).upper() if row and row[0] is not None else None
+
+    async def _column_exists(table_name: str, column_name: str) -> bool:
+        return (await _column_nullable(table_name, column_name)) is not None
+
+    async def _table_exists(table_name: str) -> bool:
+        res = await conn.execute(
+            text(
+                """
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = current_schema()
+                  AND table_name = :table
+                LIMIT 1
+                """
+            ),
+            {"table": table_name.lower()},
+        )
+        return res.first() is not None
+
+    async def _index_exists(index_name: str) -> bool:
+        res = await conn.execute(
+            text(
+                """
+                SELECT 1
+                FROM pg_indexes
+                WHERE schemaname = current_schema()
+                  AND indexname = :idx
+                LIMIT 1
+                """
+            ),
+            {"idx": index_name.lower()},
+        )
+        return res.first() is not None
+
+    async def _exec_ddl_with_retry(stmt: str, label: str, recheck_skip_fn=None) -> None:
+        max_attempts = 5
+        for attempt in range(1, max_attempts + 1):
+            if recheck_skip_fn is not None and await recheck_skip_fn():
+                log.info("[DB-MIGRATION] Already exists: %s", label)
+                return
+            await _terminate_idle_in_tx()
+            await _set_ddl_timeouts(conn)
+            try:
+                await conn.execute(text(stmt))
+                log.info("[DB-MIGRATION] Applied: %s", label)
+                return
+            except Exception as exc:
+                if attempt >= max_attempts:
+                    log.error(
+                        "[DB-MIGRATION] Failed %s after %d attempts: %s",
+                        label,
+                        max_attempts,
+                        exc,
+                    )
+                    raise
+                log.warning(
+                    "[DB-MIGRATION] Attempt %d/%d failed for %s (%s); retrying in 2s...",
+                    attempt,
+                    max_attempts,
+                    label,
+                    exc,
                 )
-            )
-        ).all()
-    }
-    existing_columns: dict[tuple[str, str], str] = {
-        (row[0].lower(), row[1].lower()): str(row[2]).upper()
-        for row in (
-            await conn.execute(
-                text(
-                    "SELECT table_name, column_name, is_nullable "
-                    "FROM information_schema.columns "
-                    "WHERE table_schema = current_schema()"
-                )
-            )
-        ).all()
-    }
-    existing_indexes = {
-        row[0].lower()
-        for row in (
-            await conn.execute(
-                text(
-                    "SELECT indexname FROM pg_indexes "
-                    "WHERE schemaname = current_schema()"
-                )
-            )
-        ).all()
-    }
+                await asyncio.sleep(2)
 
     _RE_ADD_COL = re.compile(
         r"^\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\b",
@@ -171,23 +263,78 @@ async def _run_migrations(conn) -> None:
         re.IGNORECASE,
     )
 
-    def _should_run_ddl(stmt: str) -> bool:
+    async def _apply_ddl_statement(stmt: str) -> None:
         m = _RE_ADD_COL.match(stmt)
         if m:
-            return (m.group(1).lower(), m.group(2).lower()) not in existing_columns
+            tbl, col = m.group(1), m.group(2)
+            label = f"{tbl}.{col}"
+            log.info("[DB-MIGRATION] Checking column %s...", label)
+            if await _column_exists(tbl, col):
+                log.info("[DB-MIGRATION] Already exists: %s", label)
+                return
+            await _exec_ddl_with_retry(
+                stmt,
+                label,
+                recheck_skip_fn=lambda t=tbl, c=col: _column_exists(t, c),
+            )
+            return
+
         m = _RE_DROP_NOT_NULL.match(stmt)
         if m:
-            return existing_columns.get((m.group(1).lower(), m.group(2).lower())) == "NO"
+            tbl, col = m.group(1), m.group(2)
+            label = f"{tbl}.{col} (DROP NOT NULL)"
+            log.info("[DB-MIGRATION] Checking column %s...", label)
+            if (await _column_nullable(tbl, col)) != "NO":
+                log.info("[DB-MIGRATION] Already exists: %s", label)
+                return
+            await _exec_ddl_with_retry(
+                stmt,
+                label,
+                recheck_skip_fn=lambda t=tbl, c=col: _nullable_is_yes(t, c),
+            )
+            return
+
         m = _RE_CREATE_TABLE.match(stmt)
         if m:
-            return m.group(1).lower() not in existing_tables
+            tbl = m.group(1)
+            label = f"table {tbl}"
+            log.info("[DB-MIGRATION] Checking %s...", label)
+            if await _table_exists(tbl):
+                log.info("[DB-MIGRATION] Already exists: %s", label)
+                return
+            await _exec_ddl_with_retry(
+                stmt,
+                label,
+                recheck_skip_fn=lambda t=tbl: _table_exists(t),
+            )
+            return
+
         m = _RE_CREATE_INDEX.match(stmt)
         if m:
-            return m.group(1).lower() not in existing_indexes
+            idx = m.group(1)
+            label = f"index {idx}"
+            if await _index_exists(idx):
+                log.info("[DB-MIGRATION] Already exists: %s", label)
+                return
+            await _exec_ddl_with_retry(
+                stmt,
+                label,
+                recheck_skip_fn=lambda i=idx: _index_exists(i),
+            )
+            return
+
         m = _RE_DROP_INDEX.match(stmt)
         if m:
-            return m.group(1).lower() in existing_indexes
-        return True
+            idx = m.group(1)
+            if not await _index_exists(idx):
+                return
+            await _exec_ddl_with_retry(stmt, f"drop index {idx}")
+            return
+
+        await _exec_ddl_with_retry(stmt, stmt.strip().splitlines()[0][:80])
+
+    async def _nullable_is_yes(table_name: str, column_name: str) -> bool:
+        return (await _column_nullable(table_name, column_name)) != "NO"
 
     pg_alters = [
         # 2026-03-24: ramp-up starting number (default 1 preserves old behaviour)
@@ -436,43 +583,27 @@ async def _run_migrations(conn) -> None:
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)
-    if "custom_email_override" not in existing_tables:
-        await conn.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS custom_email_override (
-                    id SERIAL PRIMARY KEY,
-                    campaign_lead_id INTEGER NOT NULL REFERENCES campaign_lead(id) ON DELETE CASCADE,
-                    sequence_id INTEGER NOT NULL REFERENCES sequence(id) ON DELETE CASCADE,
-                    subject VARCHAR(512),
-                    body TEXT,
-                    is_html BOOLEAN,
-                    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
-                    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
-                    UNIQUE (campaign_lead_id, sequence_id)
-                )
-                """
-            )
+    extra_ddl = [
+        """
+        CREATE TABLE IF NOT EXISTS custom_email_override (
+            id SERIAL PRIMARY KEY,
+            campaign_lead_id INTEGER NOT NULL REFERENCES campaign_lead(id) ON DELETE CASCADE,
+            sequence_id INTEGER NOT NULL REFERENCES sequence(id) ON DELETE CASCADE,
+            subject VARCHAR(512),
+            body TEXT,
+            is_html BOOLEAN,
+            created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+            UNIQUE (campaign_lead_id, sequence_id)
         )
-    if "ix_custom_email_override_cl" not in existing_indexes:
-        await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_custom_email_override_cl ON custom_email_override (campaign_lead_id)"
-            )
-        )
-    for stmt in pg_alters:
-        if _should_run_ddl(stmt):
-            await conn.execute(text(stmt))
-    if "ix_inbox_connect_token" not in existing_indexes:
-        await conn.execute(
-            text("CREATE UNIQUE INDEX IF NOT EXISTS ix_inbox_connect_token ON inbox (connect_token)")
-        )
-    if "_app_schema_migrations" not in existing_tables:
-        await conn.execute(
-            text(
-                "CREATE TABLE IF NOT EXISTS _app_schema_migrations (id VARCHAR(128) PRIMARY KEY)"
-            )
-        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_custom_email_override_cl ON custom_email_override (campaign_lead_id)",
+        *pg_alters,
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_inbox_connect_token ON inbox (connect_token)",
+        "CREATE TABLE IF NOT EXISTS _app_schema_migrations (id VARCHAR(128) PRIMARY KEY)",
+    ]
+    for stmt in extra_ddl:
+        await _apply_ddl_statement(stmt)
 
     # Backfill enrollment from legacy lead.status + interest.
     # Sync from lead.status must run once only: enrollment is authoritative afterward; API updates cl only.
@@ -575,6 +706,7 @@ async def _run_migrations(conn) -> None:
         )
     )
     if billing_backfill.fetchone() is not None:
+        log.info("[DB-MIGRATION] Applying backfill 20261216_backfill_user_trial_billing...")
         await conn.execute(
             text(
                 """
@@ -595,15 +727,41 @@ async def _run_migrations(conn) -> None:
                 """
             )
         )
+        log.info("[DB-MIGRATION] Applied: backfill 20261216_backfill_user_trial_billing")
 
 
 async def init_db():
+    import asyncio
     from app import models  # noqa: F401 - so Base.metadata has all tables
     from app.settings_manager import initialize_settings
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await _run_migrations(conn)
+    log = logging.getLogger("quickly.database")
+
+    if engine.dialect.name == "postgresql":
+        # Dedicated AUTOCOMMIT connection prevents bundling Base.metadata.create_all
+        # and incremental migrations into a single lock-holding transaction.
+        async with engine.connect() as base_conn:
+            conn = await base_conn.execution_options(isolation_level="AUTOCOMMIT")
+            for attempt in range(1, 6):
+                await _terminate_idle_in_transactions(conn, log)
+                await _set_ddl_timeouts(conn)
+                try:
+                    await conn.run_sync(Base.metadata.create_all)
+                    break
+                except Exception as exc:
+                    if attempt >= 5:
+                        raise
+                    log.warning(
+                        "[DB-MIGRATION] create_all attempt %d/5 failed (%s); retrying in 2s...",
+                        attempt,
+                        exc,
+                    )
+                    await asyncio.sleep(2)
+            await _run_migrations(conn)
+    else:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            await _run_migrations(conn)
 
     # Load settings from database into memory
     async with AsyncSessionLocal() as session:
