@@ -13,7 +13,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import time as time_provider
-from app.auth import get_current_user
+from app.auth import get_current_user, require_admin
 from app.billing import (
     PAID_PLANS,
     PLAN_CONFIG,
@@ -51,12 +51,6 @@ class VerifyPaymentRequest(BaseModel):
     razorpay_order_id: str = Field(..., min_length=4, max_length=128)
     razorpay_payment_id: str = Field(..., min_length=4, max_length=128)
     razorpay_signature: str = Field(..., min_length=16, max_length=256)
-
-
-def _require_billing_admin(user: User = Depends(get_current_user)) -> User:
-    if not is_billing_admin(user):
-        raise HTTPException(status_code=403, detail="Admin billing access required")
-    return user
 
 
 def _public_plan_catalog() -> list[dict]:
@@ -397,7 +391,7 @@ async def download_receipt_pdf(
 async def admin_billing_overview(
     search: str = Query("", max_length=120),
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(_require_billing_admin),
+    _admin: User = Depends(require_admin),
 ):
     now = time_provider.utcnow()
     month_start = datetime(now.year, now.month, 1)
@@ -524,7 +518,7 @@ async def admin_billing_overview(
 @admin_router.post("/run-lifecycle")
 async def admin_run_billing_lifecycle(
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(_require_billing_admin),
+    _admin: User = Depends(require_admin),
 ):
     summary = await run_billing_lifecycle_sweep(db, send_reminders=True)
     return {"ok": True, **summary}

@@ -1,6 +1,6 @@
 # Pre-send decision hook
 
-Before sending to a lead, Quickly can ask one HTTPS endpoint whether to go
+Before sending to a lead, sellGym can ask one HTTPS endpoint whether to go
 ahead. The endpoint answers **allow**, **hold** or **deny**.
 
 Off by default and fails open by default. Everything is configured in
@@ -66,7 +66,7 @@ Answer `200` with JSON:
 | `reference` | no | Your id for this decision (120 characters at most), kept on the lead and sent in the `lead.status_changed` webhook on a deny. |
 | `retry_after_seconds` | no | For `hold` only: when to ask again. Default 6 hours, maximum 7 days. |
 
-What Quickly does:
+What sellGym does:
 
 - **allow**: the email is sent. Reused for the same lead and hook for 30 days.
 - **hold**: nothing is sent. The queue slot stays and the lead is asked again

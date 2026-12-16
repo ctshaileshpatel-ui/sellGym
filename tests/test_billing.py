@@ -233,17 +233,28 @@ async def test_soft_pause_and_payment_auto_resume_idempotent(session):
 async def test_renewal_reminder_drip_deduplicated(session, monkeypatch):
     sent_calls = []
 
-    def fake_send_reminder(user, reminder_type, days_left, stats):
-        sent_calls.append((user.id, reminder_type, days_left))
+    async def fake_send_reminder(db, user, reminder_type, expires_at):
+        sent_calls.append((user.id, reminder_type))
         return True
 
-    monkeypatch.setattr("app.billing.send_renewal_reminder_email", fake_send_reminder)
+    monkeypatch.setattr("app.billing._send_renewal_drip_email", fake_send_reminder)
 
     now = time_provider.utcnow()
+    founder = User(
+        username="founder",
+        email="ct.shaileshpatel@gmail.com",
+        role="admin",
+        is_admin=True,
+        is_active=True,
+        plan_tier="admin_unlimited",
+        max_inboxes=9999,
+        plan_expires_at=None,
+    )
     u15 = User(
         username="u15",
         email="u15@sellgym.in",
         role="user",
+        is_admin=False,
         is_active=True,
         plan_tier="trial",
         plan_started_at=now - timedelta(days=15),
@@ -254,22 +265,104 @@ async def test_renewal_reminder_drip_deduplicated(session, monkeypatch):
         username="u7",
         email="u7@sellgym.in",
         role="user",
+        is_admin=False,
         is_active=True,
         plan_tier="monthly",
         plan_started_at=now - timedelta(days=23),
         plan_expires_at=now + timedelta(days=6, hours=12),
         max_inboxes=5,
     )
-    session.add_all([u15, u7])
+    session.add_all([founder, u15, u7])
     await session.flush()
 
     summary1 = await run_billing_lifecycle_sweep(session, now=now, send_reminders=True)
     assert summary1["reminders_sent"] == 2
-    assert (u15.id, "T_MINUS_15D", 15) in sent_calls
-    assert (u7.id, "T_MINUS_7D", 7) in sent_calls
+    assert (u15.id, "T_MINUS_15D") in sent_calls
+    assert (u7.id, "T_MINUS_7D") in sent_calls
+    assert all(uid != founder.id for uid, _ in sent_calls)
 
     # Second sweep at same snapshot sends zero duplicate reminders
     summary2 = await run_billing_lifecycle_sweep(session, now=now, send_reminders=True)
     assert summary2["reminders_sent"] == 0
     rows = (await session.execute(select(BillingReminder))).scalars().all()
     assert len(rows) == 2
+
+
+@pytest.mark.asyncio
+async def test_super_admin_bypass_rbac_and_tenant_isolation(session):
+    from fastapi.testclient import TestClient
+    from app.auth import create_access_token, ensure_owner, is_super_admin, owner_clause, require_admin
+    from app.main import app
+
+    now = time_provider.utcnow()
+    founder = User(
+        username="shailesh",
+        email="CT.SHAILESHPATEL@gmail.com",
+        role="user",
+        is_admin=False,
+        is_active=True,
+    )
+    regular = User(
+        username="customer",
+        email="customer@sellgym.in",
+        role="user",
+        is_admin=False,
+        is_active=True,
+    )
+    session.add_all([founder, regular])
+    await session.flush()
+
+    # Case-insensitive email match elevates founder automatically
+    assert is_super_admin(founder) is True
+    assert is_super_admin(regular) is False
+
+    ensure_user_billing_defaults(founder, now)
+    ensure_user_billing_defaults(regular, now)
+    assert founder.is_admin is True
+    assert founder.role == "admin"
+    assert founder.plan_tier == "admin_unlimited"
+    assert founder.max_inboxes == 9999
+    assert founder.plan_expires_at is None
+    assert is_user_plan_expired(founder, now + timedelta(days=5000)) is False
+
+    assert regular.is_admin is False
+    assert regular.plan_tier == "trial"
+    assert regular.max_inboxes == 1
+
+    # Super-admin bypasses inbox cap and never soft-pauses campaigns
+    for idx in range(6):
+        await enforce_inbox_quota(session, founder)
+        session.add(Inbox(owner_id=founder.id, email=f"f{idx}@sellgym.in", provider="smtp"))
+    founder_camp = Campaign(owner_id=founder.id, name="Founder Camp", paused=False, status="active")
+    session.add(founder_camp)
+    await session.flush()
+
+    assert await soft_pause_expired_user_campaigns(session, founder, now) == 0
+    assert founder_camp.paused is False
+    assert founder_camp.status == "active"
+
+    # require_admin dependency blocks regular users with HTTP 403 and allows founder
+    assert await require_admin(founder) is founder
+    with pytest.raises(HTTPException) as exc:
+        await require_admin(regular)
+    assert exc.value.status_code == 403
+
+    # Tenant isolation: regular user cannot access founder's resources
+    with pytest.raises(HTTPException) as exc_own:
+        ensure_owner(founder_camp, regular)
+    assert exc_own.value.status_code == 404
+    reg_camps = (
+        await session.execute(select(Campaign).where(owner_clause(Campaign, regular)))
+    ).scalars().all()
+    assert reg_camps == []
+
+    # HTTP integration check for /api/admin/billing/*, /api/auth/users, /api/system-health
+    await session.commit()
+    reg_token = create_access_token(regular.id, regular.role)
+    adm_token = create_access_token(founder.id, founder.role)
+    with TestClient(app) as client:
+        for path in ("/api/admin/billing/overview", "/api/auth/users", "/api/system-health"):
+            res_reg = client.get(path, headers={"Authorization": f"Bearer {reg_token}"})
+            assert res_reg.status_code == 403, f"{path} returned {res_reg.status_code} for non-admin"
+            res_adm = client.get(path, headers={"Authorization": f"Bearer {adm_token}"})
+            assert res_adm.status_code == 200, f"{path} returned {res_adm.status_code} for super-admin"

@@ -94,7 +94,7 @@ const PLAN_CARDS = [
 
 export default function Billing() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { checkSetup } = useAuth();
+  const { user, checkSetup } = useAuth();
   const notify = useNotify();
 
   const [status, setStatus] = useState(null);
@@ -282,26 +282,33 @@ export default function Billing() {
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Current Plan</span>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                  status.is_expired
-                    ? 'bg-red-100 text-red-700'
-                    : status.plan_tier === 'trial'
-                      ? 'bg-lime-100 text-[#062056]'
-                      : 'bg-[#062056] text-[#84F500]'
+                  status.is_super_admin || status.plan_tier === 'admin_unlimited'
+                    ? 'bg-[#062056] text-[#84F500]'
+                    : status.is_expired
+                      ? 'bg-red-100 text-red-700'
+                      : status.plan_tier === 'trial'
+                        ? 'bg-lime-100 text-[#062056]'
+                        : 'bg-[#062056] text-[#84F500]'
                 }`}
               >
-                {status.plan_name}
+                {status.is_super_admin || status.plan_tier === 'admin_unlimited'
+                  ? 'Admin — Unlimited Access'
+                  : status.plan_name}
               </span>
             </div>
             <div className="mt-3 text-xl font-bold text-[#062056]">
-              {status.is_expired
-                ? 'Expired — Upgrade Required'
-                : `${status.days_remaining} ${status.days_remaining === 1 ? 'day' : 'days'} remaining`}
+              {status.is_super_admin || status.plan_tier === 'admin_unlimited'
+                ? 'Unlimited Inboxes & Campaigns'
+                : status.is_expired
+                  ? 'Expired — Upgrade Required'
+                  : `${status.days_remaining} ${status.days_remaining === 1 ? 'day' : 'days'} remaining`}
             </div>
             <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
               <RiTimeLine />
               <span>
-                {status.is_expired ? 'Expired on ' : 'Valid until '}
-                {formatDateUtc(status.plan_expires_at)}
+                {status.is_super_admin || status.plan_tier === 'admin_unlimited'
+                  ? 'Super-Admin founder entitlement · Never expires'
+                  : `${status.is_expired ? 'Expired on ' : 'Valid until '}${formatDateUtc(status.plan_expires_at)}`}
               </span>
             </p>
           </div>
@@ -313,33 +320,49 @@ export default function Billing() {
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-2xl font-bold text-[#062056]">{status.used_inboxes}</span>
-              <span className="text-sm text-slate-500">/ {status.max_inboxes} max</span>
+              <span className="text-sm text-slate-500">
+                / {status.is_super_admin || status.plan_tier === 'admin_unlimited' ? 'Unlimited' : `${status.max_inboxes} max`}
+              </span>
             </div>
             <div className="mt-2.5 h-2 w-full rounded-full bg-slate-100 overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
-                  status.used_inboxes >= status.max_inboxes ? 'bg-amber-500' : 'bg-[#68C800]'
+                  !status.is_super_admin && status.used_inboxes >= status.max_inboxes ? 'bg-amber-500' : 'bg-[#68C800]'
                 }`}
-                style={{ width: `${quotaPercent}%` }}
+                style={{ width: status.is_super_admin ? '100%' : `${quotaPercent}%` }}
               />
             </div>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-[#062056] to-[#0B2F70] text-white p-5 shadow-sm flex flex-col justify-between">
             <div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#84F500]">Autopilot Rules</span>
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#84F500]">
+                {status.is_super_admin || user?.is_super_admin ? 'Founder Admin Controls' : 'Autopilot Rules'}
+              </span>
               <p className="text-xs text-slate-200 mt-2 leading-relaxed">
-                Unibox, analytics, and lead history never lock. Renewing extends from your current expiry date and auto-resumes paused campaigns.
+                {status.is_super_admin || user?.is_super_admin
+                  ? 'Full unrestricted system visibility enabled. Billing pauses, trial countdowns, and inbox caps are bypassed for your account.'
+                  : 'Unibox, analytics, and lead history never lock. Renewing extends from your current expiry date and auto-resumes paused campaigns.'}
               </p>
             </div>
-            <div className="text-[11px] text-slate-300 mt-3">
-              All plans billed cleanly in USD.
-            </div>
+            {status.is_super_admin || user?.is_super_admin ? (
+              <Link
+                to="/admin/billing"
+                className="mt-3 inline-flex items-center justify-center rounded-lg bg-[#84F500] px-3 py-1.5 text-xs font-bold text-[#062056] hover:bg-[#75da00] no-underline hover:no-underline"
+              >
+                Open Admin Panel →
+              </Link>
+            ) : (
+              <div className="text-[11px] text-slate-300 mt-3">
+                All plans billed cleanly in USD.
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Paid Upgrade Cards */}
+      {/* Paid Upgrade Cards (hidden for Super-Admin) */}
+      {!(status?.is_super_admin || user?.is_super_admin || status?.plan_tier === 'admin_unlimited') && (
       <div>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold text-[#062056]">Upgrade or Renew in USD</h2>
@@ -410,6 +433,7 @@ export default function Billing() {
           })}
         </div>
       </div>
+      )}
 
       {/* Billing & Receipt History */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">

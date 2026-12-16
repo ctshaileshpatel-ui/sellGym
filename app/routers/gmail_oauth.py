@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user
+from app.auth import get_current_user, owner_clause
 from app.settings_manager import settings
 from app.database import get_db
 from app.models import Inbox, GmailAccount, OAuthState, PendingOAuthConnect
@@ -56,6 +56,7 @@ async def list_gmail_accounts(
     result = await db.execute(
         select(GmailAccount, Inbox)
         .join(Inbox, GmailAccount.inbox_id == Inbox.id)
+        .where(owner_clause(Inbox, _user))
         .order_by(GmailAccount.created_at.desc())
     )
     rows = result.all()
@@ -83,6 +84,7 @@ async def check_gmail_permissions(
     result = await db.execute(
         select(GmailAccount, Inbox)
         .join(Inbox, GmailAccount.inbox_id == Inbox.id)
+        .where(owner_clause(Inbox, _user))
         .order_by(GmailAccount.created_at.desc())
     )
     rows = result.all()

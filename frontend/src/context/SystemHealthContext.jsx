@@ -531,14 +531,20 @@ export function SystemHealthProvider({ children }) {
     }
   }, []);
 
+  const isSuperAdmin = Boolean(user?.is_super_admin || user?.is_admin);
+
   useEffect(() => {
-    if (!user) return;
+    if (!isSuperAdmin) {
+      setRawData(null);
+      setChecks([]);
+      return;
+    }
     setLastChecked(null);
     refresh();
-  }, [refresh, user]);
+  }, [refresh, isSuperAdmin]);
 
   // Health probes are cheap but not free; a hidden tab does not need them.
-  useVisibleInterval(refresh, AUTO_REFRESH_MS, Boolean(user));
+  useVisibleInterval(refresh, AUTO_REFRESH_MS, isSuperAdmin);
 
   const toggleMute = useCallback((checkId) => {
     setMutedState(prev => {

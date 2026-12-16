@@ -80,7 +80,7 @@ export default function AdminBilling() {
     }
   };
 
-  if (user && !user.is_billing_admin) {
+  if (user && !user.is_super_admin && !user.is_admin && !user.is_billing_admin) {
     return (
       <div className="p-8 max-w-xl mx-auto text-center space-y-3">
         <h1 className="text-xl font-bold text-[#062056]">Admin Access Required</h1>

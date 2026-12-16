@@ -14,6 +14,9 @@ function computeDaysLeft(expiresAt) {
 export default function BillingBanner() {
   const { user } = useAuth();
   if (!user) return null;
+  if (user.is_super_admin || user.is_admin || user.plan_tier === 'admin_unlimited') {
+    return null;
+  }
 
   const daysLeft = computeDaysLeft(user.plan_expires_at);
   const isExpired =

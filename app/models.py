@@ -64,6 +64,7 @@ class User(Base):
     notif_refresh_token = Column(EncryptedText, nullable=True)
     notif_token_expiry = Column(DateTime, nullable=True)
     role = Column(String(32), default="user", nullable=False)  # admin or user (first user set explicitly to admin in router)
+    is_admin = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     # Billing / Plan entitlements (30-day free trial default, 1 inbox -> 5 inboxes paid)
     plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | mega_3yr | expired
@@ -77,9 +78,13 @@ class User(Base):
     notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan", order_by="Notification.created_at.desc()")
 
     @property
-    def is_billing_admin(self) -> bool:
+    def is_super_admin(self) -> bool:
         email = (self.email or "").strip().lower()
-        return self.role == "admin" or email == "ct.shaileshpatel@gmail.com"
+        return bool(self.is_admin) or email == "ct.shaileshpatel@gmail.com"
+
+    @property
+    def is_billing_admin(self) -> bool:
+        return self.is_super_admin
 
 
 class APIKey(Base):

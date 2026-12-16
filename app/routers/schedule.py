@@ -8,12 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 from pathlib import Path
 
+from app.auth import get_current_user, owner_clause, require_admin
 from app.database import get_db
 from app.campaign_lead_status import campaign_lead_schedule_eligibility_clause
 from app.sql_search import name_search_pattern
 from app.models import (
     QueueSlot, CampaignLead, Campaign, Sequence,
-    Lead, Inbox, EmailLog, EmailOpen, EmailClick, CustomEmailOverride,
+    Lead, Inbox, EmailLog, EmailOpen, EmailClick, CustomEmailOverride, User,
 )
 from app.sender import render_body, get_lead_data, RenderContext
 from app.email_html import normalize_email_html
@@ -420,6 +421,7 @@ async def global_sent(
     campaign_id: int | None = Query(None),
     q: str | None = Query(None, max_length=200),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """One page of sent emails; body and events are opt-in per row."""
     # We need: EmailLog + Lead + Campaign + Sequence (matched by campaign_id & sequence_index)
@@ -430,6 +432,7 @@ async def global_sent(
         select(EmailLog, Lead, Campaign, SeqAlias, InboxAlias, ClAlias)
         .join(Lead, EmailLog.lead_id == Lead.id)
         .join(Campaign, EmailLog.campaign_id == Campaign.id)
+        .where(owner_clause(Campaign, user))
         .outerjoin(
             ClAlias,
             (ClAlias.lead_id == EmailLog.lead_id)
@@ -508,6 +511,7 @@ async def global_scheduled(
     campaign_id: int | None = Query(None),
     q: str | None = Query(None, max_length=200),
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """One page of upcoming queue slots; the body is opt-in per row."""
     SeqAlias = aliased(Sequence)
@@ -523,6 +527,7 @@ async def global_scheduled(
             & (SeqAlias.position == QueueSlot.sequence_index),
         )
         .where(
+            owner_clause(Campaign, user),
             CampaignLead.sending_paused == False,  # noqa: E712
             CampaignLead.enrollment_status.in_(["active", "contacted"]),
         )
@@ -585,7 +590,11 @@ async def global_scheduled(
 
 
 @router.get("/sent/{log_id}")
-async def sent_detail(log_id: int, db: AsyncSession = Depends(get_db)):
+async def sent_detail(
+    log_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Fetch a single sent email with full sequence body, variables rendered, and events."""
     SeqAlias = aliased(Sequence)
     InboxAlias = aliased(Inbox)
@@ -610,7 +619,7 @@ async def sent_detail(log_id: int, db: AsyncSession = Depends(get_db)):
             & (SeqAlias.position == EmailLog.sequence_index),
         )
         .outerjoin(InboxAlias, EmailLog.inbox_id == InboxAlias.id)
-        .where(EmailLog.id == log_id)
+        .where(EmailLog.id == log_id, owner_clause(Campaign, user))
     )
     row = result.first()
     if not row:
@@ -622,7 +631,11 @@ async def sent_detail(log_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/scheduled/{slot_id}")
-async def scheduled_detail(slot_id: int, db: AsyncSession = Depends(get_db)):
+async def scheduled_detail(
+    slot_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Fetch a single scheduled slot with full sequence body, variables rendered,
     and all overrides/applicable variants applied."""
     SeqAlias = aliased(Sequence)
@@ -638,7 +651,7 @@ async def scheduled_detail(slot_id: int, db: AsyncSession = Depends(get_db)):
             (SeqAlias.campaign_id == Campaign.id)
             & (SeqAlias.position == QueueSlot.sequence_index),
         )
-        .where(QueueSlot.id == slot_id)
+        .where(QueueSlot.id == slot_id, owner_clause(Campaign, user))
     )
     row = result.first()
     if not row:
@@ -650,18 +663,27 @@ async def scheduled_detail(slot_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/sent/{log_id}/open")
-async def log_open(log_id: int, payload: dict, db: AsyncSession = Depends(get_db)):
+async def log_open(
+    log_id: int,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Record an open event against a specific EmailLog entry.
 
     Payload may include an optional `ip` field.
     """
+    owned = await db.execute(
+        select(EmailLog.id)
+        .join(Campaign, EmailLog.campaign_id == Campaign.id)
+        .where(EmailLog.id == log_id, owner_clause(Campaign, user))
+    )
+    if owned.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Sent email not found")
     # create open row and mark flag
     op = EmailOpen(email_log_id=log_id, ip_address=payload.get("ip"))
     db.add(op)
     await db.flush()
-    await db.execute(
-        select(EmailLog).where(EmailLog.id == log_id)
-    )
     await db.execute(
         EmailLog.__table__.update().where(EmailLog.id == log_id).values(opened=True)
     )
@@ -669,8 +691,20 @@ async def log_open(log_id: int, payload: dict, db: AsyncSession = Depends(get_db
     return {"ok": True}
 
 @router.post("/sent/{log_id}/click")
-async def log_click(log_id: int, payload: dict, db: AsyncSession = Depends(get_db)):
+async def log_click(
+    log_id: int,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """Record a click event against a specific EmailLog entry."""
+    owned = await db.execute(
+        select(EmailLog.id)
+        .join(Campaign, EmailLog.campaign_id == Campaign.id)
+        .where(EmailLog.id == log_id, owner_clause(Campaign, user))
+    )
+    if owned.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Sent email not found")
     clk = EmailClick(email_log_id=log_id, ip_address=payload.get("ip"))
     db.add(clk)
     await db.execute(
@@ -680,11 +714,25 @@ async def log_click(log_id: int, payload: dict, db: AsyncSession = Depends(get_d
     return {"ok": True}
 
 @router.get("/stats")
-async def global_stats(db: AsyncSession = Depends(get_db)):
-    """Quick summary for the schedule header."""
-    sent_count = await db.execute(select(func.count(EmailLog.id)))
-    scheduled_count = await db.execute(select(func.count(QueueSlot.id)))
-    campaign_count = await db.execute(select(func.count(Campaign.id)))
+async def global_stats(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Quick summary for the schedule header, scoped to *user*'s campaigns."""
+    sent_count = await db.execute(
+        select(func.count(EmailLog.id))
+        .join(Campaign, EmailLog.campaign_id == Campaign.id)
+        .where(owner_clause(Campaign, user))
+    )
+    scheduled_count = await db.execute(
+        select(func.count(QueueSlot.id))
+        .join(CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id)
+        .join(Campaign, CampaignLead.campaign_id == Campaign.id)
+        .where(owner_clause(Campaign, user))
+    )
+    campaign_count = await db.execute(
+        select(func.count(Campaign.id)).where(owner_clause(Campaign, user))
+    )
     finished_at = await get_setting(db, GLOBAL_RECALC_FINISHED_AT_KEY)
     return {
         "total_sent": sent_count.scalar() or 0,
@@ -997,6 +1045,7 @@ async def recalculate_all_endpoint(
         "Default defers work until after the response.",
     ),
     db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
 ):
     """Queue a global recalculate by default; use ``sync=true`` to block until done."""
     if sync:
@@ -1006,7 +1055,10 @@ async def recalculate_all_endpoint(
 
 
 @router.post("/validate-queue")
-async def validate_queue(db: AsyncSession = Depends(get_db)):
+async def validate_queue(
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
     """Run scheduled-emails validation (uses validate_scheduled_emails.EmailScheduleValidator)."""
     log.info("validate_queue: starting validation of scheduled emails")
     validator = EmailScheduleValidator(db)

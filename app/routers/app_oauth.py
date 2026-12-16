@@ -337,6 +337,7 @@ async def _resolve_user_and_login(
             oauth_provider=provider,
             oauth_sub=sub,
             role="admin",
+            is_admin=True,
             is_active=True,
         )
         ensure_user_billing_defaults(user)
@@ -348,6 +349,10 @@ async def _resolve_user_and_login(
 
     if not user.is_active:
         raise HTTPException(403, "Account disabled")
+
+    from app.billing import ensure_user_billing_defaults
+
+    ensure_user_billing_defaults(user)
 
     # Update notification tokens only when offline mail-send tokens were granted
     # (Google app login uses non-sensitive openid/email/profile scopes only).

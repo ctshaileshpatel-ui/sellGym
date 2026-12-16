@@ -28,6 +28,16 @@ from app.time import utcnow
 
 log = logging.getLogger("quickly.auth")
 
+FOUNDER_ADMIN_EMAIL = "ct.shaileshpatel@gmail.com"
+
+
+def is_super_admin(user: "User | None") -> bool:
+    """Return True if *user* is a designated super-admin or the founder account."""
+    if user is None:
+        return False
+    email = (getattr(user, "email", None) or "").strip().lower()
+    return bool(getattr(user, "is_admin", False)) or email == FOUNDER_ADMIN_EMAIL
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -232,7 +242,7 @@ async def require_admin_short_session(
     async with AsyncSessionLocal() as db:
         try:
             user = await resolve_current_user(request, db, credentials)
-            if user.role != "admin":
+            if not is_super_admin(user):
                 raise HTTPException(status_code=403, detail="Admin access required")
             await db.commit()
         except HTTPException:
@@ -318,8 +328,8 @@ async def try_resolve_user_for_mcp(
 
 
 async def require_admin(user=Depends(get_current_user)):
-    """Dependency that raises 403 if the user is not an admin."""
-    if user.role != "admin":
+    """Dependency that raises 403 if the user is not a super-admin."""
+    if not is_super_admin(user):
         raise HTTPException(status_code=403, detail="Admin access required")
     return user
 
@@ -334,11 +344,11 @@ async def is_setup_complete(db: AsyncSession) -> bool:
 def owner_clause(model, user: "User"):
     """SQLAlchemy filter scoping rows to *user*.
 
-    Admins retain access to legacy unowned rows (``owner_id IS NULL``) created
-    before multi-tenancy alongside their own rows, while regular SaaS users only
-    access resources with ``owner_id == user.id``.
+    Super-admins retain access to legacy unowned rows (``owner_id IS NULL``)
+    created before multi-tenancy alongside their own rows, while regular SaaS
+    users only access resources with ``owner_id == user.id``.
     """
-    if user.role == "admin":
+    if is_super_admin(user):
         return (model.owner_id == user.id) | (model.owner_id.is_(None))
     return model.owner_id == user.id
 
@@ -348,7 +358,7 @@ def ensure_owner(record, user: "User", detail: str = "Not found"):
     if record is None:
         raise HTTPException(status_code=404, detail=detail)
     owner_id = getattr(record, "owner_id", None)
-    if user.role == "admin":
+    if is_super_admin(user):
         if owner_id is not None and owner_id != user.id:
             raise HTTPException(status_code=404, detail=detail)
     elif owner_id != user.id:

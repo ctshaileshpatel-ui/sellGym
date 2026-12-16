@@ -250,6 +250,7 @@ def _beacon_registration_actual(data: dict | None, inbox_id: int) -> int:
 async def get_system_health(
     refresh: bool = False,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
 ):
     """Return a single aggregated health snapshot covering:
     - Google OAuth (credentials configured + per-account token status)

@@ -111,7 +111,7 @@ export default function Settings() {
   const confirm = useConfirm();
   const { isProduction } = useAppMode();
   const { user, logout } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = Boolean(user?.is_super_admin || user?.is_admin);
   const { rawData: healthData, refresh: refreshHealth } = useSystemHealth();
   const queue = healthData?.queue;
   const [engineBusy, setEngineBusy] = useState(false);

@@ -143,8 +143,8 @@ export default function Sidebar({ collapsed, onToggle }) {
         <BrandLogo variant="sidebar" collapsed={collapsed} />
       </NavLink>
       <div className="flex flex-col gap-1.5">
-        {(user?.is_billing_admin
-          ? [...links, { to: '/admin/billing', label: 'Revenue', icon: <RiMoneyDollarCircleLine size={20} /> }]
+        {((user?.is_super_admin || user?.is_admin)
+          ? [...links, { to: '/admin/billing', label: 'Admin Panel', icon: <RiMoneyDollarCircleLine size={20} /> }]
           : links
         ).map(l => (
           <div key={l.to} className="relative group">
@@ -187,10 +187,16 @@ export default function Sidebar({ collapsed, onToggle }) {
         ))}
       </div>
 
-      {/* Help item + collapse at bottom */}
+      {/* Help item + Admin Panel & System Health at bottom */}
       <div className="mt-auto flex flex-col gap-2">
+        {(user?.is_super_admin || user?.is_admin) && !collapsed && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-white/10 border border-[#84F500]/30 text-[10px] font-bold uppercase tracking-wider text-[#84F500] text-center">
+            Admin — Unlimited Access
+          </div>
+        )}
 
-        {/* System Health */}
+        {/* System Health (Super-Admin only) */}
+        {(user?.is_super_admin || user?.is_admin) && (
         <div className="relative group">
           <NavLink
             to="/system-health"
@@ -214,6 +220,7 @@ export default function Sidebar({ collapsed, onToggle }) {
             </span>
           )}
         </div>
+        )}
 
         {/* Help — styled like nav links, popover opens to the right */}
         <div className="relative group" ref={helpRef}>

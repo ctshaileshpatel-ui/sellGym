@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import ensure_owner, get_current_user, owner_clause, require_admin as _require_admin
 from app.database import get_db
 from app.settings_manager import settings
 
@@ -45,7 +46,7 @@ from app.app_settings import (
 )
 from app import pre_send_hook
 from sqlalchemy import select
-from app.models import EmailLog, EmailOpen, Webhook, WEBHOOK_EVENT_TYPES, KnownIP
+from app.models import EmailLog, EmailOpen, Webhook, WEBHOOK_EVENT_TYPES, KnownIP, User
 from app.schemas import WebhookCreate, WebhookUpdate, WebhookResponse
 from app.webhooks import fire_webhook_event
 from app.security import validate_webhook_url
@@ -73,10 +74,13 @@ async def list_webhook_events():
 
 
 @router.get("/webhooks", response_model=list[WebhookResponse])
-async def list_webhooks(db: AsyncSession = Depends(get_db)):
-    """Return all configured webhooks ordered by creation date."""
+async def list_webhooks(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Return all configured webhooks owned by the current user."""
     result = await db.execute(
-        select(Webhook).order_by(Webhook.created_at.desc())
+        select(Webhook).where(owner_clause(Webhook, user)).order_by(Webhook.created_at.desc())
     )
     return result.scalars().all()
 
@@ -85,6 +89,7 @@ async def list_webhooks(db: AsyncSession = Depends(get_db)):
 async def create_webhook(
     payload: WebhookCreate,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Register a new outbound webhook endpoint."""
     invalid = [e for e in payload.events if e not in WEBHOOK_EVENT_TYPES]
@@ -95,6 +100,7 @@ async def create_webhook(
     if url_error:
         raise HTTPException(400, f"Invalid webhook URL: {url_error}")
     wh = Webhook(
+        owner_id=user.id,
         url=url,
         secret=payload.secret,
         events=payload.events,
@@ -112,12 +118,11 @@ async def update_webhook(
     webhook_id: int,
     payload: WebhookUpdate,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Partially update an existing webhook."""
     result = await db.execute(select(Webhook).where(Webhook.id == webhook_id))
-    wh = result.scalar_one_or_none()
-    if not wh:
-        raise HTTPException(404, "Webhook not found")
+    wh = ensure_owner(result.scalar_one_or_none(), user, "Webhook not found")
     if payload.events is not None:
         invalid = [e for e in payload.events if e not in WEBHOOK_EVENT_TYPES]
         if invalid:
@@ -138,12 +143,11 @@ async def update_webhook(
 async def delete_webhook(
     webhook_id: int,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Delete a webhook."""
     result = await db.execute(select(Webhook).where(Webhook.id == webhook_id))
-    wh = result.scalar_one_or_none()
-    if not wh:
-        raise HTTPException(404, "Webhook not found")
+    wh = ensure_owner(result.scalar_one_or_none(), user, "Webhook not found")
     await db.delete(wh)
     await db.commit()
     return {"ok": True}
@@ -153,6 +157,7 @@ async def delete_webhook(
 async def test_webhook(
     webhook_id: int,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Fire a synthetic test event to a specific webhook.
 
@@ -161,9 +166,7 @@ async def test_webhook(
     compatibility.
     """
     result = await db.execute(select(Webhook).where(Webhook.id == webhook_id))
-    wh = result.scalar_one_or_none()
-    if not wh:
-        raise HTTPException(404, "Webhook not found")
+    wh = ensure_owner(result.scalar_one_or_none(), user, "Webhook not found")
 
     from fastapi import Request as _Req
     # We'll just accept raw JSON body inline
@@ -318,7 +321,11 @@ async def get_gmail_sync(db: AsyncSession = Depends(get_db)):
 
 
 @router.post('/gmail-sync')
-async def save_gmail_sync(payload: GmailSyncConfig, db: AsyncSession = Depends(get_db)):
+async def save_gmail_sync(
+    payload: GmailSyncConfig,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
+):
     """Persist Gmail push/poll sync settings."""
     await save_gmail_sync_config(
         db,
@@ -344,7 +351,11 @@ class _TimeOffset(_BaseModel):
 
 
 @router.post('/time-offset')
-async def set_time_offset(payload: _TimeOffset, db: AsyncSession = Depends(get_db)):
+async def set_time_offset(
+    payload: _TimeOffset,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
+):
     """Set the persisted time offset (in days) and reload settings in this process."""
     try:
         from app.settings_manager import update_setting
@@ -374,6 +385,7 @@ class _TestModePayload(_BaseModel):
 async def set_test_mode_endpoint(
     payload: _TestModePayload,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
 ):
     """Enable or disable test mode from the settings UI or API."""
     try:
@@ -386,8 +398,6 @@ async def set_test_mode_endpoint(
 
 
 # Telemetry ---------------------------------------------------------------
-
-from app.auth import require_admin as _require_admin
 
 
 @router.get("/telemetry")
@@ -526,7 +536,10 @@ async def set_pre_send_hook(
 
 
 @router.post("/add-opens")
-async def add_opens_to_all_sent(db: AsyncSession = Depends(get_db)):
+async def add_opens_to_all_sent(
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
+):
     """Insert a synthetic open event on every row in ``email_log``.
 
     This mirrors the ad‑hoc script used during development and is exposed
@@ -568,6 +581,7 @@ async def set_scheduling_strategy_endpoint(
     payload: _SchedulingStrategyPayload,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
 ):
     """Set the scheduling strategy used by *Recalculate All*.
 
@@ -885,6 +899,7 @@ async def save_ai_feature_settings(
     feature_id: str,
     payload: _AiFeaturePayload,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
 ):
     """Save settings for a single AI feature.
 
@@ -942,6 +957,7 @@ async def verify_ai_feature_settings(
     feature_id: str,
     payload: _AiVerifyPayload,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
 ):
     """Verify credentials for a single AI feature by sending a test prompt.
 
@@ -1196,6 +1212,7 @@ async def get_email_verification_settings(db: AsyncSession = Depends(get_db)):
 async def save_email_verification_settings(
     payload: _EmailVerificationSettings,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
 ):
     """Save email verification configuration.
 
@@ -1248,6 +1265,7 @@ async def save_email_verification_settings(
 @router.post("/email-verification/test")
 async def test_email_verification(
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(_require_admin),
 ):
     """Test the configured email verification key by verifying a known address.
 

@@ -535,6 +535,7 @@ async def _run_migrations(conn) -> None:
         )
         """,
         # 2026-12-16: USD billing, entitlements, Razorpay payments, QR receipts, and renewal reminders
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_tier VARCHAR(32) NOT NULL DEFAULT 'trial'",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_started_at TIMESTAMP WITHOUT TIME ZONE NULL",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMP WITHOUT TIME ZONE NULL",
@@ -728,6 +729,29 @@ async def _run_migrations(conn) -> None:
             )
         )
         log.info("[DB-MIGRATION] Applied: backfill 20261216_backfill_user_trial_billing")
+
+    # 2026-12-16: Idempotent founder super-admin enforcement (lock-free when already current).
+    await conn.execute(
+        text(
+            """
+            UPDATE app_user
+            SET is_admin = TRUE,
+                role = 'admin',
+                plan_tier = 'admin_unlimited',
+                max_inboxes = 9999,
+                plan_expires_at = NULL
+            WHERE LOWER(email) = 'ct.shaileshpatel@gmail.com'
+              AND (
+                is_admin IS NOT TRUE
+                OR role <> 'admin'
+                OR plan_tier <> 'admin_unlimited'
+                OR max_inboxes <> 9999
+                OR plan_expires_at IS NOT NULL
+              )
+            """
+        )
+    )
+    log.info("[DB-MIGRATION] Verified super-admin setup for ct.shaileshpatel@gmail.com")
 
 
 async def init_db():

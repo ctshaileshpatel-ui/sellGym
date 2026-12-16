@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import time as time_provider
-from app.auth import owner_clause
+from app.auth import FOUNDER_ADMIN_EMAIL, is_super_admin, owner_clause
 from app.models import (
     BillingReminder,
     Campaign,
@@ -38,7 +38,6 @@ from app.settings_manager import settings
 
 log = logging.getLogger("quickly.billing")
 
-FOUNDER_ADMIN_EMAIL = "ct.shaileshpatel@gmail.com"
 SUPPORT_EMAIL = "shaileshvpatel18@gmail.com"
 
 PLAN_CONFIG: dict[str, dict[str, Any]] = {
@@ -78,6 +77,15 @@ PLAN_CONFIG: dict[str, dict[str, Any]] = {
         "max_inboxes": 5,
         "paid": True,
     },
+    "admin_unlimited": {
+        "tier": "admin_unlimited",
+        "name": "Admin — Unlimited Access",
+        "amount_usd_cents": 0,
+        "amount_display": "$0.00",
+        "duration_days": 36500,
+        "max_inboxes": 9999,
+        "paid": True,
+    },
     "expired": {
         "tier": "expired",
         "name": "Expired",
@@ -92,12 +100,7 @@ PLAN_CONFIG: dict[str, dict[str, Any]] = {
 PAID_PLANS = ("monthly", "yearly", "mega_3yr")
 
 
-def is_billing_admin(user: User | None) -> bool:
-    """Return True if *user* is authorized for the founder revenue dashboard."""
-    if user is None:
-        return False
-    email = (getattr(user, "email", None) or "").strip().lower()
-    return getattr(user, "role", "") == "admin" or email == FOUNDER_ADMIN_EMAIL
+is_billing_admin = is_super_admin
 
 
 def format_usd_cents(cents: int) -> str:
@@ -121,9 +124,20 @@ def get_razorpay_credentials() -> tuple[str, str, str]:
 
 
 def ensure_user_billing_defaults(user: User, now: datetime | None = None) -> None:
-    """Ensure newly created or legacy user objects carry valid 30-day trial defaults."""
+    """Ensure super-admins hold unlimited access and regular users get 30-day trial defaults."""
     ref = now or time_provider.utcnow()
-    if not getattr(user, "plan_tier", None):
+    if is_super_admin(user):
+        user.is_admin = True
+        user.role = "admin"
+        user.plan_tier = "admin_unlimited"
+        user.max_inboxes = 9999
+        user.plan_expires_at = None
+        if not getattr(user, "plan_started_at", None):
+            user.plan_started_at = getattr(user, "created_at", None) or ref
+        return
+    if getattr(user, "is_admin", None) is None:
+        user.is_admin = False
+    if not getattr(user, "plan_tier", None) or user.plan_tier == "admin_unlimited":
         user.plan_tier = "trial"
     if not getattr(user, "plan_started_at", None):
         user.plan_started_at = getattr(user, "created_at", None) or ref
@@ -135,6 +149,8 @@ def ensure_user_billing_defaults(user: User, now: datetime | None = None) -> Non
 
 
 def is_user_plan_expired(user: User, now: datetime | None = None) -> bool:
+    if is_super_admin(user):
+        return False
     ref = now or time_provider.utcnow()
     tier = (getattr(user, "plan_tier", None) or "trial").lower()
     if tier == "expired":
@@ -147,6 +163,25 @@ def is_user_plan_expired(user: User, now: datetime | None = None) -> bool:
 
 def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None = None) -> dict[str, Any]:
     ref = now or time_provider.utcnow()
+    if is_super_admin(user):
+        started = getattr(user, "plan_started_at", None) or getattr(user, "created_at", None)
+        plan_meta = PLAN_CONFIG["admin_unlimited"]
+        return {
+            "plan_tier": "admin_unlimited",
+            "plan_name": plan_meta["name"],
+            "plan_started_at": started.isoformat() + "Z" if started else None,
+            "plan_expires_at": None,
+            "days_remaining": None,
+            "hours_remaining": None,
+            "is_expired": False,
+            "expiring_soon": False,
+            "max_inboxes": 9999,
+            "used_inboxes": int(used_inboxes),
+            "is_admin": True,
+            "is_super_admin": True,
+            "is_billing_admin": True,
+        }
+
     tier = (getattr(user, "plan_tier", None) or "trial").lower()
     exp = getattr(user, "plan_expires_at", None)
     started = getattr(user, "plan_started_at", None) or getattr(user, "created_at", None)
@@ -173,14 +208,14 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
         "expiring_soon": (not expired) and days_remaining <= 7,
         "max_inboxes": max_inboxes,
         "used_inboxes": int(used_inboxes),
-        "is_billing_admin": is_billing_admin(user),
+        "is_admin": False,
+        "is_super_admin": False,
+        "is_billing_admin": False,
     }
 
 
 async def count_user_inboxes(db: AsyncSession, user: User) -> int:
-    stmt = select(func.count(Inbox.id)).where(Inbox.owner_id == user.id)
-    if user.role == "admin":
-        stmt = select(func.count(Inbox.id)).where(owner_clause(Inbox, user))
+    stmt = select(func.count(Inbox.id)).where(owner_clause(Inbox, user))
     return int((await db.execute(stmt)).scalar() or 0)
 
 
@@ -191,6 +226,8 @@ async def enforce_inbox_quota(
     allow_existing: bool = False,
 ) -> None:
     """Enforce plan expiry and inbox cap with HTTP 402 Payment Required."""
+    if is_super_admin(user):
+        return
     now = time_provider.utcnow()
     if is_user_plan_expired(user, now):
         raise HTTPException(
@@ -218,6 +255,8 @@ async def soft_pause_expired_user_campaigns(
     now: datetime | None = None,
 ) -> int:
     """Expire *user* if past plan_expires_at and soft-pause active campaigns."""
+    if is_super_admin(user):
+        return 0
     ref = now or time_provider.utcnow()
     if not is_user_plan_expired(user, ref):
         return 0
@@ -769,6 +808,8 @@ async def run_billing_lifecycle_sweep(
 
     for user in users:
         ensure_user_billing_defaults(user, ref)
+        if is_super_admin(user):
+            continue
         exp = user.plan_expires_at
         if exp is None:
             continue

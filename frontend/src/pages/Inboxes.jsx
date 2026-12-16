@@ -665,6 +665,7 @@ export default function Inboxes() {
   };
   const [form, setForm] = useState(initialForm);
   const { user } = useAuth();
+  const isSuperAdmin = Boolean(user?.is_super_admin || user?.is_admin);
   const navigate = useNavigate();
   const [message, setMessage] = useState(null);
   // Generic SMTP / IMAP credentials for the Add form (used when provider === 'smtp')
@@ -1563,7 +1564,7 @@ export default function Inboxes() {
   };
 
   const reconnectInbox = (inbox) => {
-    if (user?.plan_tier === 'expired') {
+    if (!isSuperAdmin && user?.plan_tier === 'expired') {
       navigate('/billing');
       return;
     }
@@ -1631,12 +1632,14 @@ export default function Inboxes() {
           <h1 className="text-2xl font-bold">Inboxes</h1>
           {user && (
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-              {inboxes.length} / {user.max_inboxes || 1} inboxes used
+              {isSuperAdmin
+                ? `${inboxes.length} / Unlimited (Admin)`
+                : `${inboxes.length} / ${user.max_inboxes || 1} inboxes used`}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1)) && (
+          {!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1)) && (
             <Link
               to="/billing"
               className="rounded-lg bg-[#84F500] px-3 py-2 text-xs font-bold text-[#062056] hover:bg-[#75da00] transition-colors no-underline hover:no-underline"
@@ -1647,7 +1650,7 @@ export default function Inboxes() {
           <Button
             variant="default"
             onClick={() => {
-              if (user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1))) {
+              if (!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1))) {
                 setMessage({
                   type: 'error',
                   text:

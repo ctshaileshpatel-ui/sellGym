@@ -39,6 +39,20 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
+function AdminRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return <SplashScreen />;
+  }
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!user.is_super_admin && !user.is_admin) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+}
+
 function AppRoutes() {
   const { user, loading } = useAuth();
 
@@ -69,6 +83,7 @@ function AppRoutes() {
               <Suspense fallback={<SplashScreen />}>
                 <Routes>
                   <Route path="/" element={<Analytics />} />
+                  <Route path="/dashboard" element={<Analytics />} />
                   <Route path="/campaigns" element={<Campaigns />} />
                   <Route path="/campaigns/add" element={<AddCampaign />} />
                   <Route path="/campaigns/:id" element={<CampaignDetail />} />
@@ -80,11 +95,12 @@ function AppRoutes() {
                   <Route path="/analytics" element={<Analytics />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/deliverability-tips" element={<DeliverabilityTips />} />
-                  <Route path="/system-health" element={<SystemHealth />} />
+                  <Route path="/system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
                   <Route path="/notifications" element={<Notifications />} />
                   <Route path="/billing" element={<Billing />} />
-                  <Route path="/admin/billing" element={<AdminBilling />} />
-                  <Route path="*" element={<Navigate to="/" />} />
+                  <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
+                  <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
+                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Routes>
               </Suspense>
             </Layout>

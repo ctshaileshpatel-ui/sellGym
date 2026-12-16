@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import require_admin
 from app.settings_manager import settings
 from app.database import get_db
 from app.app_settings import set_test_mode
@@ -28,6 +29,7 @@ class _TestModePayload(BaseModel):
 async def set_test_status(
     payload: _TestModePayload,
     db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
 ):
     """Enable or disable test mode.
 

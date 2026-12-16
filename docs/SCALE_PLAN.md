@@ -1,7 +1,7 @@
 # Large-setup scaling plan
 
 **Status:** Phases 0–9 implemented. Remaining gaps are listed under [Still open](#still-open): async-import browser progress, 100K+ `EXPLAIN` review, provider-message retention/SSE coalescing, normalized-email uniqueness and persisted export artifacts. Round 2 (queue fail-safe, rolling horizon, latch) is implemented and verified; see [Round-2 queue fail-safe](#round-2-queue-fail-safe--implemented-and-verified) and [QUEUE_FAILSAFE.md](QUEUE_FAILSAFE.md). The recorded gates are green apart from the five documented baseline failures.
-**Goal:** make Quickly reliable for hundreds of thousands of leads, emails and campaigns without changing scheduling decisions or requiring Kafka/Kubernetes.
+**Goal:** make sellGym reliable for hundreds of thousands of leads, emails and campaigns without changing scheduling decisions or requiring Kafka/Kubernetes.
 **Verification companion:** [SCALE_VERIFICATION.md](SCALE_VERIFICATION.md).
 
 ## 1. Invariants
