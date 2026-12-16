@@ -123,8 +123,17 @@ function OAuthButtons({ isFirstUser, query, disabled, google, microsoft }) {
   );
 }
 
-export default function Login() {
+export default function Login({ initialTab = 'signin' }) {
   const { setupComplete, setupCodeRequired, authProviders, checkSetup } = useAuth();
+  const requestedPlan = (() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('plan') || '';
+      return ['monthly', 'yearly', 'mega_3yr'].includes(p.toLowerCase()) ? p.toLowerCase() : '';
+    } catch {
+      return '';
+    }
+  })();
+  const postAuthDest = requestedPlan ? `/billing?plan=${encodeURIComponent(requestedPlan)}` : '/';
   const [restoreExpanded, setRestoreExpanded] = useState(false);
   const [restoreFile, setRestoreFile] = useState(null);
   const [restoreFileKey, setRestoreFileKey] = useState(0);
@@ -155,7 +164,7 @@ export default function Login() {
   const [registerBusy, setRegisterBusy] = useState(false);
   const [registerError, setRegisterError] = useState('');
   const [signupEnabled, setSignupEnabled] = useState(false);
-  const [authTab, setAuthTab] = useState('signin'); // 'signin' | 'signup'
+  const [authTab, setAuthTab] = useState(initialTab); // 'signin' | 'signup'
 
   useEffect(() => {
     let cancelled = false;
@@ -295,7 +304,7 @@ export default function Login() {
       }
       setAccessToken(data.access_token);
       await checkSetup();
-      window.location.assign('/');
+      window.location.assign(postAuthDest);
     } catch {
       setLoginError('Could not sign in. Check your connection and try again.');
     } finally {
@@ -328,7 +337,7 @@ export default function Login() {
       }
       setAccessToken(data.access_token);
       await checkSetup();
-      window.location.assign('/');
+      window.location.assign(postAuthDest);
     } catch {
       setRegisterError('Could not create account. Check your connection and try again.');
     } finally {
@@ -901,7 +910,7 @@ export default function Login() {
 
             <OAuthButtons
               isFirstUser={isFirstUser}
-              query=""
+              query={requestedPlan ? `?plan=${encodeURIComponent(requestedPlan)}` : ''}
               disabled={oauthDisabled}
               google={showGoogle}
               microsoft={showMicrosoft}

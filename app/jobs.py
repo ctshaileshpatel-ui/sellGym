@@ -510,8 +510,17 @@ async def run_send_job():
                              "recalculated": True, "resolved": False, "recalc_queued": True},
                         )
                         break
-                if getattr(campaign, 'paused', False):
-                    continue  # Skip paused campaigns
+                if getattr(campaign, 'paused', False) or getattr(campaign, 'status', 'active') == 'paused_billing':
+                    continue  # Skip paused or billing-paused campaigns
+                owner_id = campaign.owner_id or inbox.owner_id
+                if owner_id is not None:
+                    from app.billing import is_user_plan_expired, soft_pause_expired_user_campaigns
+                    from app.models import User
+
+                    owner_user = await session.get(User, owner_id)
+                    if owner_user is not None and is_user_plan_expired(owner_user, now):
+                        await soft_pause_expired_user_campaigns(session, owner_user, now)
+                        continue
                 if not _in_sending_window(now, campaign):
                     break
 
@@ -1388,10 +1397,21 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             )
             await _release_claim()
             return
-        if getattr(campaign, "paused", False):
-            log.info("send_slot_job: campaign %d paused, releasing slot %d", campaign.id, slot_id)
+        if getattr(campaign, "paused", False) or getattr(campaign, "status", "active") == "paused_billing":
+            log.info("send_slot_job: campaign %d paused (status=%s), releasing slot %d", campaign.id, getattr(campaign, "status", "active"), slot_id)
             await _release_claim()
             return
+        owner_id = campaign.owner_id or inbox.owner_id
+        if owner_id is not None:
+            from app.billing import is_user_plan_expired, soft_pause_expired_user_campaigns
+            from app.models import User
+
+            owner_user = await session.get(User, owner_id)
+            if owner_user is not None and is_user_plan_expired(owner_user, now):
+                await soft_pause_expired_user_campaigns(session, owner_user, now)
+                await session.commit()
+                log.info("send_slot_job: owner %d expired, soft-paused campaigns and dropped slot %d", owner_id, slot_id)
+                return
         if not campaign_lead_may_receive_sends(cl, lead):
             log.info(
                 "send_slot_job: lead %d not sendable for campaign_lead %d, dropping slot %d",

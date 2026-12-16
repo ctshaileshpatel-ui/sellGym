@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { RiAddLine } from 'react-icons/ri';
 import Sidebar from './ui/Sidebar';
 import TestModeBanner from './TestModeBanner';
+import BillingBanner from './BillingBanner';
 import AppNotices from './AppNotices';
 import Onboarding from './Onboarding';
 import HelpChatWidget from './HelpChatWidget';
@@ -53,6 +54,7 @@ function LayoutInner({ children, sidebarCollapsed, setSidebarCollapsed }) {
           </Link>
         </header>
         {!isProduction && <TestModeBanner />}
+        <BillingBanner />
         <AppNotices />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {children}

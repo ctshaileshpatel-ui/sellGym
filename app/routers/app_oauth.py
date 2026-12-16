@@ -328,6 +328,8 @@ async def _resolve_user_and_login(
         exist = await db.execute(select(User).where(User.username == username))
         if exist.scalar_one_or_none():
             username = f"{username}_{secrets.token_hex(3)}"
+        from app.billing import ensure_user_billing_defaults
+
         user = User(
             username=username,
             email=email,
@@ -337,6 +339,7 @@ async def _resolve_user_and_login(
             role="admin",
             is_active=True,
         )
+        ensure_user_billing_defaults(user)
         db.add(user)
         await db.flush()
         # Setup is complete now: the printed setup code must stop working.
@@ -377,7 +380,7 @@ async def _resolve_user_and_login(
 # ---------------------------------------------------------------------------
 
 @router.get("/oauth/app/google/authorize")
-async def app_google_authorize(setup_code: str = "", db: AsyncSession = Depends(get_db)):
+async def app_google_authorize(setup_code: str = "", plan: str = "", db: AsyncSession = Depends(get_db)):
     """Redirect user to Google consent screen for app login."""
     from app.app_settings import get_google_oauth_credentials
     client_id, _ = await get_google_oauth_credentials(db)
@@ -391,7 +394,9 @@ async def app_google_authorize(setup_code: str = "", db: AsyncSession = Depends(
             403, "Invalid or missing setup code. Find it in the server logs."
         )
 
-    state_token = await _create_state(db, "app_login")
+    plan_clean = (plan or "").strip().lower()
+    state_meta = {"plan": plan_clean} if plan_clean in ("monthly", "yearly", "mega_3yr") else {}
+    state_token = await _create_state(db, "app_login", metadata=state_meta)
 
     params = {
         "client_id": client_id,
@@ -420,7 +425,7 @@ async def app_google_callback(
         raise HTTPException(400, "Missing authorization code or state")
 
     # Validate CSRF state (single-use)
-    await _validate_state(db, state, "app_login")
+    state_meta = await _validate_state(db, state, "app_login")
 
     from app.app_settings import get_google_oauth_credentials
     client_id, client_secret = await get_google_oauth_credentials(db)
@@ -448,7 +453,11 @@ async def app_google_callback(
             "Your Google email address is not verified. Verify it with Google and try again.",
         )
 
-    target = settings.base_url.rstrip("/") + "/"
+    plan_redirect = (state_meta or {}).get("plan", "")
+    if plan_redirect in ("monthly", "yearly", "mega_3yr"):
+        target = f"{settings.base_url.rstrip('/')}/billing?plan={urllib.parse.quote(plan_redirect)}"
+    else:
+        target = settings.base_url.rstrip("/") + "/"
     redirect = RedirectResponse(target, status_code=303)
 
     await _resolve_user_and_login(
@@ -471,7 +480,7 @@ async def app_google_callback(
 # ---------------------------------------------------------------------------
 
 @router.get("/oauth/app/microsoft/authorize")
-async def app_microsoft_authorize(setup_code: str = "", db: AsyncSession = Depends(get_db)):
+async def app_microsoft_authorize(setup_code: str = "", plan: str = "", db: AsyncSession = Depends(get_db)):
     """Redirect user to Microsoft consent screen for app login."""
     from app.app_settings import get_office365_oauth_credentials
     client_id, _, tenant_id = await get_office365_oauth_credentials(db)
@@ -485,7 +494,9 @@ async def app_microsoft_authorize(setup_code: str = "", db: AsyncSession = Depen
             403, "Invalid or missing setup code. Find it in the server logs."
         )
 
-    state_token = await _create_state(db, "app_login")
+    plan_clean = (plan or "").strip().lower()
+    state_meta = {"plan": plan_clean} if plan_clean in ("monthly", "yearly", "mega_3yr") else {}
+    state_token = await _create_state(db, "app_login", metadata=state_meta)
 
     authority = f"{MICROSOFT_AUTHORITY_BASE}/{tenant_id or 'common'}"
     params = {
@@ -516,7 +527,7 @@ async def app_microsoft_callback(
     if not code or not state:
         raise HTTPException(400, "Missing authorization code or state")
 
-    await _validate_state(db, state, "app_login")
+    state_meta = await _validate_state(db, state, "app_login")
 
     from app.app_settings import get_office365_oauth_credentials
     client_id, client_secret, tenant_id = await get_office365_oauth_credentials(db)
@@ -547,7 +558,11 @@ async def app_microsoft_callback(
         str(token_data.get("id_token") or ""), tenant_id
     )
 
-    target = settings.base_url.rstrip("/") + "/"
+    plan_redirect = (state_meta or {}).get("plan", "")
+    if plan_redirect in ("monthly", "yearly", "mega_3yr"):
+        target = f"{settings.base_url.rstrip('/')}/billing?plan={urllib.parse.quote(plan_redirect)}"
+    else:
+        target = settings.base_url.rstrip("/") + "/"
     redirect = RedirectResponse(target, status_code=303)
 
     await _resolve_user_and_login(

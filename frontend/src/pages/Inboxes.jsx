@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, apiCache } from '../api';
 import { Button } from '../components/ui/Button';
+import { useAuth } from '../context/AuthContext';
 import { useAppMode } from '../context/AppModeContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNotify } from '../context/NotificationContext';
@@ -662,6 +664,8 @@ export default function Inboxes() {
     ramp_up_step_size: 1,
   };
   const [form, setForm] = useState(initialForm);
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [message, setMessage] = useState(null);
   // Generic SMTP / IMAP credentials for the Add form (used when provider === 'smtp')
   const initialSmtpForm = {
@@ -1559,10 +1563,15 @@ export default function Inboxes() {
   };
 
   const reconnectInbox = (inbox) => {
+    if (user?.plan_tier === 'expired') {
+      navigate('/billing');
+      return;
+    }
     const params = new URLSearchParams({
       display_name: inbox.display_name || '',
       max_per_day: inbox.max_emails_per_day,
       ramp_up_enabled: inbox.ramp_up_enabled ? 'true' : 'false',
+      reconnect: 'true',
     });
     if (inbox.provider === 'gmail') {
       window.location.href = '/oauth/google/authorize?' + params;
@@ -1617,12 +1626,64 @@ export default function Inboxes() {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-8">
       {/* header with add button */}
-      <div className="flex justify-between items-center mb-4">
-        <h1 className="text-2xl font-bold">Inboxes</h1>
-        <Button variant="default" onClick={() => { setForm(initialForm); setSmtpForm(initialSmtpForm); setAddTrackingMode('app'); setMessage(null); setAddSmtpDiagnose(null); setAddSmtpSendTestMsg(null); setAddSmtpSendTestTo(''); setAddSmtpShowSendTest(false); setShowAdd(true); }}>
-          Add Inbox
-        </Button>
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-bold">Inboxes</h1>
+          {user && (
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+              {inboxes.length} / {user.max_inboxes || 1} inboxes used
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1)) && (
+            <Link
+              to="/billing"
+              className="rounded-lg bg-[#84F500] px-3 py-2 text-xs font-bold text-[#062056] hover:bg-[#75da00] transition-colors no-underline hover:no-underline"
+            >
+              Upgrade Plan (5 Inboxes)
+            </Link>
+          )}
+          <Button
+            variant="default"
+            onClick={() => {
+              if (user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1))) {
+                setMessage({
+                  type: 'error',
+                  text:
+                    user.plan_tier === 'expired'
+                      ? 'Your sellGym plan has expired. Upgrade in Billing to connect or add inboxes.'
+                      : `Inbox limit reached (${inboxes.length}/${user.max_inboxes || 1} on your plan). Upgrade in Billing for up to 5 inboxes.`,
+                });
+                return;
+              }
+              setForm(initialForm);
+              setSmtpForm(initialSmtpForm);
+              setAddTrackingMode('app');
+              setMessage(null);
+              setAddSmtpDiagnose(null);
+              setAddSmtpSendTestMsg(null);
+              setAddSmtpSendTestTo('');
+              setAddSmtpShowSendTest(false);
+              setShowAdd(true);
+            }}
+          >
+            Add Inbox
+          </Button>
+        </div>
       </div>
+
+      {message?.type === 'error' && !showAdd && (
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+          <span>{message.text}</span>
+          <Link
+            to="/billing"
+            className="rounded-lg bg-[#062056] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0B2F70] no-underline hover:no-underline"
+          >
+            Open Billing →
+          </Link>
+        </div>
+      )}
 
       {inboxes.length === 0 && (
         <div className="flex flex-col items-center justify-center py-16 text-center">

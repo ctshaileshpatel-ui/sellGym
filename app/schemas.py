@@ -411,6 +411,7 @@ class CampaignResponse(BaseModel):
     sending_hours_end: str
     stop_on_reply: bool
     paused: bool
+    status: str = "active"
     priority: int
     track_opens: bool = False
     track_clicks: bool = False

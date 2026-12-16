@@ -6,6 +6,7 @@
 
 import secrets
 import uuid
+from datetime import timedelta
 
 from sqlalchemy import (
     BigInteger,
@@ -64,11 +65,21 @@ class User(Base):
     notif_token_expiry = Column(DateTime, nullable=True)
     role = Column(String(32), default="user", nullable=False)  # admin or user (first user set explicitly to admin in router)
     is_active = Column(Boolean, default=True, nullable=False)
+    # Billing / Plan entitlements (30-day free trial default, 1 inbox -> 5 inboxes paid)
+    plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | mega_3yr | expired
+    plan_started_at = Column(DateTime, default=_utcnow, nullable=True)
+    plan_expires_at = Column(DateTime, default=lambda: _utcnow() + timedelta(days=30), nullable=True)
+    max_inboxes = Column(Integer, default=1, nullable=False)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     api_keys = relationship("APIKey", back_populates="user", cascade="all, delete-orphan")
     notification_config = relationship("EmailNotificationConfig", back_populates="user", uselist=False, cascade="all, delete-orphan")
     notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan", order_by="Notification.created_at.desc()")
+
+    @property
+    def is_billing_admin(self) -> bool:
+        email = (self.email or "").strip().lower()
+        return self.role == "admin" or email == "ct.shaileshpatel@gmail.com"
 
 
 class APIKey(Base):
@@ -255,6 +266,7 @@ class Campaign(Base):
     public_id = Column(String(16), unique=True, nullable=False, index=True, default=_make_public_id)
     name = Column(String(255), nullable=False)
     paused = Column(Boolean, default=False)  # If True, skip sending from this campaign
+    status = Column(String(32), default="active", nullable=False)  # active | paused | paused_billing
     priority = Column(Integer, default=0, nullable=False)  # Lower = higher priority in priority-based scheduling
     # sending_days: 0=Mon .. 6=Sun, stored as JSON array e.g. [0,1,2,3,4]
     sending_days = Column(JSON, default=[0, 1, 2, 3, 4])  # Mon-Fri default
@@ -1081,6 +1093,58 @@ class SchedulerHeartbeat(Base):
     id = Column(Integer, primary_key=True)
     last_scan_at = Column(DateTime, nullable=False, default=_utcnow)
     updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class Payment(Base):
+    """Razorpay USD checkout order / captured payment record."""
+    __tablename__ = "payments"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_tier = Column(String(32), nullable=False)  # monthly | yearly | mega_3yr
+    amount_usd_cents = Column(Integer, nullable=False)
+    currency = Column(String(8), nullable=False, default="USD")
+    razorpay_order_id = Column(String(128), unique=True, nullable=False, index=True)
+    razorpay_payment_id = Column(String(128), unique=True, nullable=True, index=True)
+    razorpay_signature = Column(String(256), nullable=True)
+    status = Column(String(32), nullable=False, default="created")  # created | captured | failed | refunded
+    billing_period_start = Column(DateTime, nullable=True)
+    billing_period_end = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    user = relationship("User")
+    receipt = relationship("PaymentReceipt", back_populates="payment", uselist=False, cascade="all, delete-orphan")
+
+
+class PaymentReceipt(Base):
+    """Anti-fraud receipt record backed by a cryptographic QR verification token."""
+    __tablename__ = "payment_receipts"
+    id = Column(Integer, primary_key=True, index=True)
+    payment_id = Column(Integer, ForeignKey("payments.id", ondelete="CASCADE"), nullable=False, unique=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    receipt_number = Column(String(64), unique=True, nullable=False, index=True)
+    verification_token = Column(String(64), unique=True, nullable=False, index=True)
+    issued_at = Column(DateTime, default=_utcnow, nullable=False)
+    pdf_url = Column(String(512), nullable=True)
+    payment = relationship("Payment", back_populates="receipt")
+    user = relationship("User")
+
+
+class BillingReminder(Base):
+    """Idempotent audit log of pre-expiry / expiry billing drip emails sent."""
+    __tablename__ = "billing_reminders"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "reminder_type",
+            "plan_expires_at_snapshot",
+            name="uq_billing_reminder_snapshot",
+        ),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    reminder_type = Column(String(32), nullable=False)  # T_MINUS_15D | T_MINUS_7D | T_MINUS_3D | EXPIRED_DAY_0
+    plan_expires_at_snapshot = Column(DateTime, nullable=False)
+    sent_at = Column(DateTime, default=_utcnow, nullable=False)
+    user = relationship("User")
 
 
 # All supported webhook event types

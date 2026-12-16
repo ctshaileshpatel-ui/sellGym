@@ -66,7 +66,7 @@
           "offers": {
             "@type": "AggregateOffer",
             "lowPrice": "0",
-            "highPrice": "20.99",
+            "highPrice": "499.00",
             "priceCurrency": "USD"
           },
           "aggregateRating": {
@@ -123,7 +123,7 @@
               "name": "Is there a free plan to get started?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. You get 1 month free for 1 connected inbox with zero credit card required, and can upgrade anytime to Growth at $20.99/month for up to 5 connected inboxes."
+                "text": "Yes. Every new workspace starts with a 30-day free trial for 1 connected inbox with zero credit card required. Once the trial ends, upgrade anytime in USD to Pro Monthly ($20.99/mo), Pro Yearly ($209.90/yr — save 2 months), or our 3-Year Mega Plan ($499) for up to 5 connected inboxes."
               }
             }
           ]
@@ -808,94 +808,123 @@
     <section id="pricing" class="py-20 bg-slate-50 border-t border-slate-200/80">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="text-center max-w-2xl mx-auto mb-10 reveal">
-          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Simple Pricing</span>
+          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Simple USD Pricing</span>
           <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
-            1 Month Free for 1 Inbox. Scale to 5 Inboxes for $20.99/mo.
+            30-Day Free Trial. Scale to 5 Inboxes From $20.99/mo.
           </h2>
           <p class="text-sm text-slate-600 mt-3">
-            Start completely free with zero credit card. Upgrade seamlessly via Razorpay when you need multi-inbox sending power.
+            Start with 1 inbox free for 30 days with zero credit card. Upgrade seamlessly to Monthly, Yearly (2 months free), or our 3-Year Mega Plan whenever you are ready to scale.
           </p>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-7 max-w-6xl mx-auto">
-          <!-- Starter (1 Month Free) -->
-          <div class="glass-panel rounded-3xl p-8 flex flex-col justify-between reveal">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 max-w-7xl mx-auto">
+          <!-- 1-Month Free Trial -->
+          <div class="glass-panel rounded-3xl p-7 flex flex-col justify-between reveal">
             <div>
-              <span class="inline-block rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">1 Month Free Trial</span>
-              <h3 class="text-xl font-extrabold text-[#062056]">Starter</h3>
-              <p class="text-sm text-slate-500 mt-1">1 full month free for 1 connected email/inbox.</p>
+              <span class="inline-block rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">1-Month Free Trial</span>
+              <h3 class="text-xl font-extrabold text-[#062056]">Starter Trial</h3>
+              <p class="text-sm text-slate-500 mt-1">30 full days free for 1 connected email inbox.</p>
               <div class="mt-6 flex items-baseline gap-1">
                 <span class="text-4xl font-extrabold text-[#062056]">$0</span>
-                <span class="text-sm font-medium text-slate-500">/ mo for 1 month</span>
+                <span class="text-sm font-medium text-slate-500">/ 30 days</span>
               </div>
-              <p class="text-xs text-slate-500 mt-1">1 inbox included · no card required to start</p>
+              <p class="text-xs text-slate-500 mt-1">1 inbox included · no card required upfront</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-700">
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> 1 Connected Inbox (Gmail / SMTP / API)</li>
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Unlimited campaigns &amp; follow-up steps</li>
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> CSV upload &amp; dynamic merge tags</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Open, click &amp; reply analytics</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Unified Unibox &amp; reply analytics</li>
               </ul>
             </div>
             <a
-              href="https://app.sellgym.in"
+              href="https://app.sellgym.in/signup"
               class="mt-8 w-full text-center rounded-2xl border-2 border-[#062056] py-3.5 text-sm font-extrabold text-[#062056] hover:bg-[#062056] hover:text-white transition-colors"
             >
-              Start 1 Month Free
+              Start 30-Day Free Trial
             </a>
           </div>
 
-          <!-- Pro Growth ($20.99/month for 5 Inboxes) -->
-          <div class="rounded-3xl bg-[#062056] text-white p-8 flex flex-col justify-between shadow-navy relative ring-4 ring-[#84F500]/60 reveal">
-            <span class="absolute -top-3.5 right-6 rounded-full bg-[#84F500] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#062056]">
-              Most Popular
-            </span>
+          <!-- Pro Monthly ($20.99/mo for 5 Inboxes) -->
+          <div class="glass-panel rounded-3xl p-7 flex flex-col justify-between reveal">
             <div>
-              <span class="inline-block rounded-full bg-white/10 text-[#84F500] px-3 py-1 text-xs font-extrabold mb-3">5 Inboxes Included</span>
-              <h3 class="text-xl font-extrabold">Growth</h3>
-              <p class="text-sm text-slate-300 mt-1">For founders and teams scaling multi-inbox outbound.</p>
+              <span class="inline-block rounded-full bg-slate-200 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">5 Inboxes Included</span>
+              <h3 class="text-xl font-extrabold text-[#062056]">Pro Monthly</h3>
+              <p class="text-sm text-slate-500 mt-1">Flexible 30-day billing for growing outbound teams.</p>
               <div class="mt-6 flex items-baseline gap-1">
-                <span class="text-4xl font-extrabold text-[#84F500]">$20.99</span>
-                <span class="text-sm font-medium text-slate-300">/ mo</span>
+                <span class="text-4xl font-extrabold text-[#062056]">$20.99</span>
+                <span class="text-sm font-medium text-slate-500">USD / mo</span>
               </div>
-              <p class="text-xs text-slate-300 mt-1">Up to 5 connected inboxes · billed via Razorpay</p>
-              <ul class="mt-6 space-y-3 text-sm text-slate-100">
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Up to 5 Connected Inboxes</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unlimited multi-step follow-up sequences</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Smart send jitter &amp; timezone windows</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unified Unibox + auto-stop on reply</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Priority campaign queue &amp; email support</li>
-              </ul>
-            </div>
-            <a
-              href="https://app.sellgym.in"
-              class="mt-8 w-full text-center rounded-2xl bg-[#84F500] py-3.5 text-sm font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] transition-colors"
-            >
-              Upgrade to Growth ($20.99/mo) →
-            </a>
-          </div>
-
-          <!-- Scale / Custom -->
-          <div class="glass-panel rounded-3xl p-8 flex flex-col justify-between reveal">
-            <div>
-              <span class="inline-block rounded-full bg-slate-200 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">High Volume</span>
-              <h3 class="text-xl font-extrabold text-[#062056]">Agency &amp; Custom</h3>
-              <p class="text-sm text-slate-500 mt-1">Need 10+ inboxes or dedicated agency onboarding?</p>
-              <div class="mt-6 flex items-baseline gap-1">
-                <span class="text-4xl font-extrabold text-[#062056]">Custom</span>
-              </div>
-              <p class="text-xs text-slate-500 mt-1">Tailored inbox capacity &amp; team support</p>
+              <p class="text-xs text-slate-500 mt-1">Up to 5 connected inboxes · billed monthly</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-700">
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Custom inbox &amp; workspace quotas</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> HTTP Mail API &amp; SMTP relay onboarding</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Custom tracking domains</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Direct Slack / email support</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Up to 5 Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Unlimited multi-step follow-up sequences</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Smart send jitter &amp; timezone windows</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Branded QR + PDF USD receipts</li>
               </ul>
             </div>
             <a
-              href="mailto:shaileshvpatel18@gmail.com?subject=sellGym%20Agency%20Plan"
+              href="https://app.sellgym.in/signup?plan=monthly"
               class="mt-8 w-full text-center rounded-2xl bg-[#062056] py-3.5 text-sm font-extrabold text-white hover:bg-[#0B2F70] transition-colors"
             >
-              Contact Sales Team
+              Subscribe — $20.99/mo
+            </a>
+          </div>
+
+          <!-- Pro Yearly ($209.90/yr — Save 2 Months) -->
+          <div class="rounded-3xl bg-[#062056] text-white p-7 flex flex-col justify-between shadow-navy relative ring-4 ring-[#84F500]/60 reveal">
+            <span class="absolute -top-3.5 right-6 rounded-full bg-[#84F500] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#062056]">
+              Most Popular · Save 2 Months
+            </span>
+            <div>
+              <span class="inline-block rounded-full bg-white/10 text-[#84F500] px-3 py-1 text-xs font-extrabold mb-3">5 Inboxes · 365 Days</span>
+              <h3 class="text-xl font-extrabold">Pro Yearly</h3>
+              <p class="text-sm text-slate-300 mt-1">Pay for 10 months, run outbound all 12 months.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-[#84F500]">$209.90</span>
+                <span class="text-sm font-medium text-slate-300">USD / yr</span>
+              </div>
+              <p class="text-xs text-slate-300 mt-1">Effective $17.49/mo · up to 5 inboxes</p>
+              <ul class="mt-6 space-y-3 text-sm text-slate-100">
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Up to 5 Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Full 365-day uninterrupted sending</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unified Unibox + auto-stop on reply</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Priority support &amp; verified PDF receipts</li>
+              </ul>
+            </div>
+            <a
+              href="https://app.sellgym.in/signup?plan=yearly"
+              class="mt-8 w-full text-center rounded-2xl bg-[#84F500] py-3.5 text-sm font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] transition-colors"
+            >
+              Activate Yearly — $209.90
+            </a>
+          </div>
+
+          <!-- 3-Year Mega Plan ($499 / 1,095 Days) -->
+          <div class="glass-panel rounded-3xl p-7 flex flex-col justify-between relative border-2 border-[#062056]/20 reveal">
+            <span class="absolute -top-3.5 right-6 rounded-full bg-[#062056] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-white">
+              Best Value
+            </span>
+            <div>
+              <span class="inline-block rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">5 Inboxes · 1,095 Days</span>
+              <h3 class="text-xl font-extrabold text-[#062056]">3-Year Mega Plan</h3>
+              <p class="text-sm text-slate-500 mt-1">Lock in 3 full years of multi-inbox automation.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-[#062056]">$499</span>
+                <span class="text-sm font-medium text-slate-500">USD / 3 yrs</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-1">Just $13.86/mo eq. · zero monthly renewals</p>
+              <ul class="mt-6 space-y-3 text-sm text-slate-700">
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Up to 5 Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> 1,095 days continuous platform access</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Gmail, Microsoft, SMTP &amp; HTTP API</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Direct founder &amp; onboarding support</li>
+              </ul>
+            </div>
+            <a
+              href="https://app.sellgym.in/signup?plan=mega_3yr"
+              class="mt-8 w-full text-center rounded-2xl bg-[#062056] py-3.5 text-sm font-extrabold text-white hover:bg-[#0B2F70] transition-colors"
+            >
+              Get 3-Year Mega Plan — $499
             </a>
           </div>
         </div>
@@ -969,7 +998,7 @@
               <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
             </button>
             <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
-              Yes. You get 1 month free for 1 connected inbox with zero credit card required, and can upgrade anytime to Growth at $20.99/month for up to 5 connected inboxes.
+              Yes. Every new workspace starts with a 30-day free trial for 1 connected inbox with zero credit card required. Once the trial ends, upgrade anytime in USD to Pro Monthly ($20.99/mo), Pro Yearly ($209.90/yr — save 2 months), or our 3-Year Mega Plan ($499) for up to 5 connected inboxes.
             </div>
           </div>
         </div>

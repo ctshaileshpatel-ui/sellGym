@@ -13,7 +13,10 @@ import {
   RiHeartPulseLine,
   RiContactsLine,
   RiNotification3Line,
+  RiBankCardLine,
+  RiMoneyDollarCircleLine,
 } from 'react-icons/ri';
+import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
 import { useNotifications } from '../../context/NotificationsContext';
 import { useOnboarding } from '../../context/OnboardingContext';
@@ -28,6 +31,7 @@ const links = [
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={20} /> },
   { to: '/schedule', label: 'Schedule', icon: <RiCalendarScheduleLine size={20} /> },
   { to: '/notifications', label: 'Notifications', icon: <RiNotification3Line size={20} /> },
+  { to: '/billing', label: 'Billing', icon: <RiBankCardLine size={20} /> },
   { to: '/settings#general', label: 'Settings', icon: <RiSettingsLine size={20} /> },
 ];
 
@@ -95,6 +99,7 @@ function buildFeatureUrl() {
 
 export default function Sidebar({ collapsed, onToggle }) {
   const location = useLocation();
+  const { user } = useAuth();
   const { count: unreadCount } = useUniboxNotifications();
   const { count: notifUnreadCount } = useNotifications();
   const { startOnboarding } = useOnboarding();
@@ -138,7 +143,10 @@ export default function Sidebar({ collapsed, onToggle }) {
         <BrandLogo variant="sidebar" collapsed={collapsed} />
       </NavLink>
       <div className="flex flex-col gap-1.5">
-        {links.map(l => (
+        {(user?.is_billing_admin
+          ? [...links, { to: '/admin/billing', label: 'Revenue', icon: <RiMoneyDollarCircleLine size={20} /> }]
+          : links
+        ).map(l => (
           <div key={l.to} className="relative group">
             <NavLink
               to={l.to}

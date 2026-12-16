@@ -374,10 +374,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' https://unpkg.com https://static.cloudflareinsights.com; "
+            "script-src 'self' https://unpkg.com https://static.cloudflareinsights.com https://checkout.razorpay.com; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; "
-            "connect-src 'self' https://cloudflareinsights.com; "
+            "connect-src 'self' https://cloudflareinsights.com https://api.razorpay.com https://lumberjack.razorpay.com; "
+            "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
             "font-src 'self'; "
             "frame-ancestors 'none'"
         )

@@ -24,6 +24,9 @@ const Leads = lazy(() => import('./pages/Leads'));
 const LeadDetail = lazy(() => import('./pages/LeadDetail'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Login = lazy(() => import('./pages/Login'));
+const Billing = lazy(() => import('./pages/Billing'));
+const AdminBilling = lazy(() => import('./pages/AdminBilling'));
+const VerifyReceipt = lazy(() => import('./pages/VerifyReceipt'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -54,8 +57,12 @@ function AppRoutes() {
     <Suspense fallback={<SplashScreen />}>
       <Routes>
         <Route path="/login" element={
-          user ? <Navigate to="/" replace /> : <Login />
+          user ? <Navigate to="/" replace /> : <Login initialTab="signin" />
         } />
+        <Route path="/signup" element={
+          user ? <Navigate to="/billing" replace /> : <Login initialTab="signup" />
+        } />
+        <Route path="/verify-receipt/:token" element={<VerifyReceipt />} />
         <Route path="/*" element={
           <ProtectedRoute>
             <Layout>
@@ -75,6 +82,8 @@ function AppRoutes() {
                   <Route path="/deliverability-tips" element={<DeliverabilityTips />} />
                   <Route path="/system-health" element={<SystemHealth />} />
                   <Route path="/notifications" element={<Notifications />} />
+                  <Route path="/billing" element={<Billing />} />
+                  <Route path="/admin/billing" element={<AdminBilling />} />
                   <Route path="*" element={<Navigate to="/" />} />
                 </Routes>
               </Suspense>

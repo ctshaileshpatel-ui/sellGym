@@ -387,6 +387,52 @@ async def _run_migrations(conn) -> None:
             updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
         )
         """,
+        # 2026-12-16: USD billing, entitlements, Razorpay payments, QR receipts, and renewal reminders
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_tier VARCHAR(32) NOT NULL DEFAULT 'trial'",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_started_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS max_inboxes INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'active'",
+        """
+        CREATE TABLE IF NOT EXISTS payments (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            plan_tier VARCHAR(32) NOT NULL,
+            amount_usd_cents INTEGER NOT NULL,
+            currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+            razorpay_order_id VARCHAR(128) NOT NULL UNIQUE,
+            razorpay_payment_id VARCHAR(128) UNIQUE,
+            razorpay_signature VARCHAR(256),
+            status VARCHAR(32) NOT NULL DEFAULT 'created',
+            billing_period_start TIMESTAMP WITHOUT TIME ZONE,
+            billing_period_end TIMESTAMP WITHOUT TIME ZONE,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_payments_user_id ON payments (user_id)",
+        """
+        CREATE TABLE IF NOT EXISTS payment_receipts (
+            id SERIAL PRIMARY KEY,
+            payment_id INTEGER NOT NULL UNIQUE REFERENCES payments(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            receipt_number VARCHAR(64) NOT NULL UNIQUE,
+            verification_token VARCHAR(64) NOT NULL UNIQUE,
+            issued_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            pdf_url VARCHAR(512)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_payment_receipts_user_id ON payment_receipts (user_id)",
+        """
+        CREATE TABLE IF NOT EXISTS billing_reminders (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            reminder_type VARCHAR(32) NOT NULL,
+            plan_expires_at_snapshot TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+            sent_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_billing_reminder_snapshot UNIQUE (user_id, reminder_type, plan_expires_at_snapshot)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_billing_reminders_user_id ON billing_reminders (user_id)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)
@@ -513,6 +559,39 @@ async def _run_migrations(conn) -> None:
                                OR (l.owner_id IS NULL AND u.role <> 'admin'))
                     ))
                   )
+                """
+            )
+        )
+
+    # 2026-12-16: Backfill trial dates for existing users and sync campaign.status.
+    billing_backfill = await conn.execute(
+        text(
+            """
+            INSERT INTO _app_schema_migrations (id)
+            VALUES ('20261216_backfill_user_trial_billing')
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+            """
+        )
+    )
+    if billing_backfill.fetchone() is not None:
+        await conn.execute(
+            text(
+                """
+                UPDATE app_user
+                SET plan_started_at = COALESCE(plan_started_at, created_at, NOW()),
+                    plan_expires_at = COALESCE(plan_expires_at, COALESCE(created_at, NOW()) + INTERVAL '30 days'),
+                    plan_tier = COALESCE(NULLIF(plan_tier, ''), 'trial'),
+                    max_inboxes = COALESCE(max_inboxes, 1)
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE campaign
+                SET status = CASE WHEN paused IS TRUE THEN 'paused' ELSE 'active' END
+                WHERE status IS NULL OR status = '' OR (paused IS TRUE AND status = 'active')
                 """
             )
         )

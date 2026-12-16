@@ -286,6 +286,9 @@ async def create_inbox(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    from app.billing import enforce_inbox_quota
+
+    await enforce_inbox_quota(db, user)
     # Normalise tracking domain: strip scheme, paths, whitespace
     td = _normalise_tracking_domain(data.tracking_domain)
     inbox = Inbox(

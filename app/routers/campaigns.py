@@ -129,6 +129,7 @@ def _campaign_to_response(
         sending_hours_end=campaign.sending_hours_end or "17:00",
         stop_on_reply=campaign.stop_on_reply,
         paused=campaign.paused if hasattr(campaign, 'paused') else False,
+        status=getattr(campaign, 'status', None) or ('paused' if getattr(campaign, 'paused', False) else 'active'),
         priority=campaign.priority if hasattr(campaign, 'priority') else 0,
         track_opens=bool(getattr(campaign, 'track_opens', False)),
         track_clicks=bool(getattr(campaign, 'track_clicks', False)),
@@ -416,6 +417,13 @@ async def create_campaign(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    from app.billing import is_user_plan_expired
+
+    if not data.paused and is_user_plan_expired(user):
+        raise HTTPException(
+            status_code=402,
+            detail="Your sellGym plan has expired. Upgrade in Billing to launch active campaigns.",
+        )
     if data.inbox_ids:
         owned_cnt = await db.scalar(
             select(func.count(Inbox.id)).where(
@@ -433,6 +441,7 @@ async def create_campaign(
         sending_hours_end=data.sending_hours_end,
         stop_on_reply=data.stop_on_reply,
         paused=data.paused,
+        status="paused" if data.paused else "active",
         priority=data.priority,
         track_opens=data.track_opens,
         track_clicks=data.track_clicks,
@@ -683,9 +692,18 @@ async def update_campaign(
     if data.stop_on_reply is not None:
         campaign.stop_on_reply = data.stop_on_reply
     if data.paused is not None:
+        if data.paused is False:
+            from app.billing import is_user_plan_expired
+
+            if is_user_plan_expired(user):
+                raise HTTPException(
+                    status_code=402,
+                    detail="Your sellGym plan has expired. Upgrade in Billing to resume campaigns.",
+                )
         # paused toggle impacts scheduling order and slot existence
         old_paused = campaign.paused
         campaign.paused = data.paused
+        campaign.status = "paused" if data.paused else "active"
         if old_paused != data.paused:
             # run a full recalculation so that paused campaigns drop out of the
             # schedule (or are added back when resumed) and other campaigns can

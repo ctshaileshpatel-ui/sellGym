@@ -220,11 +220,15 @@ async def google_authorize(
     ramp_up_enabled: bool = False,
     ramp_up_start: int = 1,
     ramp_up_step_size: int = 1,
+    reconnect: bool = False,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
     """Redirect user to Google consent screen."""
+    from app.billing import enforce_inbox_quota
     from app.app_settings import get_google_oauth_credentials
+
+    await enforce_inbox_quota(db, _user, allow_existing=reconnect)
     client_id, client_secret = await get_google_oauth_credentials(db)
     if not client_id or not client_secret:
         raise HTTPException(400, "Google OAuth not configured. Save your credentials in Settings first.")
@@ -235,7 +239,14 @@ async def google_authorize(
     csrf_state = OAuthState(
         state_token=csrf_token,
         purpose="inbox_google",
-        metadata_json=json.dumps({"display_name": display_name, "max_per_day": max_per_day, "ramp_up_enabled": ramp_up_enabled, "ramp_up_start": ramp_up_start, "ramp_up_step_size": ramp_up_step_size}),
+        metadata_json=json.dumps({
+            "display_name": display_name,
+            "max_per_day": max_per_day,
+            "ramp_up_enabled": ramp_up_enabled,
+            "ramp_up_start": ramp_up_start,
+            "ramp_up_step_size": ramp_up_step_size,
+            "owner_id": _user.id,
+        }),
         expires_at=utcnow() + timedelta(minutes=10),
     )
     db.add(csrf_state)
@@ -248,6 +259,7 @@ async def google_authorize(
         "ramp_up_enabled": ramp_up_enabled,
         "ramp_up_start": ramp_up_start,
         "ramp_up_step_size": ramp_up_step_size,
+        "owner_id": _user.id,
         "_csrf": csrf_token,
     })
 
@@ -293,6 +305,7 @@ async def google_callback(
     ramp_up_start = int(state_data.get("ramp_up_start", 1))
     ramp_up_step_size = int(state_data.get("ramp_up_step_size", 1))
     source = state_data.get("source", "")
+    owner_id = state_data.get("owner_id")
 
     # Validate CSRF nonce (single-use)
     csrf_token = state_data.get("_csrf", "")
@@ -343,8 +356,19 @@ async def google_callback(
         raise HTTPException(502, "Failed to get email address from Google")
 
     # Check if inbox already exists for this email
-    result = await db.execute(select(Inbox).where(Inbox.email == email))
+    if owner_id is not None:
+        result = await db.execute(select(Inbox).where(Inbox.email == email, Inbox.owner_id == int(owner_id)))
+    else:
+        result = await db.execute(select(Inbox).where(Inbox.email == email))
     inbox = result.scalar_one_or_none()
+
+    if owner_id is not None:
+        from app.billing import enforce_inbox_quota
+        from app.models import User
+
+        owner_user = await db.get(User, int(owner_id))
+        if owner_user is not None:
+            await enforce_inbox_quota(db, owner_user, allow_existing=bool(inbox))
 
     if inbox:
         # Update existing inbox to gmail provider
@@ -377,6 +401,7 @@ async def google_callback(
     else:
         # Create new inbox + gmail account
         inbox = Inbox(
+            owner_id=int(owner_id) if owner_id is not None else None,
             email=email,
             display_name=display_name or email.split("@")[0],
             max_emails_per_day=max_per_day,
@@ -542,6 +567,9 @@ async def generate_connect_url_new_inbox(
     _user=Depends(get_current_user),
 ):
     """Generate a one-time connect URL for a *new* inbox whose email isn't known yet."""
+    from app.billing import enforce_inbox_quota
+
+    await enforce_inbox_quota(db, _user)
     if data.provider not in ("gmail", "office365"):
         raise HTTPException(400, f"Unsupported provider '{data.provider}'")
     if data.max_per_day < 1 or data.max_per_day > 1000:
@@ -560,6 +588,7 @@ async def generate_connect_url_new_inbox(
         "ramp_up_enabled": data.ramp_up_enabled,
         "ramp_up_start": data.ramp_up_start,
         "ramp_up_step_size": data.ramp_up_step_size,
+        "owner_id": _user.id,
     })
     pending = PendingOAuthConnect(
         token=token,
@@ -607,6 +636,8 @@ async def oauth_connect_redirect(
         ramp_up_enabled = inbox.ramp_up_enabled
         ramp_up_start = inbox.ramp_up_start
         ramp_up_step_size = inbox.ramp_up_step_size
+        owner_id = inbox.owner_id
+        is_existing_inbox = True
     else:
         # 2. Try pending connect (new inbox flow)
         result = await db.execute(
@@ -634,6 +665,16 @@ async def oauth_connect_redirect(
         ramp_up_enabled = metadata.get("ramp_up_enabled", False)
         ramp_up_start = metadata.get("ramp_up_start", 1)
         ramp_up_step_size = metadata.get("ramp_up_step_size", 1)
+        owner_id = metadata.get("owner_id")
+        is_existing_inbox = False
+
+    if owner_id is not None:
+        from app.billing import enforce_inbox_quota
+        from app.models import User
+
+        owner_user = await db.get(User, int(owner_id))
+        if owner_user is not None:
+            await enforce_inbox_quota(db, owner_user, allow_existing=is_existing_inbox)
 
     # Build CSRF state and redirect
     csrf_token = secrets.token_urlsafe(32)
@@ -653,6 +694,7 @@ async def oauth_connect_redirect(
             "ramp_up_enabled": ramp_up_enabled,
             "ramp_up_start": ramp_up_start,
             "ramp_up_step_size": ramp_up_step_size,
+            "owner_id": owner_id,
             "source": "connect_url",
             "_csrf": csrf_token,
         })
@@ -693,6 +735,7 @@ async def oauth_connect_redirect(
             "ramp_up_enabled": ramp_up_enabled,
             "ramp_up_start": ramp_up_start,
             "ramp_up_step_size": ramp_up_step_size,
+            "owner_id": owner_id,
             "source": "connect_url",
             "_csrf": csrf_token,
         })

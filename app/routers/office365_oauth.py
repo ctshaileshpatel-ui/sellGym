@@ -89,11 +89,15 @@ async def office365_authorize(
     ramp_up_enabled: bool = False,
     ramp_up_start: int = 1,
     ramp_up_step_size: int = 1,
+    reconnect: bool = False,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
     """Redirect user to Microsoft consent screen."""
+    from app.billing import enforce_inbox_quota
     from app.app_settings import get_office365_oauth_credentials
+
+    await enforce_inbox_quota(db, _user, allow_existing=reconnect)
     client_id, client_secret, tenant_id = await get_office365_oauth_credentials(db)
     if not client_id or not client_secret:
         raise HTTPException(400, "Office 365 OAuth not configured. Set OFFICE365_CLIENT_ID and OFFICE365_CLIENT_SECRET environment variables.")
@@ -104,7 +108,14 @@ async def office365_authorize(
     csrf_state = OAuthState(
         state_token=csrf_token,
         purpose="inbox_microsoft",
-        metadata_json=json.dumps({"display_name": display_name, "max_per_day": max_per_day, "ramp_up_enabled": ramp_up_enabled, "ramp_up_start": ramp_up_start, "ramp_up_step_size": ramp_up_step_size}),
+        metadata_json=json.dumps({
+            "display_name": display_name,
+            "max_per_day": max_per_day,
+            "ramp_up_enabled": ramp_up_enabled,
+            "ramp_up_start": ramp_up_start,
+            "ramp_up_step_size": ramp_up_step_size,
+            "owner_id": _user.id,
+        }),
         expires_at=utcnow() + timedelta(minutes=10),
     )
     db.add(csrf_state)
@@ -116,6 +127,7 @@ async def office365_authorize(
         "ramp_up_enabled": ramp_up_enabled,
         "ramp_up_start": ramp_up_start,
         "ramp_up_step_size": ramp_up_step_size,
+        "owner_id": _user.id,
         "_csrf": csrf_token,
     })
 
@@ -162,6 +174,7 @@ async def office365_callback(
     ramp_up_start = int(state_data.get("ramp_up_start", 1))
     ramp_up_step_size = int(state_data.get("ramp_up_step_size", 1))
     source = state_data.get("source", "")
+    owner_id = state_data.get("owner_id")
 
     # Validate CSRF nonce (single-use)
     csrf_token = state_data.get("_csrf", "")
@@ -207,8 +220,19 @@ async def office365_callback(
         raise HTTPException(502, "Failed to get email address from Microsoft")
 
     # Check if inbox already exists for this email
-    result = await db.execute(select(Inbox).where(Inbox.email == user_email))
+    if owner_id is not None:
+        result = await db.execute(select(Inbox).where(Inbox.email == user_email, Inbox.owner_id == int(owner_id)))
+    else:
+        result = await db.execute(select(Inbox).where(Inbox.email == user_email))
     inbox = result.scalar_one_or_none()
+
+    if owner_id is not None:
+        from app.billing import enforce_inbox_quota
+        from app.models import User
+
+        owner_user = await db.get(User, int(owner_id))
+        if owner_user is not None:
+            await enforce_inbox_quota(db, owner_user, allow_existing=bool(inbox))
 
     if inbox:
         inbox.provider = "office365"
@@ -236,6 +260,7 @@ async def office365_callback(
             db.add(oa)
     else:
         inbox = Inbox(
+            owner_id=int(owner_id) if owner_id is not None else None,
             email=user_email,
             display_name=display_name or user_email.split("@")[0],
             max_emails_per_day=max_per_day,

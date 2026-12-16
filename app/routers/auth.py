@@ -183,6 +183,11 @@ class UserResponse(BaseModel):
     email: str
     role: str
     is_active: bool
+    plan_tier: str = "trial"
+    plan_started_at: datetime | None = None
+    plan_expires_at: datetime | None = None
+    max_inboxes: int = 1
+    is_billing_admin: bool = False
     created_at: datetime
 
     class Config:
@@ -456,6 +461,8 @@ async def register(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Username or email already taken")
 
+    from app.billing import ensure_user_billing_defaults
+
     user = User(
         username=data.username,
         email=data.email,
@@ -463,6 +470,7 @@ async def register(
         role="admin",  # First user is always admin
         is_active=True,
     )
+    ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
     # Setup is done: this code must not work again, even if env-provided.
@@ -529,6 +537,8 @@ async def signup(
         record_register_failure(client_ip)
         raise HTTPException(status_code=409, detail="Username or email already taken")
 
+    from app.billing import ensure_user_billing_defaults
+
     user = User(
         username=data.username.lower(),
         email=data.email.lower(),
@@ -536,6 +546,7 @@ async def signup(
         role="user",
         is_active=True,
     )
+    ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
     clear_register(client_ip)
@@ -649,7 +660,23 @@ async def logout(response: Response):
 @router.get("/me", response_model=UserResponse)
 async def get_me(user=Depends(get_current_user)):
     """Get the currently authenticated user."""
-    return user
+    from app.billing import ensure_user_billing_defaults, is_user_plan_expired
+
+    ensure_user_billing_defaults(user)
+    effective_tier = "expired" if is_user_plan_expired(user) else (user.plan_tier or "trial")
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        role=user.role,
+        is_active=user.is_active,
+        plan_tier=effective_tier,
+        plan_started_at=user.plan_started_at,
+        plan_expires_at=user.plan_expires_at,
+        max_inboxes=int(getattr(user, "max_inboxes", 1) or 1),
+        is_billing_admin=bool(getattr(user, "is_billing_admin", False)),
+        created_at=user.created_at,
+    )
 
 
 @router.put("/change-password")

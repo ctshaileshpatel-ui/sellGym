@@ -67,6 +67,7 @@ from app.routers import notifications as notifications_router
 from app.routers import notices as notices_router
 from app.routers import system_health as system_health_router
 from app.routers import analytics as analytics_router
+from app.routers import billing as billing_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -228,6 +229,7 @@ async def lifespan(app: FastAPI):
         # Bounded retention runs once a day as a durable job, so a restart
         # during the sweep simply re-runs it.
         from app.retention import enqueue_retention_sweep_job
+        from app.billing import run_billing_lifecycle_job
 
         schedule.add_job(
             enqueue_retention_sweep_job,
@@ -238,6 +240,16 @@ async def lifespan(app: FastAPI):
             replace_existing=True,
             max_instances=1,
             misfire_grace_time=300,
+            coalesce=True,
+        )
+        schedule.add_job(
+            run_billing_lifecycle_job,
+            "interval",
+            hours=6,
+            id="billing_lifecycle",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=3600,
             coalesce=True,
         )
         schedule.start()
@@ -409,6 +421,9 @@ app.include_router(notifications_router.router, dependencies=_auth_deps)
 app.include_router(notices_router.router, dependencies=_auth_deps)
 app.include_router(system_health_router.router, dependencies=_auth_deps)
 app.include_router(analytics_router.router, dependencies=_auth_deps)
+app.include_router(billing_router.router, dependencies=_auth_deps)
+app.include_router(billing_router.admin_router, dependencies=_auth_deps)
+app.include_router(billing_router.public_router)
 
 # lightweight public utility for MX-based provider detection
 app.include_router(email_provider_router.router)
