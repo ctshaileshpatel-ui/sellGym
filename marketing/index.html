@@ -235,7 +235,7 @@
       <div class="bg-grid-slate absolute inset-0 pointer-events-none"></div>
       <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
         <!-- Left Copy Column -->
-        <div class="lg:col-span-6 space-y-6 text-center lg:text-left">
+        <div class="lg:col-span-6 min-w-0 space-y-6 text-center lg:text-left">
           <div class="inline-flex items-center gap-2 rounded-full bg-white/90 border border-slate-200 px-3.5 py-1.5 shadow-sm">
             <span class="relative flex h-2.5 w-2.5">
               <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#84F500] opacity-75"></span>
@@ -295,7 +295,7 @@
         </div>
 
         <!-- Right Glassmorphic Live Bento Preview Column -->
-        <div class="lg:col-span-6 relative">
+        <div class="lg:col-span-6 min-w-0 relative">
           <div class="glass-panel rounded-3xl p-5 sm:p-6 shadow-navy relative z-10">
             <!-- Window Header -->
             <div class="flex items-center justify-between pb-4 border-b border-slate-200/80">
@@ -379,32 +379,6 @@
             </div>
           </div>
         </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -480,7 +454,7 @@
         <div class="glass-panel rounded-3xl p-6 sm:p-10 shadow-navy reveal">
           <!-- Panel 1 -->
           <div data-demo-panel="sequences" class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div class="lg:col-span-5 space-y-4">
+            <div class="lg:col-span-5 min-w-0 space-y-4">
               <div class="inline-flex rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-bold">
                 Merge Tags &amp; Auto-Follow-Ups
               </div>
@@ -494,7 +468,7 @@
                 Try the Sequence Builder free →
               </a>
             </div>
-            <div class="lg:col-span-7 rounded-2xl bg-[#062056] text-white p-6 space-y-4 shadow-lg">
+            <div class="lg:col-span-7 min-w-0 rounded-2xl bg-[#062056] text-white p-6 space-y-4 shadow-lg">
               <div class="text-xs font-semibold text-slate-300 border-b border-white/10 pb-3 flex justify-between">
                 <span>Step 1 · Sent on Day 0</span>
                 <span class="text-[#84F500]">100% Personalized</span>
@@ -511,7 +485,7 @@
 
           <!-- Panel 2 -->
           <div data-demo-panel="deliverability" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div class="lg:col-span-5 space-y-4">
+            <div class="lg:col-span-5 min-w-0 space-y-4">
               <div class="inline-flex rounded-full bg-sky-100 text-[#0B2F70] px-3 py-1 text-xs font-bold">
                 Primary Inbox Protection
               </div>
@@ -525,21 +499,21 @@
                 Configure your sending window →
               </a>
             </div>
-            <div class="lg:col-span-7 rounded-2xl bg-slate-900 text-white p-6 space-y-3 font-mono text-xs">
-              <div class="flex items-center justify-between text-slate-400 border-b border-white/10 pb-2">
+            <div class="lg:col-span-7 min-w-0 rounded-2xl bg-slate-900 text-white p-6 space-y-3 font-mono text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-slate-400 border-b border-white/10 pb-2">
                 <span>Queue Slot Engine · America/New_York</span>
                 <span class="text-[#84F500]">Active</span>
               </div>
-              <div class="flex justify-between py-1"><span>Lead #01 · Chris @ Private Label</span><span class="text-[#84F500]">10:02:14 (jitter +2m14s)</span></div>
-              <div class="flex justify-between py-1"><span>Lead #02 · Robert @ Vita-Pros</span><span class="text-[#84F500]">10:13:47 (jitter +1m33s)</span></div>
-              <div class="flex justify-between py-1"><span>Lead #03 · Jennifer @ Aprecia</span><span class="text-sky-300">10:25:09 (queued)</span></div>
-              <div class="flex justify-between py-1"><span>Lead #04 · Douglas @ i3 Pharma</span><span class="text-sky-300">10:36:51 (queued)</span></div>
+              <div class="flex flex-wrap justify-between gap-x-2 py-1"><span>Lead #01 · Chris @ Private Label</span><span class="text-[#84F500]">10:02:14 (jitter +2m14s)</span></div>
+              <div class="flex flex-wrap justify-between gap-x-2 py-1"><span>Lead #02 · Robert @ Vita-Pros</span><span class="text-[#84F500]">10:13:47 (jitter +1m33s)</span></div>
+              <div class="flex flex-wrap justify-between gap-x-2 py-1"><span>Lead #03 · Jennifer @ Aprecia</span><span class="text-sky-300">10:25:09 (queued)</span></div>
+              <div class="flex flex-wrap justify-between gap-x-2 py-1"><span>Lead #04 · Douglas @ i3 Pharma</span><span class="text-sky-300">10:36:51 (queued)</span></div>
             </div>
           </div>
 
           <!-- Panel 3 -->
           <div data-demo-panel="unibox" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div class="lg:col-span-5 space-y-4">
+            <div class="lg:col-span-5 min-w-0 space-y-4">
               <div class="inline-flex rounded-full bg-emerald-100 text-emerald-800 px-3 py-1 text-xs font-bold">
                 Real-Time Unibox &amp; KPIs
               </div>
@@ -553,7 +527,7 @@
                 View Live Analytics →
               </a>
             </div>
-            <div class="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+            <div class="lg:col-span-7 min-w-0 rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Sent</div><div class="text-xl font-extrabold text-[#062056]">512</div></div>
                 <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Open Rate</div><div class="text-xl font-extrabold text-[#062056]">53%</div></div>
@@ -565,32 +539,6 @@
                 <span class="font-bold text-emerald-700">Auto-Paused</span>
               </div>
             </div>
-          </div>
-        </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </div>
@@ -668,7 +616,7 @@
     <section id="calculator" class="py-20 bg-slate-50">
       <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="glass-panel rounded-3xl p-6 sm:p-10 shadow-navy grid grid-cols-1 lg:grid-cols-12 gap-10 items-center reveal">
-          <div class="lg:col-span-7 space-y-6">
+          <div class="lg:col-span-7 min-w-0 space-y-6">
             <div>
               <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">ROI Calculator</span>
               <h2 class="text-3xl font-extrabold text-[#062056] mt-1">
@@ -715,7 +663,7 @@
           </div>
 
           <!-- Live Output Box -->
-          <div class="lg:col-span-5 rounded-3xl bg-[#062056] text-white p-7 space-y-6 shadow-xl">
+          <div class="lg:col-span-5 min-w-0 rounded-3xl bg-[#062056] text-white p-7 space-y-6 shadow-xl">
             <div class="flex items-center justify-between text-xs font-bold uppercase tracking-widest text-[#84F500]">
               <span>Projected Monthly Impact</span>
               <a href="/tools/cold-email-roi-calculator" class="text-white/80 hover:text-white underline font-semibold normal-case tracking-normal">Shareable Tool ↗</a>
@@ -748,32 +696,6 @@
             >
               Capture This Pipeline Free →
             </a>
-          </div>
-        </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </div>
@@ -809,23 +731,23 @@
           <!-- Tour Panels -->
           <div class="pt-6">
             <div data-tour-panel="0" class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div class="lg:col-span-5 space-y-3">
+              <div class="lg:col-span-5 min-w-0 space-y-3">
                 <span class="inline-block rounded-full bg-lime-100 px-3 py-1 text-xs font-extrabold text-[#062056]">Screen 1 of 4</span>
                 <h3 class="text-2xl font-extrabold text-[#062056]">Connect Gmail, Outlook, or SMTP in 30 Seconds</h3>
                 <p class="text-sm text-slate-600 leading-relaxed">Open <strong>Inboxes → Add Inbox</strong>. Pick Google OAuth, SMTP/IMAP, or an HTTP Email API (Resend/Brevo/SendGrid), set a safe daily limit (e.g. 25–50/day), and turn on warm-up ramp-up.</p>
                 <a href="/guide" class="inline-flex items-center gap-1.5 text-sm font-bold text-[#0B2F70] hover:underline">Read Warmup Checklist →</a>
               </div>
-              <div class="lg:col-span-7 rounded-2xl bg-[#06183D] text-white p-6 space-y-4">
-                <div class="flex items-center justify-between border-b border-white/10 pb-3">
+              <div class="lg:col-span-7 min-w-0 rounded-2xl bg-[#06183D] text-white p-6 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                   <span class="text-xs font-bold text-[#84F500]">Inboxes › Add Inbox</span>
                   <span class="rounded-full bg-emerald-500/20 text-emerald-300 px-2.5 py-0.5 text-[11px] font-bold">Active · 40 / day cap</span>
                 </div>
-                <div class="grid grid-cols-3 gap-3 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div class="rounded-xl bg-white/10 border border-[#84F500]/50 p-3 font-semibold">✓ Gmail OAuth</div>
                   <div class="rounded-xl bg-white/5 border border-white/10 p-3 text-slate-300">SMTP / IMAP</div>
                   <div class="rounded-xl bg-white/5 border border-white/10 p-3 text-slate-300">Resend / Brevo</div>
                 </div>
-                <div class="rounded-xl bg-white/5 p-3 text-xs text-slate-300 flex justify-between">
+                <div class="rounded-xl bg-white/5 p-3 text-xs text-slate-300 flex flex-wrap justify-between gap-2">
                   <span>Wait between sends: <strong>5 min + random jitter</strong></span>
                   <span class="text-[#84F500] font-bold">Ramp-up ON</span>
                 </div>
@@ -833,32 +755,32 @@
             </div>
 
             <div data-tour-panel="1" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div class="lg:col-span-5 space-y-3">
+              <div class="lg:col-span-5 min-w-0 space-y-3">
                 <span class="inline-block rounded-full bg-lime-100 px-3 py-1 text-xs font-extrabold text-[#062056]">Screen 2 of 4</span>
                 <h3 class="text-2xl font-extrabold text-[#062056]">Import Prospect CSV &amp; Map Merge Fields</h3>
                 <p class="text-sm text-slate-600 leading-relaxed">Go to <strong>Campaigns → Your Campaign → Leads → Import CSV</strong>. Map columns like <code>email</code>, <code>first_name</code>, and <code>company</code> once—sellGym verifies duplicates cleanly and enrolls every lead.</p>
                 <a href="https://app.sellgym.in" class="inline-flex items-center gap-1.5 text-sm font-bold text-[#0B2F70] hover:underline">Try Importing Leads Free →</a>
               </div>
-              <div class="lg:col-span-7 rounded-2xl bg-[#06183D] text-white p-6 space-y-3 text-xs">
-                <div class="flex items-center justify-between border-b border-white/10 pb-3">
+              <div class="lg:col-span-7 min-w-0 rounded-2xl bg-[#06183D] text-white p-6 space-y-3 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                   <span class="font-bold text-[#84F500]">Campaign › Leads › CSV Import</span>
                   <span class="text-slate-300">51 Leads Enrolled</span>
                 </div>
                 <div class="space-y-2">
-                  <div class="flex justify-between rounded-lg bg-white/5 px-3 py-2"><span>arjun@fintech.in</span><span class="text-[#84F500]">{first_name}: Arjun · {company}: FinTech</span></div>
-                  <div class="flex justify-between rounded-lg bg-white/5 px-3 py-2"><span>maya@saaslabs.co</span><span class="text-[#84F500]">{first_name}: Maya · {company}: SaaSLabs</span></div>
+                  <div class="flex flex-wrap justify-between gap-x-2 rounded-lg bg-white/5 px-3 py-2"><span>arjun@fintech.in</span><span class="text-[#84F500]">{first_name}: Arjun · {company}: FinTech</span></div>
+                  <div class="flex flex-wrap justify-between gap-x-2 rounded-lg bg-white/5 px-3 py-2"><span>maya@saaslabs.co</span><span class="text-[#84F500]">{first_name}: Maya · {company}: SaaSLabs</span></div>
                 </div>
               </div>
             </div>
 
             <div data-tour-panel="2" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div class="lg:col-span-5 space-y-3">
+              <div class="lg:col-span-5 min-w-0 space-y-3">
                 <span class="inline-block rounded-full bg-lime-100 px-3 py-1 text-xs font-extrabold text-[#062056]">Screen 3 of 4</span>
                 <h3 class="text-2xl font-extrabold text-[#062056]">Craft Sequence + Automatic Follow-Up Steps</h3>
                 <p class="text-sm text-slate-600 leading-relaxed">Open <strong>Sequences</strong> to write Step 1 and add Follow-Up steps (Wait 3 days, Wait 5 days). Click <strong>Send Test Email</strong> to preview live variables in your inbox before launch. Adding a follow-up step later automatically schedules remaining leads!</p>
                 <a href="/guide" class="inline-flex items-center gap-1.5 text-sm font-bold text-[#0B2F70] hover:underline">Copy Cold Email Templates →</a>
               </div>
-              <div class="lg:col-span-7 rounded-2xl bg-[#06183D] text-white p-6 space-y-3 text-xs">
+              <div class="lg:col-span-7 min-w-0 rounded-2xl bg-[#06183D] text-white p-6 space-y-3 text-xs">
                 <div class="rounded-xl bg-white/10 p-3 border border-white/10">
                   <div class="font-bold text-[#84F500] mb-1">Step 1 · Day 0 · Subject: {first_name}, quick question on {company}</div>
                   <div class="text-slate-200">Hi {first_name}, saw {company} is scaling outbound...</div>
@@ -871,14 +793,14 @@
             </div>
 
             <div data-tour-panel="3" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div class="lg:col-span-5 space-y-3">
+              <div class="lg:col-span-5 min-w-0 space-y-3">
                 <span class="inline-block rounded-full bg-lime-100 px-3 py-1 text-xs font-extrabold text-[#062056]">Screen 4 of 4</span>
                 <h3 class="text-2xl font-extrabold text-[#062056]">Track Live Queue &amp; Replies in Unibox</h3>
                 <p class="text-sm text-slate-600 leading-relaxed">Inspect upcoming timestamps in the campaign <strong>Queue</strong> tab, and answer prospects from <strong>Unibox</strong>. The moment someone replies, sellGym cancels all remaining follow-up steps automatically.</p>
                 <a href="https://app.sellgym.in" class="inline-flex items-center gap-1.5 text-sm font-bold text-[#0B2F70] hover:underline">Open Live App →</a>
               </div>
-              <div class="lg:col-span-7 rounded-2xl bg-[#06183D] text-white p-6 space-y-3 text-xs">
-                <div class="flex items-center justify-between border-b border-white/10 pb-3">
+              <div class="lg:col-span-7 min-w-0 rounded-2xl bg-[#06183D] text-white p-6 space-y-3 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                   <span class="font-bold text-[#84F500]">Unibox › Replied Thread</span>
                   <span class="rounded-full bg-[#84F500]/20 text-[#84F500] px-2.5 py-0.5 font-bold">Auto-Stopped Follow-ups ✓</span>
                 </div>
@@ -887,32 +809,6 @@
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </div>
@@ -931,7 +827,7 @@
           </p>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 max-w-7xl mx-auto">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-10 pt-4 max-w-7xl mx-auto items-stretch">
           <!-- 1-Month Free Trial -->
           <div class="glass-panel rounded-3xl p-7 flex flex-col justify-between reveal">
             <div>
@@ -1044,7 +940,7 @@
         </div>
 
         <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
+        <div class="mt-14 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
           <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
             <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
@@ -1142,32 +1038,6 @@
             </div>
           </div>
         </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -1193,32 +1063,6 @@
             <a href="/privacy" class="text-[#0B2F70] hover:underline">Read Full Privacy Policy →</a>
             <a href="/data-deletion" class="text-[#0B2F70] hover:underline">How to Revoke &amp; Delete Data →</a>
             <a href="/security" class="text-[#0B2F70] hover:underline">Security Architecture →</a>
-          </div>
-        </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
           </div>
         </div>
       </div>
@@ -1250,40 +1094,14 @@
             </a>
           </div>
         </div>
-
-        <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-10 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
-          <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-white border-b border-slate-200 text-slate-500">
-                <tr>
-                  <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr · $499/3yr)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
     </section>
   </main>
 
   <!-- Footer -->
   <footer class="bg-[#041438] text-slate-300 py-14 border-t border-white/10">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-8">
-      <div class="lg:col-span-1 space-y-3">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-8">
+      <div class="lg:col-span-2 space-y-3">
         <div class="text-2xl font-extrabold text-white tracking-tight">
           sell<span class="text-[#84F500]">G</span>ym
         </div>

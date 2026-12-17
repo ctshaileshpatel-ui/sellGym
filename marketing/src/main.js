@@ -4,22 +4,60 @@ import { inject } from '@vercel/analytics';
 // Initialize Vercel Web Analytics
 inject();
 
-// 1. Mobile Navigation Drawer
-const mobileMenuBtn = document.getElementById('mobile-menu-btn');
-const mobileDrawer = document.getElementById('mobile-drawer');
-if (mobileMenuBtn && mobileDrawer) {
-  mobileMenuBtn.addEventListener('click', () => {
-    const isHidden = mobileDrawer.classList.contains('hidden');
-    mobileDrawer.classList.toggle('hidden', !isHidden);
-    mobileMenuBtn.setAttribute('aria-expanded', String(isHidden));
-  });
-  mobileDrawer.querySelectorAll('a').forEach(link => {
-    link.addEventListener('click', () => {
-      mobileDrawer.classList.add('hidden');
+// 1. Mobile Navigation Drawer (works on homepage + auto-mounts on subpages)
+(function initMobileMenu() {
+  let mobileMenuBtn = document.getElementById('mobile-menu-btn');
+  let mobileDrawer = document.getElementById('mobile-drawer');
+  const header = document.querySelector('header');
+
+  if (!mobileMenuBtn && header) {
+    const topRow = header.firstElementChild;
+    const actionWrap = topRow ? topRow.lastElementChild : null;
+    if (actionWrap) {
+      mobileMenuBtn = document.createElement('button');
+      mobileMenuBtn.id = 'mobile-menu-btn';
+      mobileMenuBtn.type = 'button';
+      mobileMenuBtn.setAttribute('aria-label', 'Toggle Menu');
       mobileMenuBtn.setAttribute('aria-expanded', 'false');
+      mobileMenuBtn.className = 'md:hidden inline-flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-100';
+      mobileMenuBtn.innerHTML = `<svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>`;
+      actionWrap.appendChild(mobileMenuBtn);
+    }
+
+    mobileDrawer = document.createElement('div');
+    mobileDrawer.id = 'mobile-drawer';
+    mobileDrawer.className = 'hidden md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3';
+    mobileDrawer.innerHTML = `
+      <a href="/features/gmail-cold-email" class="block text-sm font-semibold text-slate-700 py-1.5">Features</a>
+      <a href="/alternatives/instantly" class="block text-sm font-semibold text-slate-700 py-1.5">Alternatives</a>
+      <a href="/tools/cold-email-templates" class="block text-sm font-semibold text-slate-700 py-1.5">Free SEO Tools</a>
+      <a href="/use-cases/saas-founders" class="block text-sm font-semibold text-slate-700 py-1.5">Use Cases</a>
+      <a href="/guide" class="block text-sm font-semibold text-slate-700 py-1.5">Email Guide</a>
+      <a href="/#pricing" class="block text-sm font-semibold text-slate-700 py-1.5">Pricing</a>
+      <a href="/privacy" class="block text-sm font-semibold text-slate-700 py-1.5">Privacy Policy</a>
+      <a href="/contact" class="block text-sm font-semibold text-slate-700 py-1.5">Contact</a>
+      <div class="pt-2 flex flex-col gap-2 border-t border-slate-100">
+        <a href="https://app.sellgym.in/login" class="w-full text-center py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-[#062056]">Log In</a>
+        <a href="https://app.sellgym.in/signup" class="w-full text-center py-2.5 rounded-xl bg-[#84F500] text-sm font-extrabold text-[#062056]">Start Sending Free →</a>
+      </div>
+    `;
+    header.appendChild(mobileDrawer);
+  }
+
+  if (mobileMenuBtn && mobileDrawer) {
+    mobileMenuBtn.addEventListener('click', () => {
+      const isHidden = mobileDrawer.classList.contains('hidden');
+      mobileDrawer.classList.toggle('hidden', !isHidden);
+      mobileMenuBtn.setAttribute('aria-expanded', String(isHidden));
     });
-  });
-}
+    mobileDrawer.querySelectorAll('a').forEach(link => {
+      link.addEventListener('click', () => {
+        mobileDrawer.classList.add('hidden');
+        mobileMenuBtn.setAttribute('aria-expanded', 'false');
+      });
+    });
+  }
+})();
 
 // 2. Interactive Product Showcase Tabs
 const tabButtons = document.querySelectorAll('[data-demo-tab]');
@@ -344,9 +382,22 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
   });
 })();
 
-// 8. Scroll Reveal Observer
+// 8. Scroll Reveal Observer (synchronously reveals in-view sections, with failsafe)
 const revealEls = document.querySelectorAll('.reveal');
+function revealInView() {
+  const cutoff = (window.innerHeight || 900) * 1.15;
+  revealEls.forEach(el => {
+    if (!el.classList.contains('is-visible')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < cutoff) {
+        el.classList.add('is-visible');
+      }
+    }
+  });
+}
+
 if ('IntersectionObserver' in window && revealEls.length > 0) {
+  revealInView();
   const observer = new IntersectionObserver(
     entries => {
       entries.forEach(entry => {
@@ -356,9 +407,15 @@ if ('IntersectionObserver' in window && revealEls.length > 0) {
         }
       });
     },
-    { threshold: 0.12 }
+    { threshold: 0.01, rootMargin: '250px 0px' }
   );
-  revealEls.forEach(el => observer.observe(el));
+  revealEls.forEach(el => {
+    if (!el.classList.contains('is-visible')) observer.observe(el);
+  });
+  window.addEventListener('hashchange', revealInView);
+  setTimeout(() => {
+    revealEls.forEach(el => el.classList.add('is-visible'));
+  }, 450);
 } else {
   revealEls.forEach(el => el.classList.add('is-visible'));
 }
