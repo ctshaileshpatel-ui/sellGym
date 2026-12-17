@@ -384,6 +384,19 @@ async def _resolve_user_and_login(
 # Google OAuth — app login
 # ---------------------------------------------------------------------------
 
+def _normalize_requested_plan(plan: str) -> str:
+    """Normalize ?plan= query param for OAuth signup/login flows.
+
+    Legacy links to the retired ``mega_3yr`` tier fall back gracefully to ``yearly``.
+    """
+    clean = (plan or "").strip().lower()
+    if clean in ("monthly", "yearly"):
+        return clean
+    if clean == "mega_3yr":
+        return "yearly"
+    return ""
+
+
 @router.get("/oauth/app/google/authorize")
 async def app_google_authorize(setup_code: str = "", plan: str = "", db: AsyncSession = Depends(get_db)):
     """Redirect user to Google consent screen for app login."""
@@ -399,8 +412,8 @@ async def app_google_authorize(setup_code: str = "", plan: str = "", db: AsyncSe
             403, "Invalid or missing setup code. Find it in the server logs."
         )
 
-    plan_clean = (plan or "").strip().lower()
-    state_meta = {"plan": plan_clean} if plan_clean in ("monthly", "yearly", "mega_3yr") else {}
+    plan_clean = _normalize_requested_plan(plan)
+    state_meta = {"plan": plan_clean} if plan_clean else {}
     state_token = await _create_state(db, "app_login", metadata=state_meta)
 
     params = {
@@ -458,8 +471,8 @@ async def app_google_callback(
             "Your Google email address is not verified. Verify it with Google and try again.",
         )
 
-    plan_redirect = (state_meta or {}).get("plan", "")
-    if plan_redirect in ("monthly", "yearly", "mega_3yr"):
+    plan_redirect = _normalize_requested_plan((state_meta or {}).get("plan", ""))
+    if plan_redirect:
         target = f"{settings.base_url.rstrip('/')}/billing?plan={urllib.parse.quote(plan_redirect)}"
     else:
         target = settings.base_url.rstrip("/") + "/"
@@ -499,8 +512,8 @@ async def app_microsoft_authorize(setup_code: str = "", plan: str = "", db: Asyn
             403, "Invalid or missing setup code. Find it in the server logs."
         )
 
-    plan_clean = (plan or "").strip().lower()
-    state_meta = {"plan": plan_clean} if plan_clean in ("monthly", "yearly", "mega_3yr") else {}
+    plan_clean = _normalize_requested_plan(plan)
+    state_meta = {"plan": plan_clean} if plan_clean else {}
     state_token = await _create_state(db, "app_login", metadata=state_meta)
 
     authority = f"{MICROSOFT_AUTHORITY_BASE}/{tenant_id or 'common'}"
@@ -563,8 +576,8 @@ async def app_microsoft_callback(
         str(token_data.get("id_token") or ""), tenant_id
     )
 
-    plan_redirect = (state_meta or {}).get("plan", "")
-    if plan_redirect in ("monthly", "yearly", "mega_3yr"):
+    plan_redirect = _normalize_requested_plan((state_meta or {}).get("plan", ""))
+    if plan_redirect:
         target = f"{settings.base_url.rstrip('/')}/billing?plan={urllib.parse.quote(plan_redirect)}"
     else:
         target = settings.base_url.rstrip("/") + "/"

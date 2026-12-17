@@ -28,9 +28,9 @@ const KNOWLEDGE_BASE = [
     action: { label: 'Open Unibox', to: '/unibox' },
   },
   {
-    match: /price|pricing|plan|trial|billing|support|help|mega|yearly|monthly/i,
+    match: /price|pricing|plan|trial|billing|support|help|yearly|monthly/i,
     answer:
-      'sellGym starts with a 30-day free trial for 1 inbox, then $20.99/mo, $209.90/yr (save 2 months), or $499 for the 3-Year Mega Plan (up to 5 inboxes). Email shaileshvpatel18@gmail.com for support.',
+      'sellGym starts with a 30-day free trial for 1 inbox, then $20.99/mo or $209.90/yr (save 2 months) for up to 5 inboxes. Email shaileshvpatel18@gmail.com for support.',
     action: { label: 'Open Billing & Plans', to: '/billing' },
   },
 ];

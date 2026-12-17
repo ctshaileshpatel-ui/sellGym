@@ -127,8 +127,9 @@ export default function Login({ initialTab = 'signin' }) {
   const { setupComplete, setupCodeRequired, authProviders, checkSetup } = useAuth();
   const requestedPlan = (() => {
     try {
-      const p = new URLSearchParams(window.location.search).get('plan') || '';
-      return ['monthly', 'yearly', 'mega_3yr'].includes(p.toLowerCase()) ? p.toLowerCase() : '';
+      const p = (new URLSearchParams(window.location.search).get('plan') || '').toLowerCase();
+      if (p === 'mega_3yr') return 'yearly';
+      return ['monthly', 'yearly'].includes(p) ? p : '';
     } catch {
       return '';
     }

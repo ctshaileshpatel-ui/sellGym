@@ -49,9 +49,61 @@ def test_plan_catalog_pricing_and_limits():
     assert PLAN_CONFIG["yearly"]["duration_days"] == 365
     assert PLAN_CONFIG["yearly"]["max_inboxes"] == 5
 
-    assert PLAN_CONFIG["mega_3yr"]["amount_usd_cents"] == 49900
-    assert PLAN_CONFIG["mega_3yr"]["duration_days"] == 1095
-    assert PLAN_CONFIG["mega_3yr"]["max_inboxes"] == 5
+    assert "mega_3yr" not in PLAN_CONFIG
+
+
+@pytest.mark.asyncio
+async def test_create_order_rejects_retired_mega_plan_and_legacy_receipt_renders(session):
+    from app.billing import get_plan_display_name
+    from app.routers.billing import CreateOrderRequest, billing_history, create_billing_order, verify_receipt_public
+
+    now = time_provider.utcnow()
+    user = User(
+        username="legacyuser",
+        email="legacy@sellgym.in",
+        password_hash="x",
+        plan_tier="trial",
+        plan_started_at=now,
+        plan_expires_at=now + timedelta(days=30),
+        max_inboxes=1,
+    )
+    session.add(user)
+    await session.flush()
+
+    with pytest.raises(HTTPException) as exc:
+        await create_billing_order(CreateOrderRequest(plan_tier="mega_3yr"), db=session, user=user)
+    assert exc.value.status_code == 400
+    assert "no longer available" in str(exc.value.detail).lower()
+
+    # Historical mega_3yr payment & receipt rows continue rendering cleanly
+    assert get_plan_display_name("mega_3yr") == "3-Year Plan (Legacy)"
+    pay = Payment(
+        user_id=user.id,
+        plan_tier="mega_3yr",
+        amount_usd_cents=49900,
+        currency="USD",
+        razorpay_order_id="order_legacy_499",
+        razorpay_payment_id="pay_legacy_499",
+        status="captured",
+        billing_period_start=now,
+        billing_period_end=now + timedelta(days=1095),
+    )
+    session.add(pay)
+    await session.flush()
+    rec = PaymentReceipt(
+        payment_id=pay.id,
+        user_id=user.id,
+        receipt_number="SG-2026-000001",
+        verification_token="tok_legacy_123456",
+    )
+    session.add(rec)
+    await session.flush()
+
+    hist = await billing_history(db=session, user=user)
+    assert hist["items"][0]["plan_name"] == "3-Year Plan (Legacy)"
+    ver = await verify_receipt_public("tok_legacy_123456", db=session)
+    assert ver["valid"] is True
+    assert ver["plan_name"] == "3-Year Plan (Legacy)"
 
 
 def test_razorpay_signatures_and_masking():

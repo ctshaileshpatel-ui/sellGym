@@ -24,6 +24,7 @@ from app.billing import (
     format_usd_cents,
     generate_qr_svg_data_uri,
     generate_receipt_pdf_bytes,
+    get_plan_display_name,
     get_razorpay_credentials,
     is_billing_admin,
     mask_email,
@@ -44,7 +45,7 @@ admin_router = APIRouter(prefix="/api/admin/billing", tags=["admin-billing"])
 
 
 class CreateOrderRequest(BaseModel):
-    plan_tier: Literal["monthly", "yearly", "mega_3yr"]
+    plan_tier: str = Field(..., min_length=1, max_length=32)
 
 
 class VerifyPaymentRequest(BaseModel):
@@ -54,7 +55,7 @@ class VerifyPaymentRequest(BaseModel):
 
 
 def _public_plan_catalog() -> list[dict]:
-    order = ("trial", "monthly", "yearly", "mega_3yr")
+    order = ("trial", "monthly", "yearly")
     return [
         {
             "tier": PLAN_CONFIG[k]["tier"],
@@ -90,8 +91,11 @@ async def create_billing_order(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    plan = PLAN_CONFIG.get(payload.plan_tier)
-    if not plan or not plan.get("paid"):
+    requested_tier = (payload.plan_tier or "").strip().lower()
+    if requested_tier == "mega_3yr":
+        raise HTTPException(400, "Selected plan is no longer available")
+    plan = PLAN_CONFIG.get(requested_tier)
+    if not plan or requested_tier not in PAID_PLANS or not plan.get("paid"):
         raise HTTPException(400, "Unsupported paid plan tier")
 
     key_id, key_secret, _ = get_razorpay_credentials()
@@ -110,7 +114,7 @@ async def create_billing_order(
         "notes": {
             "user_id": str(user.id),
             "user_email": user.email,
-            "plan_tier": payload.plan_tier,
+            "plan_tier": requested_tier,
         },
     }
 
@@ -136,7 +140,7 @@ async def create_billing_order(
 
     payment = Payment(
         user_id=user.id,
-        plan_tier=payload.plan_tier,
+        plan_tier=requested_tier,
         amount_usd_cents=amount_cents,
         currency="USD",
         razorpay_order_id=order_id,
@@ -152,7 +156,7 @@ async def create_billing_order(
         "key_id": key_id,
         "user_email": user.email,
         "user_name": user.username,
-        "plan_tier": payload.plan_tier,
+        "plan_tier": requested_tier,
         "plan_name": plan["name"],
     }
 
@@ -244,11 +248,10 @@ async def billing_history(
 
     items = []
     for p, r in rows:
-        plan = PLAN_CONFIG.get(p.plan_tier, {})
         items.append({
             "id": p.id,
             "plan_tier": p.plan_tier,
-            "plan_name": plan.get("name", p.plan_tier),
+            "plan_name": get_plan_display_name(p.plan_tier),
             "amount_usd_cents": p.amount_usd_cents,
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,
@@ -337,7 +340,6 @@ async def verify_receipt_public(
         return {"valid": False}
 
     receipt, payment, user = row
-    plan = PLAN_CONFIG.get(payment.plan_tier, {})
     base = (settings.base_url or "https://app.sellgym.in").strip().rstrip("/")
     verify_url = f"{base}/verify-receipt/{receipt.verification_token}"
     return {
@@ -345,7 +347,7 @@ async def verify_receipt_public(
         "receipt_number": receipt.receipt_number,
         "masked_email": mask_email(user.email),
         "plan_tier": payment.plan_tier,
-        "plan_name": plan.get("name", payment.plan_tier),
+        "plan_name": get_plan_display_name(payment.plan_tier),
         "amount_usd_cents": payment.amount_usd_cents,
         "amount_display": format_usd_cents(payment.amount_usd_cents),
         "currency": payment.currency,
@@ -428,7 +430,7 @@ async def admin_billing_overview(
         ensure_user_billing_defaults(u, now)
         exp = u.plan_expires_at
         expired = (u.plan_tier == "expired") or (exp is not None and now > exp)
-        if not expired and u.plan_tier in PAID_PLANS:
+        if not expired and (u.plan_tier in PAID_PLANS or u.plan_tier == "mega_3yr"):
             active_paid_users += 1
         elif not expired and u.plan_tier == "trial":
             active_trials += 1
@@ -439,7 +441,7 @@ async def admin_billing_overview(
 
         if not expired and exp is not None and exp <= next_15d:
             expiring_next_15d_count += 1
-            if u.plan_tier in PAID_PLANS:
+            if u.plan_tier in PLAN_CONFIG and u.plan_tier in PAID_PLANS:
                 expected_renewals_cents += int(PLAN_CONFIG[u.plan_tier]["amount_usd_cents"])
             else:
                 expected_renewals_cents += int(PLAN_CONFIG["monthly"]["amount_usd_cents"])
@@ -448,12 +450,13 @@ async def admin_billing_overview(
             continue
 
         sent_types = rem_map.get((u.id, exp), set()) if exp else set()
+        effective_admin_tier = "expired" if expired else u.plan_tier
         upcoming_renewals.append({
             "user_id": u.id,
             "email": u.email,
             "username": u.username,
-            "plan_tier": "expired" if expired else u.plan_tier,
-            "plan_name": PLAN_CONFIG.get("expired" if expired else u.plan_tier, {}).get("name", u.plan_tier),
+            "plan_tier": effective_admin_tier,
+            "plan_name": get_plan_display_name(effective_admin_tier),
             "plan_expires_at": exp.isoformat() + "Z" if exp else None,
             "days_remaining": days_left,
             "is_expired": expired,
@@ -487,7 +490,7 @@ async def admin_billing_overview(
             "created_at": p.created_at.isoformat() + "Z" if p.created_at else None,
             "user_email": u.email,
             "plan_tier": p.plan_tier,
-            "plan_name": PLAN_CONFIG.get(p.plan_tier, {}).get("name", p.plan_tier),
+            "plan_name": get_plan_display_name(p.plan_tier),
             "amount_usd_cents": p.amount_usd_cents,
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,

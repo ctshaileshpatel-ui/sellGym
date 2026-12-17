@@ -67,7 +67,7 @@ class User(Base):
     is_admin = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     # Billing / Plan entitlements (30-day free trial default, 1 inbox -> 5 inboxes paid)
-    plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | mega_3yr | expired
+    plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | expired | admin_unlimited
     plan_started_at = Column(DateTime, default=_utcnow, nullable=True)
     plan_expires_at = Column(DateTime, default=lambda: _utcnow() + timedelta(days=30), nullable=True)
     max_inboxes = Column(Integer, default=1, nullable=False)
@@ -1115,7 +1115,7 @@ class Payment(Base):
     __tablename__ = "payments"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
-    plan_tier = Column(String(32), nullable=False)  # monthly | yearly | mega_3yr
+    plan_tier = Column(String(32), nullable=False)  # monthly | yearly
     amount_usd_cents = Column(Integer, nullable=False)
     currency = Column(String(8), nullable=False, default="USD")
     razorpay_order_id = Column(String(128), unique=True, nullable=False, index=True)

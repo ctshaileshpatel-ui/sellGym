@@ -48,7 +48,7 @@ Become the operating system for human-paced, high-reply outbound communicationâ€
 | **Marketing Website (`www.sellgym.in`)** | Static multi-page Vite + Tailwind CSS site deployed on **Vercel** (`/marketing`) |
 | **Web App & API (`app.sellgym.in`)** | **FastAPI** (Python 3.12), **React 18** + Vite + Tailwind CSS (`/frontend`), and **APScheduler** worker deployed on **Render** (`/app`) |
 | **Database** | Managed **PostgreSQL** (Supabase) via async SQLAlchemy 2.0 + lock-safe idempotent startup migrations |
-| **Billing & Anti-Fraud Receipts** | USD plan entitlements (30-day trial, Monthly, Yearly, 3-Year Mega), automated renewal reminders, and cryptographic QR + PDF receipts |
+| **Billing & Anti-Fraud Receipts** | USD plan entitlements (30-day trial, Monthly, Yearly), automated renewal reminders, and cryptographic QR + PDF receipts |
 | **Security & Tenant Isolation** | `HttpOnly`/`Secure` HS256 JWT sessions, strict per-tenant `owner_id` query scoping, super-admin RBAC, and Fernet-encrypted inbox credentials |
 
 ---

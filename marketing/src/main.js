@@ -281,9 +281,9 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
 (function mountSellGymAssistant() {
   const answers = [
     {
-      match: /pric|cost|free|plan|trial|inbox|20\.99|209\.90|499|mega|yearly|monthly/,
+      match: /pric|cost|free|plan|trial|inbox|20\.99|209\.90|yearly|monthly/,
       reply:
-        'sellGym starts with a <strong>30-day free trial for 1 connected inbox</strong> (no card required). Upgrade anytime to <strong>Pro Monthly ($20.99/mo)</strong>, <strong>Pro Yearly ($209.90/yr — save 2 months)</strong>, or our <strong>3-Year Mega Plan ($499)</strong> for up to 5 inboxes.',
+        'sellGym starts with a <strong>30-day free trial for 1 connected inbox</strong> (no card required). Upgrade anytime to <strong>Pro Monthly ($20.99/mo)</strong> or <strong>Pro Yearly ($209.90/yr — save 2 months)</strong> for up to 5 inboxes.',
     },
     {
       match: /write|template|subject|copy|spam|cold email|guide/,

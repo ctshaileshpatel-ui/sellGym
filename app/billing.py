@@ -68,15 +68,6 @@ PLAN_CONFIG: dict[str, dict[str, Any]] = {
         "max_inboxes": 5,
         "paid": True,
     },
-    "mega_3yr": {
-        "tier": "mega_3yr",
-        "name": "3-Year Mega Plan",
-        "amount_usd_cents": 49900,
-        "amount_display": "$499.00",
-        "duration_days": 1095,
-        "max_inboxes": 5,
-        "paid": True,
-    },
     "admin_unlimited": {
         "tier": "admin_unlimited",
         "name": "Admin — Unlimited Access",
@@ -97,7 +88,21 @@ PLAN_CONFIG: dict[str, dict[str, Any]] = {
     },
 }
 
-PAID_PLANS = ("monthly", "yearly", "mega_3yr")
+PAID_PLANS = ("monthly", "yearly")
+
+# Read-only formatting fallback so historical ledger/receipt rows never crash
+LEGACY_PLAN_DISPLAY_NAMES: dict[str, str] = {
+    "mega_3yr": "3-Year Plan (Legacy)",
+}
+
+
+def get_plan_display_name(plan_tier: str | None) -> str:
+    key = (plan_tier or "").strip().lower()
+    if key in PLAN_CONFIG:
+        return str(PLAN_CONFIG[key]["name"])
+    if key in LEGACY_PLAN_DISPLAY_NAMES:
+        return LEGACY_PLAN_DISPLAY_NAMES[key]
+    return plan_tier or "Unknown"
 
 
 is_billing_admin = is_super_admin
@@ -187,7 +192,9 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
     started = getattr(user, "plan_started_at", None) or getattr(user, "created_at", None)
     expired = is_user_plan_expired(user, ref)
     effective_tier = "expired" if expired else tier
-    plan_meta = PLAN_CONFIG.get(effective_tier, PLAN_CONFIG["trial"])
+    plan_meta = PLAN_CONFIG.get(effective_tier)
+    plan_name = get_plan_display_name(effective_tier)
+    default_max_inboxes = int(plan_meta["max_inboxes"]) if plan_meta else (5 if effective_tier in LEGACY_PLAN_DISPLAY_NAMES else 1)
 
     days_remaining = 0
     hours_remaining = 0
@@ -196,10 +203,10 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
         hours_remaining = max(0, int(delta.total_seconds() // 3600))
         days_remaining = max(1 if delta.total_seconds() > 0 else 0, int((delta.total_seconds() + 86399) // 86400))
 
-    max_inboxes = int(getattr(user, "max_inboxes", None) or plan_meta["max_inboxes"])
+    max_inboxes = int(getattr(user, "max_inboxes", None) or default_max_inboxes)
     return {
         "plan_tier": effective_tier,
-        "plan_name": plan_meta["name"],
+        "plan_name": plan_name,
         "plan_started_at": started.isoformat() + "Z" if started else None,
         "plan_expires_at": exp.isoformat() + "Z" if exp else None,
         "days_remaining": days_remaining,
@@ -439,7 +446,7 @@ def generate_qr_svg_data_uri(url: str) -> str:
 def generate_receipt_pdf_bytes(receipt: PaymentReceipt, payment: Payment, user: User) -> bytes:
     """Build a branded sellGym PDF receipt containing customer, plan, USD total, and QR code."""
     plan = PLAN_CONFIG.get(payment.plan_tier, {})
-    plan_name = plan.get("name", payment.plan_tier)
+    plan_name = get_plan_display_name(payment.plan_tier)
     verify_url = _verify_receipt_url(receipt.verification_token)
     qr_png = generate_qr_png_bytes(verify_url)
 
@@ -615,8 +622,7 @@ async def send_payment_receipt_email(
     payment: Payment,
     user: User,
 ) -> bool:
-    plan = PLAN_CONFIG.get(payment.plan_tier, {})
-    plan_name = plan.get("name", payment.plan_tier)
+    plan_name = get_plan_display_name(payment.plan_tier)
     verify_url = _verify_receipt_url(receipt.verification_token)
     period_start = payment.billing_period_start.strftime("%Y-%m-%d") if payment.billing_period_start else "—"
     period_end = payment.billing_period_end.strftime("%Y-%m-%d") if payment.billing_period_end else "—"

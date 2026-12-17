@@ -65,7 +65,7 @@ const PLAN_CARDS = [
     title: 'Pro Yearly',
     price: '$209.90',
     cadence: '/ year',
-    subtitle: '365 days • Save 2 full months every year',
+    subtitle: '365 days • Best value (2 months free)',
     cta: 'Activate Yearly — $209.90',
     features: [
       'Everything in Pro Monthly for 12 full months',
@@ -73,22 +73,7 @@ const PLAN_CARDS = [
       'Priority deliverability alerts & expiry protection',
       'Annual USD receipt with QR verification',
     ],
-    badge: 'Save 2 Months',
-  },
-  {
-    tier: 'mega_3yr',
-    title: '3-Year Mega Plan',
-    price: '$499',
-    cadence: '/ 3 years',
-    subtitle: '1,095 days locked in • Best agency & founder value',
-    cta: 'Get 3-Year Mega Plan — $499',
-    features: [
-      'Full 36 months (1,095 days) at locked rate ($13.86/mo eq.)',
-      'Up to 5 connected inboxes & full outreach engine',
-      'Zero monthly renewal interruptions for 3 years',
-      'Instant activation & auto-resume for paused campaigns',
-    ],
-    badge: 'Best Value',
+    badge: 'Best Value · 2 Months Free',
   },
 ];
 
@@ -197,14 +182,17 @@ export default function Billing() {
   );
 
   useEffect(() => {
-    const preselect = (searchParams.get('plan') || '').trim().toLowerCase();
-    if (!loading && status && !autoTriggeredRef.current && ['monthly', 'yearly', 'mega_3yr'].includes(preselect)) {
+    const rawPreselect = (searchParams.get('plan') || '').trim().toLowerCase();
+    const preselect = rawPreselect === 'mega_3yr' ? 'yearly' : rawPreselect;
+    if (!loading && status && !autoTriggeredRef.current && ['monthly', 'yearly'].includes(preselect)) {
       autoTriggeredRef.current = true;
       // Clear query param so page refresh doesn't re-open modal repeatedly
       setSearchParams({}, { replace: true });
       if (status.razorpay_configured) {
         startCheckout(preselect);
       }
+    } else if (!loading && rawPreselect && !['monthly', 'yearly'].includes(preselect)) {
+      setSearchParams({}, { replace: true });
     }
   }, [loading, status, searchParams, setSearchParams, startCheckout]);
 
@@ -308,7 +296,9 @@ export default function Billing() {
               <span>
                 {status.is_super_admin || status.plan_tier === 'admin_unlimited'
                   ? 'Super-Admin founder entitlement · Never expires'
-                  : `${status.is_expired ? 'Expired on ' : 'Valid until '}${formatDateUtc(status.plan_expires_at)}`}
+                  : status.plan_tier === 'trial' && !status.is_expired
+                    ? `1-Month Free Trial (1 inbox, $0) · Ends ${formatDateUtc(status.plan_expires_at)}`
+                    : `${status.is_expired ? 'Expired on ' : 'Valid until '}${formatDateUtc(status.plan_expires_at)}`}
               </span>
             </p>
           </div>
@@ -372,7 +362,7 @@ export default function Billing() {
             </span>
           )}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
           {PLAN_CARDS.map((card) => {
             const isHighlighted = card.tier === 'yearly';
             const isBusy = busyTier === card.tier;
@@ -421,9 +411,7 @@ export default function Billing() {
                   className={`mt-6 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50 ${
                     isHighlighted
                       ? 'bg-[#062056] text-white hover:bg-[#0B2F70]'
-                      : card.tier === 'mega_3yr'
-                        ? 'bg-[#84F500] text-[#062056] hover:bg-[#75da00]'
-                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                      : 'bg-slate-900 text-white hover:bg-slate-800'
                   }`}
                 >
                   {isBusy ? 'Opening Secure Checkout…' : card.cta}
