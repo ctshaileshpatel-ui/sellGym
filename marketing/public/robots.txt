@@ -1,4 +1,10 @@
 User-agent: *
 Allow: /
+Disallow: /dashboard
+Disallow: /api/
+Disallow: /login
+Disallow: /signup
+Disallow: /billing
+Disallow: /admin/
 
 Sitemap: https://www.sellgym.in/sitemap.xml

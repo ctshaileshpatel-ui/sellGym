@@ -8,6 +8,10 @@ export default {
     './data-deletion/**/*.html',
     './security/**/*.html',
     './contact/**/*.html',
+    './alternatives/**/*.html',
+    './features/**/*.html',
+    './use-cases/**/*.html',
+    './tools/**/*.html',
     './src/**/*.{js,ts}',
   ],
   theme: {
