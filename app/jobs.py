@@ -317,7 +317,7 @@ async def run_send_job():
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1)
 
-        result = await session.execute(select(Inbox).where(Inbox.paused == False))  # noqa: E712
+        result = await session.execute(select(Inbox).where(Inbox.paused == False, Inbox.is_deleted.isnot(True)))  # noqa: E712
         inboxes = result.scalars().all()
 
         total_sent = 0
@@ -1386,6 +1386,11 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             return
 
         # ── Pre-flight checks ────────────────────────────────────────────
+        if getattr(inbox, "is_deleted", False):
+            log.info("send_slot_job: inbox %s deleted, dropping slot %d", inbox.email, slot_id)
+            await session.delete(slot)
+            await session.commit()
+            return
         if inbox.paused:
             log.info("send_slot_job: inbox %s paused, releasing slot %d", inbox.email, slot_id)
             await _release_claim()
@@ -2254,6 +2259,7 @@ async def _reconcile_overdue_slots(
             QueueSlot.scheduled_date <= now,
             Campaign.paused.isnot(True),
             Inbox.paused.isnot(True),
+            Inbox.is_deleted.isnot(True),
         )
         .order_by(QueueSlot.inbox_id, QueueSlot.scheduled_date, QueueSlot.position_in_day, QueueSlot.id)
         .limit(SLOT_SCAN_BATCH)
@@ -2398,6 +2404,7 @@ def _slot_scan_stmt(
         QueueSlot.scheduled_date <= now + timedelta(seconds=60),
         Campaign.paused.isnot(True),
         Inbox.paused.isnot(True),
+        Inbox.is_deleted.isnot(True),
     ]
     if upcoming_only:
         conditions.append(QueueSlot.scheduled_date > now)
@@ -2592,6 +2599,7 @@ async def run_startup_slot_catchup() -> None:
                     QueueSlot.scheduled_date <= now,
                     Campaign.paused.isnot(True),
                     Inbox.paused.isnot(True),
+                    Inbox.is_deleted.isnot(True),
                 )
             )
             overdue_count = int(count_res.scalar() or 0)

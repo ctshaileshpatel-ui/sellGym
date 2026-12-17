@@ -215,7 +215,10 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
 
 
 async def count_user_inboxes(db: AsyncSession, user: User) -> int:
-    stmt = select(func.count(Inbox.id)).where(owner_clause(Inbox, user))
+    stmt = select(func.count(Inbox.id)).where(
+        owner_clause(Inbox, user),
+        Inbox.is_deleted.isnot(True),
+    )
     return int((await db.execute(stmt)).scalar() or 0)
 
 

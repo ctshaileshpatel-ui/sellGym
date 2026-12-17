@@ -255,7 +255,7 @@ async def _run_migrations(conn) -> None:
         re.IGNORECASE,
     )
     _RE_CREATE_INDEX = re.compile(
-        r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\b",
+        r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?IF\s+NOT\s+EXISTS\s+(\w+)\b",
         re.IGNORECASE,
     )
     _RE_DROP_INDEX = re.compile(
@@ -581,6 +581,15 @@ async def _run_migrations(conn) -> None:
         )
         """,
         "CREATE INDEX IF NOT EXISTS ix_billing_reminders_user_id ON billing_reminders (user_id)",
+        # 2026-12-17: Fast-path soft-delete on inbox + lock-safe CONCURRENT FK indexes
+        "ALTER TABLE inbox ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE inbox ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_inbox_is_deleted ON inbox (is_deleted)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_campaign_inbox_inbox_id ON campaign_inbox (inbox_id)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_queue_slot_inbox_status ON queue_slot (inbox_id, status)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_email_log_inbox_id ON email_log (inbox_id)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_gmail_attachment_inbox_id ON gmail_attachment (inbox_id)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_notification_inbox_id ON notification (inbox_id)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

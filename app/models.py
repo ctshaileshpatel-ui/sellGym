@@ -139,6 +139,8 @@ class Inbox(Base):
     ramp_up_started_at = Column(DateTime, nullable=True, default=None)  # when ramp-up was (last) enabled
     paused = Column(Boolean, default=False, nullable=False)
     ramp_up_paused_at = Column(DateTime, nullable=True, default=None)  # when ramp-up was paused (for freezing warm-up)
+    is_deleted = Column(Boolean, default=False, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True, default=None)
     campaign_inboxes = relationship("CampaignInbox", back_populates="inbox")
     gmail_account = relationship("GmailAccount", back_populates="inbox", uselist=False, cascade="all, delete-orphan")
     gmail_sync_state = relationship("GmailSyncState", uselist=False, cascade="all, delete-orphan")
@@ -320,7 +322,10 @@ class Campaign(Base):
 class CampaignInbox(Base):
     """Many-to-many: campaign can use multiple inboxes. Order = priority when assigning slots."""
     __tablename__ = "campaign_inbox"
-    __table_args__ = (UniqueConstraint("campaign_id", "inbox_id", name="uq_campaign_inbox"),)
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "inbox_id", name="uq_campaign_inbox"),
+        Index("ix_campaign_inbox_inbox_id", "inbox_id"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     campaign_id = Column(Integer, ForeignKey("campaign.id"), nullable=False)
     inbox_id = Column(Integer, ForeignKey("inbox.id"), nullable=False)
@@ -449,6 +454,8 @@ class QueueSlot(Base):
         Index("ix_queue_slot_inbox_date", "inbox_id", "scheduled_date"),
         # Composite: overdue & catch-up scan queries scheduled slots efficiently
         Index("ix_queue_slot_status_scheduled", "status", "scheduled_date"),
+        # Composite: fast bulk deletion of pending scheduled slots for an inbox
+        Index("ix_queue_slot_inbox_status", "inbox_id", "status"),
     )
     id = Column(Integer, primary_key=True, index=True)
     campaign_lead_id = Column(Integer, ForeignKey("campaign_lead.id"), nullable=False)
@@ -480,6 +487,8 @@ class EmailLog(Base):
         Index("ix_email_log_campaign", "campaign_id"),
         # Composite: campaign sent history and per-day analytics
         Index("ix_email_log_campaign_sent_at", "campaign_id", "sent_at"),
+        # Single: fast lookup/nullify/analytics join on inbox_id
+        Index("ix_email_log_inbox_id", "inbox_id"),
     )
     id = Column(Integer, primary_key=True, index=True)
     lead_id = Column(Integer, ForeignKey("lead.id"), nullable=False)
@@ -738,6 +747,7 @@ class GmailAttachment(Base):
             ondelete="CASCADE",
         ),
         Index("ix_gmail_attachment_inbox_message", "inbox_id", "message_id"),
+        Index("ix_gmail_attachment_inbox_id", "inbox_id"),
     )
 
     id = Column(Integer, primary_key=True, index=True)

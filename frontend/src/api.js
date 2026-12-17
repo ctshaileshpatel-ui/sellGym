@@ -50,6 +50,8 @@ export const apiCache = {
     _memCache.set(path, entry);
     return entry.data;
   },
+  /** Update cached response after optimistic mutations. */
+  set: (path, data) => _cacheSet(path, data),
 };
 
 // Import the in-memory token getter

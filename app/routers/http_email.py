@@ -32,7 +32,7 @@ class HttpEmailSendTestRequest(BaseModel):
 
 
 async def _get_http_inbox(db: AsyncSession, inbox_id: int, user: User) -> Inbox:
-    res = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    res = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
     if (inbox.provider or "") != "http_api":
         raise HTTPException(400, f"Inbox provider is '{inbox.provider}', not 'http_api'")

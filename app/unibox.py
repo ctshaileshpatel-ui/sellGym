@@ -2255,7 +2255,7 @@ async def list_unibox_conversations(
         from app.auth import owner_clause
 
         owned_ids = list(
-            (await db.execute(select(Inbox.id).where(owner_clause(Inbox, owner_user))))
+            (await db.execute(select(Inbox.id).where(owner_clause(Inbox, owner_user), Inbox.is_deleted.isnot(True))))
             .scalars()
             .all()
         )
@@ -2460,7 +2460,7 @@ async def get_notification_count(db: AsyncSession, owner_user=None) -> int:
         from app.auth import owner_clause
 
         owned_ids = list(
-            (await db.execute(select(Inbox.id).where(owner_clause(Inbox, owner_user))))
+            (await db.execute(select(Inbox.id).where(owner_clause(Inbox, owner_user), Inbox.is_deleted.isnot(True))))
             .scalars()
             .all()
         )
@@ -3457,7 +3457,7 @@ async def _syncable_inbox_ids() -> list[int]:
     async with AsyncSessionLocal() as db:
         rows = await db.execute(
             select(Inbox.id)
-            .where(Inbox.provider.in_(["gmail", "office365", "smtp"]))
+            .where(Inbox.provider.in_(["gmail", "office365", "smtp"]), Inbox.is_deleted.isnot(True))
             .order_by(Inbox.id)
         )
         return [int(row[0]) for row in rows.all()]
@@ -3478,7 +3478,7 @@ async def _sync_single_inbox_locked(inbox_id: int, reason: str) -> bool:
     hydrate_thread_ids: set[str] = set()
     try:
         async with AsyncSessionLocal() as db:
-            inbox_res = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.provider.in_(["gmail", "office365", "smtp"])))
+            inbox_res = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.provider.in_(["gmail", "office365", "smtp"]), Inbox.is_deleted.isnot(True)))
             inbox = inbox_res.scalar_one_or_none()
             if not inbox:
                 await db.rollback()
@@ -3542,7 +3542,7 @@ async def _backfill_single_inbox_locked(
     touched: set[tuple[int, str]] = set()
     try:
         async with AsyncSessionLocal() as db:
-            inbox_res = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.provider.in_(["gmail", "office365", "smtp"])))
+            inbox_res = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.provider.in_(["gmail", "office365", "smtp"]), Inbox.is_deleted.isnot(True)))
             inbox = inbox_res.scalar_one_or_none()
             if not inbox:
                 await db.rollback()

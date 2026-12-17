@@ -957,6 +957,7 @@ async def _fetch_campaign_scheduling_data(
         .where(
             CampaignInbox.campaign_id == campaign_id,
             Inbox.paused == False,  # noqa: E712
+            Inbox.is_deleted.isnot(True),
         )
         .order_by(CampaignInbox.position, CampaignInbox.inbox_id)
     )

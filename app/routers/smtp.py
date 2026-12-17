@@ -137,7 +137,7 @@ def _to_response(acct: SmtpAccount) -> dict:
 
 
 async def _get_smtp_inbox(db: AsyncSession, inbox_id: int, user: User | None = None) -> Inbox:
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = result.scalar_one_or_none()
     if user is not None:
         inbox = ensure_owner(inbox, user, "Inbox not found")
@@ -157,7 +157,7 @@ async def list_smtp_accounts(
     result = await db.execute(
         select(SmtpAccount, Inbox)
         .join(Inbox, SmtpAccount.inbox_id == Inbox.id)
-        .where(owner_clause(Inbox, user))
+        .where(owner_clause(Inbox, user), Inbox.is_deleted.isnot(True))
         .order_by(SmtpAccount.created_at.desc())
     )
     rows = result.all()

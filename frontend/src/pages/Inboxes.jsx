@@ -761,8 +761,9 @@ export default function Inboxes() {
   const [pausingInbox, setPausingInbox] = useState(null);
   const [pauseAction, setPauseAction] = useState('pause_leads');
 
-  // ---- Detail panel state ----
+  // ---- Detail panel & optimistic delete state ----
   const [selectedInbox, setSelectedInbox] = useState(null);
+  const [deletingIds, setDeletingIds] = useState(() => new Set());
 
   // ---- Token expiry visual indicator (from system health data) ----
   const { rawData } = useSystemHealth();
@@ -1486,39 +1487,44 @@ export default function Inboxes() {
   }, [showEditWarning, showAdd, editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const deleteInbox = async (id, email) => {
-    const ok = await confirm(`Delete inbox "${email}"?`);
+    if (deletingIds.has(id)) return;
+    const ok = await confirm(
+      `Delete inbox "${email}"?\n\nScheduled emails from this inbox will stop immediately, while historical campaign analytics remain intact.`,
+    );
     if (!ok) return;
 
-    const tryDelete = async (reassign = false) => {
-      const url = `/inboxes/${id}` + (reassign ? '?reassign=true' : '');
-      // helper exposes `del` method for DELETE
-      await api.del(url);
-    };
+    const prevSelected = selectedInbox;
+    const prevEditing = editing;
+    setDeletingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
 
     try {
-      await tryDelete();
+      await api.del(`/inboxes/${id}`);
+      // Optimistically remove card and update quota count immediately on 200/202
+      setInboxes((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        apiCache.set('/inboxes', next);
+        return next;
+      });
+      if (prevSelected?.id === id) setSelectedInbox(null);
+      if (prevEditing?.id === id) setEditing(null);
       notify({ type: 'success', message: `Inbox "${email}" deleted` });
+      // Sync fresh server counts quietly in background
       load();
     } catch (e) {
-      const msg = e.message || '';
-      if (msg.includes('assigned to one or more campaigns') || msg.includes('pending queue slots')) {
-        const again = await confirm(
-          'Inbox is currently in use.\n' +
-          'Assigned leads will be reassigned to other inboxes.'
-        );
-        if (again) {
-          try {
-            await tryDelete(true);
-            notify({ type: 'success', message: `Inbox "${email}" paused & deleted` });
-            load();
-            return;
-          } catch (e2) {
-            notify({ type: 'error', message: 'Error deleting inbox after reassign: ' + e2.message });
-            return;
-          }
-        }
-      }
-      notify({ type: 'error', message: 'Error deleting inbox: ' + msg });
+      const msg = e.message || 'Unknown error';
+      setSelectedInbox(prevSelected);
+      setEditing(prevEditing);
+      notify({ type: 'error', message: `Error deleting inbox "${email}": ${msg}` });
+    } finally {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -1630,13 +1636,16 @@ export default function Inboxes() {
       <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
         <div className="flex items-center gap-3">
           <h1 className="text-2xl font-bold">Inboxes</h1>
-          {user && (
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-              {isSuperAdmin
-                ? `${inboxes.length} / Unlimited (Admin)`
-                : `${inboxes.length} / ${user.max_inboxes || 1} inboxes used`}
-            </span>
-          )}
+          {user && (() => {
+            const activeCount = inboxes.filter((item) => !deletingIds.has(item.id)).length;
+            return (
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                {isSuperAdmin
+                  ? `${activeCount} / Unlimited (Admin)`
+                  : `${activeCount} / ${user.max_inboxes || 1} inboxes used`}
+              </span>
+            );
+          })()}
         </div>
         <div className="flex items-center gap-2">
           {!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1)) && (
@@ -1704,6 +1713,7 @@ export default function Inboxes() {
           <div className="flex-1 min-w-0 space-y-2">
             {inboxes.map(inbox => {
               const isSelected = selectedInbox?.id === inbox.id;
+              const isDeleting = deletingIds.has(inbox.id);
               const sentToday = inbox.sent_today || 0;
               const maxToday = inbox.effective_max_per_day || inbox.max_emails_per_day;
               const warmupActive = inbox.ramp_up_enabled && inbox.effective_max_per_day < inbox.max_emails_per_day;
@@ -1711,11 +1721,14 @@ export default function Inboxes() {
               return (
                 <button
                   key={inbox.id}
+                  disabled={isDeleting}
                   onClick={() => { if (isSelected) { tryCloseSidebar(); } else { setSelectedInbox(inbox); } }}
                   className={`w-full text-left rounded-xl border px-5 py-4 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-blue-400 ${
-                    isSelected
-                      ? 'border-blue-400 bg-blue-50 shadow-sm'
-                      : 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-sm'
+                    isDeleting
+                      ? 'border-red-200 bg-red-50/40 opacity-60 pointer-events-none'
+                      : isSelected
+                        ? 'border-blue-400 bg-blue-50 shadow-sm'
+                        : 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-sm'
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-4">
@@ -1744,7 +1757,12 @@ export default function Inboxes() {
                         <span className="font-semibold text-gray-800">{sentToday}</span>
                         <span className="text-gray-400"> / {maxToday} sent</span>
                       </span>
-                      {inbox.paused
+                      {isDeleting ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs bg-red-100 text-red-700 px-2.5 py-0.5 rounded-full font-medium">
+                          <span className="inline-block w-3 h-3 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                          Removing…
+                        </span>
+                      ) : inbox.paused
                         ? <span className="text-xs bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full font-medium">Paused</span>
                         : inbox.health === 'failing'
                           ? <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium" title={inbox.last_send_error || ''}>Failing</span>
@@ -2338,7 +2356,22 @@ export default function Inboxes() {
                         Copy Connect URL
                       </Button>
                     )}
-                    <Button variant="danger" size="sm" className="w-full" onClick={() => deleteInbox(selectedInbox.id, selectedInbox.email)}>Delete inbox</Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      className="w-full"
+                      disabled={deletingIds.has(selectedInbox.id)}
+                      onClick={() => deleteInbox(selectedInbox.id, selectedInbox.email)}
+                    >
+                      {deletingIds.has(selectedInbox.id) ? (
+                        <span className="inline-flex items-center justify-center gap-2">
+                          <span className="inline-block w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          Removing inbox…
+                        </span>
+                      ) : (
+                        'Delete inbox'
+                      )}
+                    </Button>
                   </div>
                 </>
               )}

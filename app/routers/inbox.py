@@ -7,16 +7,17 @@
 import logging
 import os
 import secrets
+import time
 from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, exists, update as sa_update
+from sqlalchemy import delete as sa_delete, select, exists, update as sa_update
 
 from app.auth import ensure_owner, get_current_user, owner_clause
-from app.database import get_db
+from app.database import AsyncSessionLocal, get_db
 from app.models import Inbox, CampaignInbox, QueueSlot, EmailLog, CampaignLead, User
 from app.security import resolve_and_check
 from app.schemas import (
@@ -243,8 +244,12 @@ async def list_inboxes(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    # fetch caller's inboxes
-    result = await db.execute(select(Inbox).where(owner_clause(Inbox, user)).order_by(Inbox.id))
+    # fetch caller's active (non-deleted) inboxes
+    result = await db.execute(
+        select(Inbox)
+        .where(owner_clause(Inbox, user), Inbox.is_deleted.isnot(True))
+        .order_by(Inbox.id)
+    )
     inboxes = result.scalars().all()
 
     # compute how many emails have been sent today per inbox by grouping
@@ -291,22 +296,47 @@ async def create_inbox(
     await enforce_inbox_quota(db, user)
     # Normalise tracking domain: strip scheme, paths, whitespace
     td = _normalise_tracking_domain(data.tracking_domain)
-    inbox = Inbox(
-        owner_id=user.id,
-        email=data.email,
-        display_name=data.display_name,
-        max_emails_per_day=data.max_emails_per_day,
-        wait_minutes_between=data.wait_minutes_between,
-        max_jitter_seconds=data.max_jitter_seconds,
-        provider=data.provider,
-        tracking_domain=td or None,
-        ramp_up_enabled=data.ramp_up_enabled,
-        ramp_up_period_days=data.ramp_up_period_days,
-        ramp_up_start=data.ramp_up_start,
-        ramp_up_step_size=data.ramp_up_step_size,
-        ramp_up_started_at=datetime.utcnow() if data.ramp_up_enabled else None,
-    )
-    db.add(inbox)
+    existing_res = await db.execute(select(Inbox).where(Inbox.email == data.email))
+    existing = existing_res.scalar_one_or_none()
+    if existing is not None:
+        if not getattr(existing, "is_deleted", False):
+            raise HTTPException(409, f"An inbox with email '{data.email}' already exists")
+        if existing.owner_id is not None and existing.owner_id != user.id and not getattr(user, "is_admin", False):
+            raise HTTPException(409, f"An inbox with email '{data.email}' already exists")
+        existing.owner_id = user.id
+        existing.display_name = data.display_name
+        existing.max_emails_per_day = data.max_emails_per_day
+        existing.wait_minutes_between = data.wait_minutes_between
+        existing.max_jitter_seconds = data.max_jitter_seconds
+        existing.provider = data.provider
+        existing.tracking_domain = td or None
+        existing.ramp_up_enabled = data.ramp_up_enabled
+        existing.ramp_up_period_days = data.ramp_up_period_days
+        existing.ramp_up_start = data.ramp_up_start
+        existing.ramp_up_step_size = data.ramp_up_step_size
+        existing.ramp_up_started_at = datetime.utcnow() if data.ramp_up_enabled else None
+        existing.ramp_up_paused_at = None
+        existing.paused = False
+        existing.is_deleted = False
+        existing.deleted_at = None
+        inbox = existing
+    else:
+        inbox = Inbox(
+            owner_id=user.id,
+            email=data.email,
+            display_name=data.display_name,
+            max_emails_per_day=data.max_emails_per_day,
+            wait_minutes_between=data.wait_minutes_between,
+            max_jitter_seconds=data.max_jitter_seconds,
+            provider=data.provider,
+            tracking_domain=td or None,
+            ramp_up_enabled=data.ramp_up_enabled,
+            ramp_up_period_days=data.ramp_up_period_days,
+            ramp_up_start=data.ramp_up_start,
+            ramp_up_step_size=data.ramp_up_step_size,
+            ramp_up_started_at=datetime.utcnow() if data.ramp_up_enabled else None,
+        )
+        db.add(inbox)
     await db.flush()
     await db.refresh(inbox)
     inbox.sent_today = 0
@@ -321,7 +351,7 @@ async def get_inbox(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
 
     # attach today's sent count as above
@@ -356,7 +386,7 @@ async def beacon_pending_registration_count(
     """Count of tracking registrations that would sync to Beacon (development only)."""
     if os.environ.get("QUICKLY_MODE", "development").lower() == "production":
         raise HTTPException(404, "Not found")
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     from app.beacon_sync import collect_inbox_beacon_items
 
@@ -372,7 +402,7 @@ async def update_inbox(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     
     capacity_changed = False
@@ -463,7 +493,7 @@ async def beacon_connect(
     user: User = Depends(get_current_user),
 ):
     """Register this Quickly inbox with a Beacon instance using its setup URL."""
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     try:
         base, setup_token = _parse_beacon_setup_url(body.setup_url)
@@ -484,10 +514,10 @@ async def beacon_connect_from_inbox(
     if inbox_id == body.source_inbox_id:
         raise HTTPException(422, "source_inbox_id must be a different inbox")
 
-    tgt = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    tgt = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(tgt.scalar_one_or_none(), user, "Inbox not found")
 
-    src = await db.execute(select(Inbox).where(Inbox.id == body.source_inbox_id))
+    src = await db.execute(select(Inbox).where(Inbox.id == body.source_inbox_id, Inbox.is_deleted.isnot(True)))
     source = ensure_owner(src.scalar_one_or_none(), user, "Source inbox not found")
     if not getattr(source, "beacon_connected", False):
         raise HTTPException(422, "Source inbox is not connected to Beacon")
@@ -506,7 +536,7 @@ async def beacon_disconnect(
     user: User = Depends(get_current_user),
 ):
     """Clear Beacon configuration for this inbox."""
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     base = (inbox.beacon_base_url or "").strip().rstrip("/")
     setup = inbox.beacon_setup_token
@@ -562,7 +592,7 @@ async def pause_inbox(
     - action='reassign': pause and run a full recalculation so remaining inboxes
       automatically absorb the leads.
     """
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     if inbox.paused:
         raise HTTPException(400, "Inbox is already paused")
@@ -627,7 +657,7 @@ async def unpause_inbox(
     (i.e. leads in campaigns using this inbox that have sending_paused=True)
     and triggers a full queue recalculation so they get new slots.
     """
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
 
     # Un-freeze warm-up: shift start date forward by the pause duration
@@ -680,34 +710,288 @@ async def unpause_inbox(
     return inbox
 
 
+async def _batch_delete_by_id(model, inbox_id: int, batch_size: int = 1000) -> int:
+    """Delete rows in bounded ID chunks so large tables never hold long write locks."""
+    deleted = 0
+    while True:
+        async with AsyncSessionLocal() as session:
+            id_rows = await session.execute(
+                select(model.id).where(model.inbox_id == inbox_id).limit(batch_size)
+            )
+            ids = [r[0] for r in id_rows.all()]
+            if not ids:
+                break
+            await session.execute(sa_delete(model).where(model.id.in_(ids)))
+            await session.commit()
+            deleted += len(ids)
+            if len(ids) < batch_size:
+                break
+    return deleted
+
+
+async def _batch_delete_by_key(model, key_col, inbox_id: int, batch_size: int = 1000) -> int:
+    """Delete composite-PK mirror rows in chunks of 1,000 inside short transactions."""
+    deleted = 0
+    while True:
+        async with AsyncSessionLocal() as session:
+            key_rows = await session.execute(
+                select(key_col).where(model.inbox_id == inbox_id).limit(batch_size)
+            )
+            keys = [r[0] for r in key_rows.all()]
+            if not keys:
+                break
+            await session.execute(
+                sa_delete(model).where(model.inbox_id == inbox_id, key_col.in_(keys))
+            )
+            await session.commit()
+            deleted += len(keys)
+            if len(keys) < batch_size:
+                break
+    return deleted
+
+
+async def _cleanup_deleted_inbox_background(
+    inbox_id: int,
+    inbox_email: str,
+    provider: str,
+    google_tokens: list[str],
+    o365_sub: tuple[str, str] | None,
+    affected_campaign_ids: list[int],
+    request_started_at: float,
+) -> None:
+    """Non-blocking post-response cleanup for a soft-deleted inbox:
+    1. Revoke Google OAuth tokens / Microsoft Graph webhook with short timeouts.
+    2. Clear in-memory cooldowns and any orphaned sync/mirror rows in 1,000-row batches.
+    3. Trigger queue recalculation strictly for affected campaigns.
+    """
+    cleanup_t0 = time.perf_counter()
+
+    # 1. Best-effort external OAuth token revocation (4s timeout, never blocks response)
+    if google_tokens:
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                for tok in google_tokens:
+                    try:
+                        await client.post(
+                            "https://oauth2.googleapis.com/revoke",
+                            params={"token": tok},
+                            headers={"content-type": "application/x-www-form-urlencoded"},
+                        )
+                        break  # Revoking refresh_token invalidates the whole grant
+                    except Exception:
+                        continue
+        except Exception as exc:
+            log.debug("[INBOX-DELETE] Google token revoke skipped inbox_id=%s: %s", inbox_id, exc)
+
+    if o365_sub is not None:
+        sub_id, access_tok = o365_sub
+        if sub_id and access_tok:
+            try:
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    await client.delete(
+                        f"https://graph.microsoft.com/v1.0/subscriptions/{sub_id}",
+                        headers={"Authorization": f"Bearer {access_tok}"},
+                    )
+            except Exception as exc:
+                log.debug("[INBOX-DELETE] O365 webhook cleanup skipped inbox_id=%s: %s", inbox_id, exc)
+
+    # Clear in-memory auth cooldown state cleanly
+    try:
+        from app.jobs import clear_inbox_auth_failure
+
+        clear_inbox_auth_failure(inbox_id)
+    except Exception:
+        pass
+
+    # 2. Batched cleanup of non-analytical sync mirrors & leftovers (preserves EmailLog analytics)
+    try:
+        from app.models import (
+            GmailAttachment,
+            GmailMessage,
+            GmailSyncState,
+            GmailThread,
+            Office365GraphSubscription,
+            Office365Message,
+            Office365SyncState,
+            Office365Thread,
+            SmtpMessage,
+            SmtpSyncState,
+            SmtpThread,
+        )
+
+        # Delete children before parents to avoid FK conflicts
+        await _batch_delete_by_id(GmailAttachment, inbox_id)
+        await _batch_delete_by_key(GmailMessage, GmailMessage.message_id, inbox_id)
+        await _batch_delete_by_key(GmailThread, GmailThread.thread_id, inbox_id)
+        await _batch_delete_by_id(GmailSyncState, inbox_id)
+
+        await _batch_delete_by_key(Office365Message, Office365Message.message_id, inbox_id)
+        await _batch_delete_by_key(Office365Thread, Office365Thread.conversation_id, inbox_id)
+        await _batch_delete_by_id(Office365GraphSubscription, inbox_id)
+        await _batch_delete_by_id(Office365SyncState, inbox_id)
+
+        await _batch_delete_by_key(SmtpMessage, SmtpMessage.message_id, inbox_id)
+        await _batch_delete_by_key(SmtpThread, SmtpThread.thread_key, inbox_id)
+        await _batch_delete_by_id(SmtpSyncState, inbox_id)
+
+        await _batch_delete_by_id(QueueSlot, inbox_id)
+    except Exception:
+        log.exception("[INBOX-DELETE] background batched cleanup failed inbox_id=%s", inbox_id)
+
+    # 3. Trigger scoped queue recalculation ONLY for affected campaigns
+    if affected_campaign_ids:
+        try:
+            from app.routers.schedule import enqueue_campaigns_recalculate
+
+            await enqueue_campaigns_recalculate(affected_campaign_ids, None)
+        except Exception:
+            log.exception(
+                "[INBOX-DELETE] scoped recalc enqueue failed inbox_id=%s campaigns=%s",
+                inbox_id,
+                affected_campaign_ids,
+            )
+
+    cleanup_ms = (time.perf_counter() - cleanup_t0) * 1000.0
+    total_ms = (time.perf_counter() - request_started_at) * 1000.0
+    log.info(
+        "[INBOX-DELETE] background cleanup complete inbox_id=%s email=%s provider=%s cleanup_ms=%.1f total_ms=%.1f affected_campaigns=%d",
+        inbox_id,
+        inbox_email,
+        provider,
+        cleanup_ms,
+        total_ms,
+        len(affected_campaign_ids),
+    )
+
+
 @router.delete("/{inbox_id}")
 async def delete_inbox(
     inbox_id: int,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    from app.models import GmailAttachment
+    """Fast-path soft-delete for an inbox:
+    - Marks inbox soft-deleted/paused & disables credentials immediately so sending stops
+      and the user's max_inboxes quota slot frees right away (<200ms DB work).
+    - Bulk-removes pending scheduled queue slots in a single SQL query while preserving
+      EmailLog opens/clicks/replies for historical campaign analytics.
+    - Offloads OAuth revocation, batched mirror cleanup, and scoped campaign recalc to BackgroundTasks.
+    """
+    from app.billing import count_user_inboxes
+    from app.models import (
+        GmailAccount,
+        HttpEmailAccount,
+        Office365Account,
+        Office365GraphSubscription,
+        SmtpAccount,
+    )
 
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    t0 = time.perf_counter()
+
+    result = await db.execute(
+        select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True))
+    )
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
-    # Remove scheduled queue slots, attachments, and campaign assignments referencing this inbox
-    await db.execute(
-        QueueSlot.__table__.delete().where(QueueSlot.inbox_id == inbox_id)
+
+    inbox_email = inbox.email
+    provider = inbox.provider or ""
+
+    # Capture external revocation tokens before wiping credential rows
+    google_tokens: list[str] = []
+    o365_sub: tuple[str, str] | None = None
+    if provider == "gmail":
+        ga = (
+            await db.execute(select(GmailAccount).where(GmailAccount.inbox_id == inbox_id))
+        ).scalar_one_or_none()
+        if ga is not None:
+            google_tokens = [t for t in (ga.refresh_token, ga.access_token) if t]
+    elif provider == "office365":
+        oa = (
+            await db.execute(
+                select(Office365Account).where(Office365Account.inbox_id == inbox_id)
+            )
+        ).scalar_one_or_none()
+        sub = (
+            await db.execute(
+                select(Office365GraphSubscription).where(
+                    Office365GraphSubscription.inbox_id == inbox_id
+                )
+            )
+        ).scalar_one_or_none()
+        if sub is not None and oa is not None and sub.subscription_id and oa.access_token:
+            o365_sub = (sub.subscription_id, oa.access_token)
+
+    # Identify affected campaigns before detaching so recalc only touches them
+    ci_rows = await db.execute(
+        select(CampaignInbox.campaign_id).where(CampaignInbox.inbox_id == inbox_id)
     )
-    await db.execute(
-        GmailAttachment.__table__.delete().where(GmailAttachment.inbox_id == inbox_id)
+    slot_rows = await db.execute(
+        select(CampaignLead.campaign_id)
+        .join(QueueSlot, QueueSlot.campaign_lead_id == CampaignLead.id)
+        .where(QueueSlot.inbox_id == inbox_id, QueueSlot.status == "scheduled")
+        .distinct()
     )
-    await db.execute(
-        CampaignInbox.__table__.delete().where(CampaignInbox.inbox_id == inbox_id)
+    affected_campaign_ids = sorted(
+        {int(r[0]) for r in ci_rows.all()} | {int(r[0]) for r in slot_rows.all()}
     )
-    # Nullify inbox_id on email logs (preserve logs, break FK constraint)
+
+    # Fast single-tx DB state transition (zero ORM cascading loads)
+    inbox.is_deleted = True
+    inbox.deleted_at = utcnow()
+    inbox.paused = True
+    inbox.connect_token = None
+    inbox.connect_token_expires_at = None
+
+    # Disable/wipe active credentials immediately so worker/sync never use them again
+    await db.execute(sa_delete(GmailAccount).where(GmailAccount.inbox_id == inbox_id))
+    await db.execute(sa_delete(Office365Account).where(Office365Account.inbox_id == inbox_id))
+    await db.execute(sa_delete(SmtpAccount).where(SmtpAccount.inbox_id == inbox_id))
+    await db.execute(sa_delete(HttpEmailAccount).where(HttpEmailAccount.inbox_id == inbox_id))
+
+    # Single bulk SQL delete of unsent scheduled queue slots
     await db.execute(
-        EmailLog.__table__.update().where(EmailLog.inbox_id == inbox_id).values(inbox_id=None)
+        sa_delete(QueueSlot).where(
+            QueueSlot.inbox_id == inbox_id,
+            QueueSlot.status == "scheduled",
+        )
     )
-    await db.delete(inbox)
-    await db.flush()
-    log.info("delete_inbox: deleted inbox %s (%s)", inbox_id, inbox.email)
-    return {"ok": True}
+    # Detach from campaign assignments cleanly (index-backed by ix_campaign_inbox_inbox_id)
+    await db.execute(sa_delete(CampaignInbox).where(CampaignInbox.inbox_id == inbox_id))
+
+    # Preserve EmailLog, EmailOpen, EmailClick, LeadReply untouched for analytics accuracy
+    await db.commit()
+    db_ms = (time.perf_counter() - t0) * 1000.0
+
+    used_inboxes = await count_user_inboxes(db, user)
+
+    background_tasks.add_task(
+        _cleanup_deleted_inbox_background,
+        inbox_id=inbox_id,
+        inbox_email=inbox_email,
+        provider=provider,
+        google_tokens=google_tokens,
+        o365_sub=o365_sub,
+        affected_campaign_ids=affected_campaign_ids,
+        request_started_at=t0,
+    )
+
+    total_ms = (time.perf_counter() - t0) * 1000.0
+    log.info(
+        "[INBOX-DELETE] inbox_id=%s email=%s db_ms=%.1f total_ms=%.1f affected_campaigns=%d used_inboxes=%d",
+        inbox_id,
+        inbox_email,
+        db_ms,
+        total_ms,
+        len(affected_campaign_ids),
+        used_inboxes,
+    )
+    return {
+        "ok": True,
+        "inbox_id": inbox_id,
+        "used_inboxes": used_inboxes,
+        "affected_campaigns": len(affected_campaign_ids),
+    }
 
 
 @router.post("/{inbox_id}/generate-connect-url", response_model=ConnectUrlResponse)
@@ -722,7 +1006,7 @@ async def generate_connect_url(
     opened in any browser (including one where the user is *not* logged into Quickly)
     to kick off the OAuth consent flow for the inbox's configured provider.
     """
-    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
+    result = await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.is_deleted.isnot(True)))
     inbox = ensure_owner(result.scalar_one_or_none(), user, "Inbox not found")
     if inbox.provider not in ("gmail", "office365"):
         raise HTTPException(400, f"Cannot generate connect URL for provider '{inbox.provider}'")

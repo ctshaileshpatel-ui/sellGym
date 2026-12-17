@@ -287,18 +287,24 @@ async def get_system_health(
     gmail_sync_cfg = await get_gmail_sync_config(db)
     test_mode_val = await get_test_mode(db)
     gmail_rows = await db.execute(
-        select(GmailAccount, Inbox).join(Inbox, GmailAccount.inbox_id == Inbox.id).order_by(GmailAccount.created_at.desc())
+        select(GmailAccount, Inbox)
+        .join(Inbox, GmailAccount.inbox_id == Inbox.id)
+        .where(Inbox.is_deleted.isnot(True))
+        .order_by(GmailAccount.created_at.desc())
     )
     o365_rows = await db.execute(
-        select(Office365Account, Inbox).join(Inbox, Office365Account.inbox_id == Inbox.id).order_by(Office365Account.created_at.desc())
+        select(Office365Account, Inbox)
+        .join(Inbox, Office365Account.inbox_id == Inbox.id)
+        .where(Inbox.is_deleted.isnot(True))
+        .order_by(Office365Account.created_at.desc())
     )
     smtp_rows = await db.execute(
         select(SmtpAccount, Inbox)
         .join(Inbox, SmtpAccount.inbox_id == Inbox.id)
-        .where(Inbox.provider == "smtp")
+        .where(Inbox.provider == "smtp", Inbox.is_deleted.isnot(True))
         .order_by(SmtpAccount.created_at.desc())
     )
-    inbox_rows = await db.execute(select(Inbox).order_by(Inbox.id))
+    inbox_rows = await db.execute(select(Inbox).where(Inbox.is_deleted.isnot(True)).order_by(Inbox.id))
     ai_settings_rows = await db.execute(select(AppSetting).where(AppSetting.key.like("ai_%")))
 
     google_client_id, google_client_secret = google_creds

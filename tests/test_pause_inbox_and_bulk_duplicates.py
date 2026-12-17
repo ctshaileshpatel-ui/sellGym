@@ -325,25 +325,63 @@ async def test_unpause_inbox_not_found_raises(session):
 
 @pytest.mark.asyncio
 async def test_delete_inbox_simple(session):
-    """Deleting a standalone inbox should succeed."""
+    """Fast-path soft-delete marks inbox deleted+paused and frees quota cleanly."""
+    from app.models import User
+
+    user = User(email="del-owner@test.com", password_hash="x", max_inboxes=1)
+    session.add(user)
+    await session.flush()
+
     inbox = await make_inbox(session, email="delete-simple@test.com")
-    res = await inbox_router.delete_inbox(inbox.id, db=session)
-    assert res == {"ok": True}
-    result = await session.execute(select(Inbox).where(Inbox.id == inbox.id))
-    assert result.scalar_one_or_none() is None
+    inbox.owner_id = user.id
+    await session.flush()
+
+    bg = BackgroundTasks()
+    res = await inbox_router.delete_inbox(inbox.id, background_tasks=bg, db=session, user=user)
+    assert res["ok"] is True
+    assert res["used_inboxes"] == 0
+    await session.refresh(inbox)
+    assert inbox.is_deleted is True
+    assert inbox.paused is True
+    assert len(bg.tasks) == 1
 
 
 @pytest.mark.asyncio
-async def test_delete_inbox_in_use_raises_400(session):
-    """Inbox linked to a campaign or carrying slots cannot be deleted;
-    caller must manually remove it from campaigns first."""
-    inbox_a = await make_inbox(session, email="del-a@test.com")
-    campaign = await make_campaign(session)
-    await make_campaign_inbox(session, campaign.id, inbox_a.id)
+async def test_delete_inbox_preserves_logs_and_clears_scheduled_slots(session):
+    """Deleting an in-use inbox detaches it, removes scheduled slots, and preserves historical EmailLog rows."""
+    from app.models import EmailLog, User
 
-    with pytest.raises(HTTPException) as exc_info:
-        await inbox_router.delete_inbox(inbox_a.id, db=session)
-    assert exc_info.value.status_code == 400
+    user = User(email="del-hist@test.com", password_hash="x", max_inboxes=5)
+    session.add(user)
+    await session.flush()
+
+    inbox_a = await make_inbox(session, email="del-a@test.com")
+    inbox_a.owner_id = user.id
+    campaign = await make_campaign(session)
+    campaign.owner_id = user.id
+    lead = await make_lead(session, email="hist-lead@test.com")
+    await make_campaign_inbox(session, campaign.id, inbox_a.id)
+    cl = await make_campaign_lead(session, campaign.id, lead.id)
+    await make_queue_slot(session, cl.id, inbox_a.id, scheduled_date=_future_slot_date(), position_in_day=1)
+
+    hist_log = EmailLog(lead_id=lead.id, campaign_id=campaign.id, inbox_id=inbox_a.id, sequence_index=0, subject="Hi")
+    session.add(hist_log)
+    await session.flush()
+
+    bg = BackgroundTasks()
+    res = await inbox_router.delete_inbox(inbox_a.id, background_tasks=bg, db=session, user=user)
+    assert res["ok"] is True
+    assert res["affected_campaigns"] == 1
+
+    # Scheduled slot and campaign link removed immediately
+    remaining_slots = (await session.execute(select(QueueSlot).where(QueueSlot.inbox_id == inbox_a.id))).scalars().all()
+    remaining_links = (await session.execute(select(CampaignInbox).where(CampaignInbox.inbox_id == inbox_a.id))).scalars().all()
+    assert remaining_slots == []
+    assert remaining_links == []
+
+    # Historical EmailLog remains linked to inbox_a for analytics
+    kept_log = (await session.execute(select(EmailLog).where(EmailLog.id == hist_log.id))).scalar_one()
+    assert kept_log.inbox_id == inbox_a.id
 
 
 

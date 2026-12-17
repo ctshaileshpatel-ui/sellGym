@@ -370,11 +370,19 @@ async def google_callback(
 
         owner_user = await db.get(User, int(owner_id))
         if owner_user is not None:
-            await enforce_inbox_quota(db, owner_user, allow_existing=bool(inbox))
+            await enforce_inbox_quota(
+                db,
+                owner_user,
+                allow_existing=bool(inbox and not getattr(inbox, "is_deleted", False)),
+            )
 
     if inbox:
-        # Update existing inbox to gmail provider
+        # Update existing (or reactivate previously soft-deleted) inbox to gmail provider
         inbox.provider = "gmail"
+        if getattr(inbox, "is_deleted", False):
+            inbox.is_deleted = False
+            inbox.deleted_at = None
+            inbox.paused = False
         if display_name:
             inbox.display_name = display_name
         # Update or create GmailAccount
