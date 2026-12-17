@@ -8,6 +8,14 @@ import { FileUploadArea } from '../components/ui/FileUploadArea';
 import { Card } from '../components/ui/Card';
 import EmailContent from '../components/EmailContent';
 import DatePicker from '../components/ui/DatePicker';
+import {
+  DayOfWeekSelector,
+  SelectableRadioCard,
+  SettingsBadge,
+  SettingsCard,
+  StickySaveBar,
+  SwitchRow,
+} from '../components/ui/SettingsPrimitives';
 import { useConfirm } from '../context/ConfirmContext';
 import { useAppMode } from '../context/AppModeContext';
 import {
@@ -2180,82 +2188,199 @@ function SentEmailsPanel({ campaignId, filter, onFilterChange }) {
 }
 
 // ─── Settings Tab ─────────────────────────────────────────────────────────────
+function _campaignToForm(campaign) {
+  return {
+    name: campaign.name || '',
+    inbox_ids: [...(campaign.inbox_ids || [])],
+    sending_days: [...(campaign.sending_days || [0, 1, 2, 3, 4])].sort((a, b) => a - b),
+    sending_hours_start: campaign.sending_hours_start || '09:00',
+    sending_hours_end: campaign.sending_hours_end || '17:00',
+    stop_on_reply: Boolean(campaign.stop_on_reply ?? true),
+    track_opens: Boolean(campaign.track_opens ?? false),
+    track_clicks: Boolean(campaign.track_clicks ?? false),
+    add_unsubscribe_header: Boolean(campaign.add_unsubscribe_header ?? true),
+    add_one_click_unsubscribe: Boolean(campaign.add_one_click_unsubscribe ?? true),
+    send_first_as_text: Boolean(campaign.send_first_as_text ?? false),
+    send_all_as_text: Boolean(campaign.send_all_as_text ?? false),
+    match_lead_provider: Boolean(campaign.match_lead_provider ?? true),
+    custom_sequence_mode: campaign.custom_sequence_mode ?? 'wait_for_all',
+    paused: Boolean(campaign.paused ?? false),
+    timezone: campaign.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+}
+
+function _formatWindowDuration(startStr, endStr) {
+  if (!startStr || !endStr || !startStr.includes(':') || !endStr.includes(':')) return null;
+  const [sh, sm] = startStr.split(':').map(Number);
+  const [eh, em] = endStr.split(':').map(Number);
+  if ([sh, sm, eh, em].some(Number.isNaN)) return null;
+  const startMin = sh * 60 + sm;
+  const endMin = eh * 60 + em;
+  const diff = endMin - startMin;
+  if (diff <= 0) return null;
+  const h = Math.floor(diff / 60);
+  const m = diff % 60;
+  return `${h}h ${m}m daily sending window`;
+}
+
+function _normalizeTzDisplay(tz) {
+  if (!tz) return '';
+  return (tz === 'Asia/Calcutta' ? 'Asia/Kolkata' : tz.replace('Asia/Calcutta', 'Asia/Kolkata')).replace(/_/g, ' ');
+}
+
+const PROVIDER_META = {
+  gmail: { label: 'Gmail', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  office365: { label: 'Outlook 365', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+  smtp: { label: 'SMTP', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  http_api: { label: 'HTTP API', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+};
+
+const CAMPAIGN_SECTIONS = [
+  { id: 'campaign-settings-general', label: 'General & Mode' },
+  { id: 'campaign-settings-inboxes', label: 'Sending Inboxes' },
+  { id: 'campaign-settings-schedule', label: 'Schedule & Timezone' },
+  { id: 'campaign-settings-deliverability', label: 'Deliverability' },
+  { id: 'campaign-settings-status', label: 'Automation & Status' },
+  { id: 'campaign-settings-danger', label: 'Danger Zone' },
+];
+
 function SettingsTab({ campaign, inboxes, onSave, campaignId }) {
   const confirm = useConfirm();
-  const notify  = useNotify();
-  const [form, setForm] = useState({
-    name:                  campaign.name,
-    inbox_ids:             campaign.inbox_ids         || [],
-    sending_days:          campaign.sending_days      || [0,1,2,3,4],
-    sending_hours_start:   campaign.sending_hours_start || '09:00',
-    sending_hours_end:     campaign.sending_hours_end   || '17:00',
-    stop_on_reply:         campaign.stop_on_reply,
-    track_opens:           campaign.track_opens           ?? false,
-    track_clicks:          campaign.track_clicks          ?? false,
-    add_unsubscribe_header:campaign.add_unsubscribe_header ?? true,
-    add_one_click_unsubscribe: campaign.add_one_click_unsubscribe ?? true,
-    send_first_as_text:    campaign.send_first_as_text    ?? false,
-    send_all_as_text:      campaign.send_all_as_text      ?? false,
-    match_lead_provider:   campaign.match_lead_provider   ?? true,
-    custom_sequence_mode:  campaign.custom_sequence_mode  ?? 'wait_for_all',
-    paused:                campaign.paused               ?? false,
-    timezone:              campaign.timezone              ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
-  const [msg,    setMsg]    = useState(null);
+  const notify = useNotify();
+  const savedSnapshot = useMemo(() => _campaignToForm(campaign), [campaign]);
+  const [form, setForm] = useState(savedSnapshot);
+  const [msg, setMsg] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [tzSearch, setTzSearch] = useState(null); // null = not focused
+  const [tzSearch, setTzSearch] = useState(null);
+  const [inboxQuery, setInboxQuery] = useState('');
+  const [activeSection, setActiveSection] = useState(CAMPAIGN_SECTIONS[0].id);
 
-  // pre-compute timezone list once
+  // Sync local form cleanly when remote campaign updates
+  useEffect(() => {
+    setForm(savedSnapshot);
+  }, [savedSnapshot]);
+
+  const isDirty = useMemo(() => {
+    const norm = (f) =>
+      JSON.stringify({
+        ...f,
+        inbox_ids: [...(f.inbox_ids || [])].sort((a, b) => a - b),
+        sending_days: [...(f.sending_days || [])].sort((a, b) => a - b),
+      });
+    return norm(form) !== norm(savedSnapshot);
+  }, [form, savedSnapshot]);
+
   const tzList = useMemo(() => {
-    return Intl.supportedValuesOf('timeZone').map(tz => {
+    return Intl.supportedValuesOf('timeZone').map((tz) => {
       let offsetLabel = '';
       try {
         const parts = new Intl.DateTimeFormat('en', {
-          timeZone: tz, timeZoneName: 'shortOffset',
+          timeZone: tz,
+          timeZoneName: 'shortOffset',
         }).formatToParts(new Date());
-        const off = parts.find(p => p.type === 'timeZoneName');
+        const off = parts.find((p) => p.type === 'timeZoneName');
         if (off) offsetLabel = ` (${off.value})`;
       } catch (_) {}
-      return { value: tz, label: `${tz.replace(/_/g, ' ')}${offsetLabel}` };
+      const normalized = _normalizeTzDisplay(tz);
+      return {
+        value: tz,
+        display: normalized,
+        label: `${normalized}${offsetLabel}`,
+        searchText: `${tz} ${normalized} ${offsetLabel}`.toLowerCase(),
+      };
     });
   }, []);
 
   const filteredTz = tzSearch
-    ? tzList.filter(t => t.label.toLowerCase().includes(tzSearch.toLowerCase()))
+    ? tzList.filter((t) => t.searchText.includes(tzSearch.toLowerCase()))
     : tzList;
 
-  const toggleDay   = d  => setForm(f => { const s=new Set(f.sending_days); s.has(d)?s.delete(d):s.add(d); return {...f, sending_days:[...s].sort()}; });
-  const toggleInbox = id => setForm(f => { const s=new Set(f.inbox_ids);   s.has(id)?s.delete(id):s.add(id); return {...f, inbox_ids:[...s]}; });
+  const localTimePreview = useMemo(() => {
+    if (!form.timezone) return '';
+    try {
+      const resolved = form.timezone === 'Asia/Calcutta' ? 'Asia/Kolkata' : form.timezone;
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: resolved,
+        weekday: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }).format(new Date());
+    } catch (_) {
+      return '';
+    }
+  }, [form.timezone]);
 
-  const submit = async e => {
-    e.preventDefault();
-    if (!form.name.trim())          { setMsg({type:'error',text:'Name is required'});           return; }
-    if (!form.inbox_ids.length)     { setMsg({type:'error',text:'Select at least one inbox'});  return; }
+  const windowDurationLabel = useMemo(
+    () => _formatWindowDuration(form.sending_hours_start, form.sending_hours_end),
+    [form.sending_hours_start, form.sending_hours_end]
+  );
+
+  const filteredInboxes = useMemo(() => {
+    const q = inboxQuery.trim().toLowerCase();
+    if (!q) return inboxes;
+    return inboxes.filter(
+      (i) =>
+        (i.email || '').toLowerCase().includes(q) ||
+        (i.display_name || '').toLowerCase().includes(q) ||
+        (i.provider || '').toLowerCase().includes(q)
+    );
+  }, [inboxes, inboxQuery]);
+
+  const toggleInbox = (id) =>
+    setForm((f) => {
+      const s = new Set(f.inbox_ids);
+      s.has(id) ? s.delete(id) : s.add(id);
+      return { ...f, inbox_ids: [...s] };
+    });
+
+  const handleDiscard = () => {
+    setForm(savedSnapshot);
+    setMsg(null);
+  };
+
+  const handleSave = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!form.name.trim()) {
+      setMsg({ type: 'error', text: 'Campaign name is required.' });
+      document.getElementById('campaign-settings-general')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (!form.inbox_ids.length) {
+      setMsg({ type: 'error', text: 'Select at least one sending inbox.' });
+      document.getElementById('campaign-settings-inboxes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     setSaving(true);
+    setMsg(null);
     try {
       await api.patch(`/campaigns/${campaignId}`, form);
-      // If the timezone was changed, trigger a queue recalculation automatically.
       const tzChanged = form.timezone !== (campaign.timezone ?? '');
       if (tzChanged) {
         try {
           await api.post(`/campaigns/${campaignId}/recalculate-queue`);
+          notify({ type: 'success', message: 'Settings saved and queue recalculated for new timezone.' });
           setMsg({ type: 'success', text: 'Settings saved · Queue recalculated for new timezone' });
         } catch (_) {
+          notify({ type: 'success', message: 'Settings saved (queue recalculation needs manual refresh).' });
           setMsg({ type: 'success', text: 'Settings saved (queue recalculation failed — run it manually if needed)' });
         }
       } else {
+        notify({ type: 'success', message: 'Campaign settings saved' });
         setMsg({ type: 'success', text: 'Settings saved' });
       }
       onSave();
-    } catch (e) {
-      setMsg({ type: 'error', text: e.message });
+    } catch (err) {
+      const errMsg = err.message || 'Failed to save campaign settings';
+      setMsg({ type: 'error', text: errMsg });
+      notify({ type: 'error', message: errMsg });
     } finally {
       setSaving(false);
     }
   };
 
   const deleteCampaign = async () => {
-    if (!await confirm('Delete this campaign? This cannot be undone.')) return;
+    if (!(await confirm('Delete this campaign? This cannot be undone.'))) return;
     try {
       await api.del(`/campaigns/${campaignId}`);
       window.location.href = '/campaigns';
@@ -2264,206 +2389,519 @@ function SettingsTab({ campaign, inboxes, onSave, campaignId }) {
     }
   };
 
-  const TOGGLE_OPTIONS = [
-    { key: 'stop_on_reply',            label: 'Stop sequence on reply' },
-    { key: 'paused',                   label: 'Pause this campaign' },
-    { key: 'track_opens',              label: 'Track email opens' },
-    { key: 'track_clicks',             label: 'Track link clicks' },
-    { key: 'add_unsubscribe_header',   label: 'Add List-Unsubscribe header (recommended)' },
-    { key: 'add_one_click_unsubscribe', label: 'Include one-click unsubscribe (List-Unsubscribe-Post)', disabled: !form.add_unsubscribe_header },
-    { key: 'send_first_as_text',       label: 'Send first email as plain text', disabled: form.send_all_as_text },
-    { key: 'send_all_as_text',         label: 'Send all emails as plain text' },
-    { key: 'match_lead_provider',      label: 'Match lead provider — send from Google inboxes to Google leads, Office 365 to Office 365 (falls back to any inbox if none match)' },
-  ];
+  const scrollToSection = (sectionId) => {
+    setActiveSection(sectionId);
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
-    <div className="max-w-2xl space-y-8">
-      <form onSubmit={submit} className="bg-white rounded-lg border border-gray-200 p-6 space-y-5">
-        <h2 className="text-lg font-semibold text-gray-800">Campaign settings</h2>
-        {msg && (
-          <div className={`rounded-lg px-3 py-2 text-sm ${msg.type==='error'?'bg-red-50 text-red-700':'bg-green-50 text-green-700'}`}>
-            {msg.text}
-          </div>
-        )}
+    <div className="max-w-5xl mx-auto pb-16">
+      {/* Mobile/Tablet horizontal section nav */}
+      <nav
+        aria-label="Campaign settings sections"
+        className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-3 mb-5 border-b border-slate-200"
+      >
+        {CAMPAIGN_SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => scrollToSection(s.id)}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+              activeSection === s.id
+                ? 'bg-[#062056] text-white'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </nav>
 
-        {/* Name */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
-          <input
-            required
-            className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
-            value={form.name}
-            onChange={e => setForm(f=>({...f, name: e.target.value}))}
-          />
-        </div>
-
-        {/* Custom sequence mode */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">Custom sequence mode</label>
-          <div className="space-y-2">
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="custom_sequence_mode"
-                className="mt-0.5"
-                checked={form.custom_sequence_mode === 'wait_for_all'}
-                onChange={() => setForm(f => ({ ...f, custom_sequence_mode: 'wait_for_all' }))}
-              />
-              <div>
-                <span className="text-sm text-gray-700 font-medium">Wait for all emails</span>
-                <p className="text-xs text-gray-400">Don't start sending until every custom email is written for each lead.</p>
-              </div>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="custom_sequence_mode"
-                className="mt-0.5"
-                checked={form.custom_sequence_mode === 'asap'}
-                onChange={() => setForm(f => ({ ...f, custom_sequence_mode: 'asap' }))}
-              />
-              <div>
-                <span className="text-sm text-gray-700 font-medium">Send ASAP</span>
-                <p className="text-xs text-gray-400">Start sending each custom email as soon as it's written — no need to wait for all.</p>
-              </div>
-            </label>
-          </div>
-        </div>
-
-        {/* Inboxes */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Sending inboxes *</label>
-          <div className="border rounded-lg p-3 max-h-48 overflow-y-auto space-y-1.5">
-            {inboxes.length === 0 && <p className="text-sm text-gray-400">No inboxes configured.</p>}
-            {inboxes.map(i => (
-              <label key={i.id} className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={form.inbox_ids.includes(i.id)} onChange={()=>toggleInbox(i.id)} />
-                <span className="text-sm">{i.email}</span>
-              </label>
+      <div className="flex flex-col lg:flex-row gap-8 items-start">
+        {/* Sticky desktop section anchor menu */}
+        <aside className="hidden lg:block w-52 shrink-0 sticky top-4" aria-label="Campaign settings navigation">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-3 mb-2">
+            Configuration
+          </p>
+          <nav className="space-y-1">
+            {CAMPAIGN_SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => scrollToSection(s.id)}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  activeSection === s.id
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-semibold'
+                    : s.id === 'campaign-settings-danger'
+                      ? 'text-rose-600 hover:bg-rose-50'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-[#062056]'
+                }`}
+              >
+                {s.label}
+              </button>
             ))}
-          </div>
-        </div>
+          </nav>
+        </aside>
 
-        {/* Sending days */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Sending days</label>
-          <div className="flex flex-wrap gap-3">
-            {[0,1,2,3,4,5,6].map(d => (
-              <label key={d} className="flex items-center gap-1.5 cursor-pointer text-sm">
-                <input type="checkbox" checked={form.sending_days.includes(d)} onChange={()=>toggleDay(d)} />
-                {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][d]}
-              </label>
-            ))}
-          </div>
-        </div>
-
-        {/* Hours */}
-        <div className="grid grid-cols-2 gap-4">
-          {[
-            { key: 'sending_hours_start', label: 'Window start' },
-            { key: 'sending_hours_end',   label: 'Window end' },
-          ].map(({key, label}) => (
-            <div key={key}>
-              <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
-              <input
-                type="time"
-                className="w-full border rounded-lg px-3 py-2 text-sm"
-                value={form[key]}
-                onChange={e => setForm(f=>({...f, [key]: e.target.value}))}
-              />
+        {/* Main Settings Cards Column */}
+        <form onSubmit={handleSave} className="flex-1 min-w-0 w-full space-y-6">
+          {msg && (
+            <div
+              role="alert"
+              className={`rounded-xl px-4 py-3 text-sm font-medium border flex items-center justify-between gap-2 ${
+                msg.type === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-700'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
+              <span>{msg.text}</span>
+              <button
+                type="button"
+                onClick={() => setMsg(null)}
+                className="text-xs opacity-70 hover:opacity-100"
+                aria-label="Dismiss message"
+              >
+                ✕
+              </button>
             </div>
-          ))}
-        </div>
+          )}
 
-        {/* Timezone */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Timezone</label>
-          <div className="relative">
-            <input
-              type="text"
-              className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
-              placeholder="Search timezones…"
-              value={tzSearch !== null ? tzSearch : (form.timezone || '')}
-              onChange={e => setTzSearch(e.target.value)}
-              onFocus={() => setTzSearch(form.timezone || '')}
-              onBlur={() => setTimeout(() => setTzSearch(null), 200)}
-            />
-            {tzSearch !== null && filteredTz.length > 0 && (
-              <div className="absolute z-20 w-full top-full mt-1 border rounded-lg max-h-48 overflow-y-auto bg-white dark:bg-gray-900 shadow-lg">
-                {filteredTz.slice(0, 100).map(t => (
+          {/* 1. General & Sequence Mode */}
+          <SettingsCard
+            id="campaign-settings-general"
+            title="General & Sequence Mode"
+            description="Name your campaign and choose how custom per-lead emails enter the sending queue."
+          >
+            <div>
+              <label htmlFor="campaign-name-input" className="block text-sm font-medium text-slate-700 mb-1.5">
+                Campaign name <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="campaign-name-input"
+                required
+                className={`w-full rounded-lg border px-3.5 py-2.5 text-sm bg-white transition-colors focus:outline-none focus:ring-2 ${
+                  !form.name.trim()
+                    ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-200'
+                    : 'border-slate-300 focus:border-emerald-500 focus:ring-emerald-200'
+                }`}
+                placeholder="e.g. Q1 SaaS Founders Outbound"
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              />
+              {!form.name.trim() && (
+                <p className="text-xs text-rose-600 mt-1">Please enter a campaign name before saving.</p>
+              )}
+            </div>
+
+            <div className="pt-1">
+              <p className="block text-sm font-medium text-slate-700 mb-2">Custom sequence mode</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Custom sequence mode">
+                <SelectableRadioCard
+                  selected={form.custom_sequence_mode === 'wait_for_all'}
+                  onSelect={() => setForm((f) => ({ ...f, custom_sequence_mode: 'wait_for_all' }))}
+                  title="Wait for all emails"
+                  badge={<SettingsBadge tone="slate">Safer batching</SettingsBadge>}
+                  description="Don't start sending until every custom email step is written for each lead."
+                  icon={
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                  }
+                />
+                <SelectableRadioCard
+                  selected={form.custom_sequence_mode === 'asap'}
+                  onSelect={() => setForm((f) => ({ ...f, custom_sequence_mode: 'asap' }))}
+                  title="Send ASAP"
+                  badge={<SettingsBadge tone="emerald">Fastest</SettingsBadge>}
+                  description="Start sending each custom email immediately once it is written — no waiting."
+                  icon={
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                    </svg>
+                  }
+                />
+              </div>
+            </div>
+          </SettingsCard>
+
+          {/* 2. Sending Inboxes */}
+          <SettingsCard
+            id="campaign-settings-inboxes"
+            title="Sending Inboxes"
+            description="Select which connected inboxes rotate outbound messages for this campaign."
+            badge={
+              <SettingsBadge tone={form.inbox_ids.length > 0 ? 'emerald' : 'rose'}>
+                {form.inbox_ids.length} selected
+              </SettingsBadge>
+            }
+            headerAction={
+              inboxes.length > 1 && (
+                <div className="flex items-center gap-2 text-xs">
                   <button
-                    key={t.value}
                     type="button"
-                    className={`block w-full text-left px-3 py-1.5 text-sm hover:bg-teal-50 dark:hover:bg-gray-800 ${t.value === form.timezone ? 'bg-teal-50 font-medium' : ''}`}
-                    onMouseDown={e => {
-                      e.preventDefault();
-                      setForm(f => ({ ...f, timezone: t.value }));
-                      setTzSearch(null);
-                    }}
+                    onClick={() => setForm((f) => ({ ...f, inbox_ids: inboxes.map((i) => i.id) }))}
+                    className="text-emerald-700 hover:underline font-semibold"
                   >
-                    {t.label}
+                    Select all
                   </button>
-                ))}
+                  <span className="text-slate-300">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, inbox_ids: [] }))}
+                    className="text-slate-500 hover:text-slate-700 font-medium"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )
+            }
+          >
+            {inboxes.length > 2 && (
+              <div>
+                <input
+                  type="search"
+                  value={inboxQuery}
+                  onChange={(e) => setInboxQuery(e.target.value)}
+                  placeholder="Filter inboxes by email, name, or provider…"
+                  className="w-full rounded-lg border border-slate-200 px-3.5 py-2 text-sm bg-slate-50/70 focus:bg-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                />
               </div>
             )}
-          </div>
-          <p className="text-xs text-gray-400 mt-1">
-            Sending window times are interpreted in this timezone. Emails are stored internally in UTC and sent at the correct local time.
-          </p>
-        </div>
 
-        {/* Toggle options */}
-        <div>
-          <p className="text-sm font-medium text-gray-700 mb-2">Options</p>
-          <div className="space-y-2.5">
-            {TOGGLE_OPTIONS.map(({ key, label, disabled }) => (
-              <label key={key} className="flex items-start gap-2 cursor-pointer">
+            {inboxes.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
+                No active inboxes connected yet. Connect an inbox first to enable sending.
+              </div>
+            ) : filteredInboxes.length === 0 ? (
+              <p className="text-sm text-slate-500 py-2">No inboxes match "{inboxQuery}".</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-72 overflow-y-auto pr-0.5">
+                {filteredInboxes.map((inbox) => {
+                  const selected = form.inbox_ids.includes(inbox.id);
+                  const prov = PROVIDER_META[inbox.provider] || PROVIDER_META.smtp;
+                  const statusDot = inbox.paused
+                    ? 'bg-amber-400'
+                    : inbox.health === 'failing'
+                      ? 'bg-rose-500'
+                      : 'bg-emerald-500';
+                  const statusTitle = inbox.paused
+                    ? 'Paused'
+                    : inbox.health === 'failing'
+                      ? 'Connection failing'
+                      : 'Connected & active';
+                  const limit = inbox.effective_max_per_day || inbox.max_emails_per_day || 50;
+                  return (
+                    <button
+                      key={inbox.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleInbox(inbox.id)}
+                      className={`w-full text-left rounded-xl border p-3.5 transition-all flex items-center justify-between gap-3 ${
+                        selected
+                          ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot}`} title={statusTitle} />
+                          <span className="text-sm font-medium text-slate-900 truncate">
+                            {inbox.email}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${prov.cls}`}>
+                            {prov.label}
+                          </span>
+                          <span className="text-xs text-slate-500">{limit}/day limit</span>
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`shrink-0 w-5 h-5 rounded-md border flex items-center justify-center text-xs font-bold transition-colors ${
+                          selected
+                            ? 'bg-emerald-500 border-emerald-500 text-white'
+                            : 'border-slate-300 bg-white text-transparent'
+                        }`}
+                      >
+                        ✓
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {form.inbox_ids.length === 0 && inboxes.length > 0 && (
+              <p className="text-xs text-rose-600 font-medium">
+                Select at least one inbox so sellGym can schedule outbound slots.
+              </p>
+            )}
+          </SettingsCard>
+
+          {/* 3. Sending Schedule & Timezone */}
+          <SettingsCard
+            id="campaign-settings-schedule"
+            title="Sending Schedule & Timezone"
+            description="Control exact weekdays, daily business hours, and the prospect-facing local timezone."
+          >
+            <DayOfWeekSelector
+              value={form.sending_days}
+              onChange={(days) => setForm((f) => ({ ...f, sending_days: days }))}
+            />
+
+            <div className="pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span className="text-sm font-medium text-slate-700">Daily sending window</span>
+                {windowDurationLabel ? (
+                  <SettingsBadge tone="emerald">{windowDurationLabel}</SettingsBadge>
+                ) : (
+                  <SettingsBadge tone="amber">Check window start &amp; end</SettingsBadge>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="window-start-input" className="block text-xs font-medium text-slate-500 mb-1">
+                    Window start
+                  </label>
+                  <input
+                    id="window-start-input"
+                    type="time"
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                    value={form.sending_hours_start}
+                    onChange={(e) => setForm((f) => ({ ...f, sending_hours_start: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="window-end-input" className="block text-xs font-medium text-slate-500 mb-1">
+                    Window end
+                  </label>
+                  <input
+                    id="window-end-input"
+                    type="time"
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                    value={form.sending_hours_end}
+                    onChange={(e) => setForm((f) => ({ ...f, sending_hours_end: e.target.value }))}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="campaign-tz-input" className="block text-sm font-medium text-slate-700">
+                  Timezone
+                </label>
+                {localTimePreview && (
+                  <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    Local time: <strong className="text-[#062056]">{localTimePreview}</strong>
+                  </span>
+                )}
+              </div>
+              <div className="relative">
                 <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  disabled={disabled}
-                  checked={form[key]}
-                  onChange={e => {
-                    const v = e.target.checked;
-                    setForm(f => ({
-                      ...f, [key]: v,
-                      ...(key==='send_all_as_text'&&v ? {send_first_as_text:false} : {}),
-                    }));
-                  }}
+                  id="campaign-tz-input"
+                  type="text"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                  placeholder="Search IANA timezones (e.g. America/New_York, Asia/Kolkata)…"
+                  value={tzSearch !== null ? tzSearch : _normalizeTzDisplay(form.timezone)}
+                  onChange={(e) => setTzSearch(e.target.value)}
+                  onFocus={() => setTzSearch('')}
+                  onBlur={() => setTimeout(() => setTzSearch(null), 180)}
                 />
-                <span className={`text-sm ${disabled?'text-gray-400':'text-gray-700'}`}>{label}</span>
-              </label>
-            ))}
+                {tzSearch !== null && filteredTz.length > 0 && (
+                  <div className="absolute z-20 w-full top-full mt-1 border border-slate-200 rounded-xl max-h-56 overflow-y-auto bg-white shadow-lg">
+                    {filteredTz.slice(0, 100).map((t) => (
+                      <button
+                        key={t.value}
+                        type="button"
+                        className={`block w-full text-left px-3.5 py-2 text-sm hover:bg-emerald-50 transition-colors ${
+                          t.value === form.timezone ? 'bg-emerald-50 text-emerald-800 font-semibold' : 'text-slate-700'
+                        }`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setForm((f) => ({ ...f, timezone: t.value }));
+                          setTzSearch(null);
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mt-1.5">
+                Sending window hours run in this timezone. Changing timezone automatically recalculates queued slots.
+              </p>
+            </div>
+          </SettingsCard>
+
+          {/* 4. Deliverability & Tracking */}
+          <SettingsCard
+            id="campaign-settings-deliverability"
+            title="Deliverability & Tracking"
+            description="Fine-tune open/click tracking, compliance unsubscribe headers, plain-text delivery, and provider matching."
+          >
+            <div className="divide-y divide-slate-100 -my-2">
+              <SwitchRow
+                label="Track email opens"
+                badge={<SettingsBadge tone="slate">Optional</SettingsBadge>}
+                description="Embeds a tiny invisible tracking pixel (requires HTML mode; disabled automatically when plain text is active)."
+                checked={form.track_opens}
+                onChange={(v) => setForm((f) => ({ ...f, track_opens: v }))}
+              />
+              <SwitchRow
+                label="Track link clicks"
+                badge={<SettingsBadge tone="slate">Optional</SettingsBadge>}
+                description="Rewrites outbound links via your tracking domain to record prospect clicks."
+                checked={form.track_clicks}
+                onChange={(v) => setForm((f) => ({ ...f, track_clicks: v }))}
+              />
+              <SwitchRow
+                label="Add List-Unsubscribe header"
+                badge={<SettingsBadge tone="emerald">Recommended</SettingsBadge>}
+                description="Adds RFC-compliant unsubscribe headers expected by Gmail and Yahoo bulk sender guidelines."
+                checked={form.add_unsubscribe_header}
+                onChange={(v) => setForm((f) => ({ ...f, add_unsubscribe_header: v }))}
+              />
+              <SwitchRow
+                nested
+                label="Include one-click unsubscribe (POST)"
+                description="Enables native one-click unsubscribe actions in Gmail and Apple Mail."
+                disabled={!form.add_unsubscribe_header}
+                checked={form.add_one_click_unsubscribe}
+                onChange={(v) => setForm((f) => ({ ...f, add_one_click_unsubscribe: v }))}
+              />
+              <SwitchRow
+                label="Send first email as plain text"
+                description="Strips HTML markup on Step 1 so initial cold openers look indistinguishable from manual 1:1 emails."
+                disabled={form.send_all_as_text}
+                checked={form.send_first_as_text}
+                onChange={(v) => setForm((f) => ({ ...f, send_first_as_text: v }))}
+              />
+              <SwitchRow
+                label="Send all emails as plain text"
+                description="Sends every step in this campaign as raw text without HTML tags or open pixels."
+                checked={form.send_all_as_text}
+                onChange={(v) =>
+                  setForm((f) => ({
+                    ...f,
+                    send_all_as_text: v,
+                    ...(v ? { send_first_as_text: false } : {}),
+                  }))
+                }
+              />
+              <SwitchRow
+                label="Match lead provider"
+                badge={<SettingsBadge tone="emerald">Deliverability boost</SettingsBadge>}
+                description="Routes Google leads from Gmail inboxes and Office 365 leads from Outlook inboxes, with automatic fallback if none match."
+                checked={form.match_lead_provider}
+                onChange={(v) => setForm((f) => ({ ...f, match_lead_provider: v }))}
+              />
+            </div>
+
+            {(form.send_all_as_text || form.send_first_as_text) && (form.track_opens || form.track_clicks) && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <strong>Plain-text overrides tracking:</strong> Open and click tracking require HTML and will be automatically disabled for emails sent in plain-text mode.
+              </div>
+            )}
+            {(form.send_all_as_text || form.send_first_as_text) && !(form.track_opens || form.track_clicks) && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+                <strong>Plain-text delivery active:</strong> HTML formatting on affected steps will be stripped at send time.
+              </div>
+            )}
+            {!(form.send_all_as_text || form.send_first_as_text) && (form.track_opens || form.track_clicks) && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900">
+                <strong>HTML tracking wrapper active:</strong> Plain-text sequence steps will be wrapped cleanly in HTML so open pixels and click links work accurately.
+              </div>
+            )}
+          </SettingsCard>
+
+          {/* 5. Automation & Campaign Status */}
+          <SettingsCard
+            id="campaign-settings-status"
+            title="Automation & Campaign Status"
+            description="Manage reply-triggered sequence cancellation and pause/resume controls separately from tracking."
+          >
+            <SwitchRow
+              label="Stop sequence on reply"
+              badge={<SettingsBadge tone="emerald">Recommended</SettingsBadge>}
+              description="Automatically cancels all future follow-ups for a prospect the moment they reply in Unibox."
+              checked={form.stop_on_reply}
+              onChange={(v) => setForm((f) => ({ ...f, stop_on_reply: v }))}
+              className="py-1"
+            />
+
+            <div
+              className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                form.paused
+                  ? 'border-amber-300 bg-amber-50/70'
+                  : 'border-emerald-200 bg-emerald-50/50'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-900">Campaign Sending Status</span>
+                  {form.paused ? (
+                    <SettingsBadge tone="amber">Paused</SettingsBadge>
+                  ) : (
+                    <SettingsBadge tone="emerald">Running</SettingsBadge>
+                  )}
+                </div>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  {form.paused
+                    ? 'Queued follow-ups are held in place and will resume automatically when you unpause and save.'
+                    : 'Scheduled emails and follow-ups dispatch normally inside your sending window.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, paused: !f.paused }))}
+                className={`shrink-0 px-4 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                  form.paused
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                    : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-300'
+                }`}
+              >
+                {form.paused ? 'Resume campaign' : 'Pause campaign'}
+              </button>
+            </div>
+          </SettingsCard>
+
+          {/* 6. Danger Zone */}
+          <SettingsCard
+            id="campaign-settings-danger"
+            tone="danger"
+            title="Danger Zone"
+            description="Permanently remove this campaign, its sequences, and queued slots. This action cannot be undone."
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600">
+                Deleting <strong>{campaign.name}</strong> permanently erases campaign stats and leads enrollment.
+              </div>
+              <Button type="button" variant="destructive" onClick={deleteCampaign}>
+                Delete campaign
+              </Button>
+            </div>
+          </SettingsCard>
+
+          {/* Fallback non-sticky submit trigger when clean (no unsaved changes) + StickySaveBar when dirty */}
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <Button type="submit" variant="default" disabled={saving || !isDirty}>
+              {saving ? 'Saving…' : isDirty ? 'Save changes' : 'All changes saved'}
+            </Button>
           </div>
-        </div>
-
-        {(form.send_all_as_text||form.send_first_as_text) && (form.track_opens||form.track_clicks) && (
-          <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-            ⚠ Plain text mode will override tracking — open/click tracking requires HTML and will be disabled for affected emails.
-          </p>
-        )}
-        {(form.send_all_as_text||form.send_first_as_text) && !(form.track_opens||form.track_clicks) && (
-          <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-            ⚠ HTML settings on sequences will be ignored for affected emails.
-          </p>
-        )}
-        {!(form.send_all_as_text||form.send_first_as_text) && (form.track_opens||form.track_clicks) && (
-          <p className="text-xs text-blue-600 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
-            ℹ Tracking is enabled — plain-text sequences will be automatically sent as HTML so tracking pixels and links can be injected.
-          </p>
-        )}
-
-        <Button variant="default" disabled={saving}>
-          {saving ? 'Saving…' : 'Save settings'}
-        </Button>
-      </form>
-
-      {/* Danger zone */}
-      <div className="bg-white rounded-lg border border-red-200 p-6">
-        <h3 className="font-semibold text-red-700 mb-1">Danger zone</h3>
-        <p className="text-sm text-gray-500 mb-4">Permanently delete this campaign and all its data. This cannot be undone.</p>
-        <Button variant="destructive" onClick={deleteCampaign}>Delete campaign</Button>
+        </form>
       </div>
+
+      <StickySaveBar
+        dirty={isDirty}
+        saving={saving}
+        onDiscard={handleDiscard}
+        onSave={handleSave}
+        saveLabel="Save campaign settings"
+        message="You have unsaved campaign settings"
+      />
     </div>
   );
 }

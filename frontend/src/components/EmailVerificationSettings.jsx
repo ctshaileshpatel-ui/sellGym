@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useNotify } from '../context/NotificationContext';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
+import { ToggleSwitch } from './ui/SettingsPrimitives';
 
 const MAX_TEST_EMAILS = 10;
 
@@ -199,13 +200,15 @@ export default function EmailVerificationSettings() {
             : <span className="text-[10px] bg-gray-100 text-gray-500 border rounded-full px-2 py-0.5 font-medium shrink-0">Disabled</span>
           }
         </div>
-        <label className="flex items-center gap-1.5 cursor-pointer shrink-0 ml-4" onClick={e => e.stopPropagation()}>
-          <input
-            type="checkbox"
+        <div className="flex items-center gap-2 shrink-0 ml-4" onClick={e => e.stopPropagation()}>
+          <span className="text-xs font-medium text-gray-600 dark:text-gray-300 whitespace-nowrap">
+            Enable
+          </span>
+          <ToggleSwitch
+            size="sm"
             checked={enabled}
-            className="rounded"
-            onChange={async e => {
-              const next = e.target.checked;
+            ariaLabel="Enable Email Verification"
+            onChange={async (next) => {
               if (next && (!connectionTested || credsChanged)) {
                 notify({ type: 'error', message: 'Run "Test Connection" successfully before enabling email verification.' });
                 return;
@@ -224,10 +227,7 @@ export default function EmailVerificationSettings() {
               } catch (err) { notify({ type: 'error', message: err.message }); }
             }}
           />
-          <span className="text-xs font-medium text-gray-600 whitespace-nowrap">
-            Enable
-          </span>
-        </label>
+        </div>
       </div>
 
       {/* ── expandable body ── */}

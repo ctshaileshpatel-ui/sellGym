@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   RiAlertLine,
   RiArrowUpLine,
@@ -18,6 +18,14 @@ import { useSystemHealth } from '../context/SystemHealthContext';
 import { Button } from '../components/ui/Button';
 import { FileUploadArea } from '../components/ui/FileUploadArea';
 import { Card } from '../components/ui/Card';
+import {
+  SelectableRadioCard,
+  SettingsBadge,
+  SettingsCard,
+  StickySaveBar,
+  SwitchRow,
+  ToggleSwitch,
+} from '../components/ui/SettingsPrimitives';
 import Markdown from '../components/Markdown';
 import EmailVerificationSettings from '../components/EmailVerificationSettings';
 
@@ -868,35 +876,46 @@ export default function Settings() {
           </select>
         </div>
         {mode === 'specific' && (
-          <div className="border rounded-lg p-3 bg-gray-50 space-y-3">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 bg-slate-50/70 dark:bg-slate-900/40 space-y-4">
             {EVENT_SECTIONS.map(section => {
               const allInSection = section.events.every(e => events.includes(e));
-              const someInSection = section.events.some(e => events.includes(e));
               return (
-                <div key={section.label}>
-                  <label className="flex items-center gap-2 cursor-pointer mb-1.5">
-                    <input
-                      type="checkbox"
-                      checked={allInSection}
-                      ref={el => { if (el) el.indeterminate = someInSection && !allInSection; }}
-                      onChange={() => toggleSectionEvents(section.events, events, onChange)}
-                      className="rounded"
-                    />
-                    <span className="text-xs font-semibold text-gray-700 uppercase tracking-wide">{section.label}</span>
-                  </label>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 pl-6">
-                    {section.events.map(evt => (
-                      <label key={evt} className="flex items-center gap-2 cursor-pointer py-0.5">
-                        <input
-                          type="checkbox"
-                          checked={events.includes(evt)}
-                          onChange={() => toggleEvent(events, onChange, evt)}
-                          className="rounded"
-                        />
-                        <span className="text-sm text-gray-700">{EVENT_LABELS[evt] || evt}</span>
-                        <span className="text-[10px] text-gray-400 font-mono">{evt}</span>
-                      </label>
-                    ))}
+                <div key={section.label} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wide">{section.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleSectionEvents(section.events, events, onChange)}
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border transition-colors ${
+                        allInSection
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {allInSection ? 'All selected' : 'Select group'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {section.events.map(evt => {
+                      const active = events.includes(evt);
+                      return (
+                        <button
+                          key={evt}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleEvent(events, onChange, evt)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                            active
+                              ? 'bg-emerald-50 border-emerald-400 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                          <span>{EVENT_LABELS[evt] || evt}</span>
+                          <span className="text-[10px] opacity-60 font-mono">{evt}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -915,42 +934,79 @@ export default function Settings() {
 
   /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
 
+  const gmailSyncDirty = useMemo(() => {
+    const saved = savedGmailSyncRef.current;
+    if (!saved) return false;
+    return (
+      gmailSync.push_topic !== saved.push_topic ||
+      gmailSync.webhook_token !== saved.webhook_token ||
+      Number(gmailSync.sync_interval_minutes) !== Number(saved.sync_interval_minutes)
+    );
+  }, [gmailSync]);
+
+  const saveGmailSync = async () => {
+    setGmailSyncSaving(true);
+    try {
+      await api.post('/settings/gmail-sync', gmailSync);
+      savedGmailSyncRef.current = { ...gmailSync };
+      notify({ type: 'success', message: 'Gmail sync settings saved' });
+    } catch (e) {
+      notify({ type: 'error', message: e.message });
+    } finally {
+      setGmailSyncSaving(false);
+    }
+  };
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="shrink-0 px-6 lg:px-8 pt-6 lg:pt-8 pb-0 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-transparent">
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <nav
-          className="mt-4 flex flex-wrap gap-x-1 gap-y-0 items-end"
-          aria-label="Settings sections"
-        >
-          {visibleTabs.map(t => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => selectTab(t.id)}
-              className={
-                'px-3 py-2 text-sm font-medium leading-none transition-colors border-b-2 -mb-px ' +
-                (activeTab === t.id
-                  ? 'border-teal-500 text-teal-600 dark:text-teal-400'
-                  : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600')
-              }
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50/70 dark:bg-transparent">
+      <header className="shrink-0 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-[#062056] dark:text-slate-100">Settings</h1>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                Configure your workspace profile, sending preferences, notifications, integrations, and security.
+              </p>
+            </div>
+            <Link
+              to="/billing"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 px-3 py-1.5 text-xs font-semibold text-[#062056] no-underline hover:no-underline transition-colors"
             >
-              {t.label}
-            </button>
-          ))}
-        </nav>
+              <span>Manage Plan &amp; Billing</span>
+              <span aria-hidden="true">→</span>
+            </Link>
+          </div>
+          <nav
+            className="mt-4 flex flex-wrap gap-x-1 gap-y-0 items-end overflow-x-auto"
+            aria-label="Settings sections"
+          >
+            {visibleTabs.map(t => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => selectTab(t.id)}
+                className={
+                  'px-3.5 py-2.5 text-sm font-medium leading-none transition-colors border-b-2 -mb-px whitespace-nowrap ' +
+                  (activeTab === t.id
+                    ? 'border-emerald-500 text-emerald-700 dark:text-emerald-400 font-semibold'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600')
+                }
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+        </div>
       </header>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row lg:items-stretch">
-        <aside
-          className="flex min-h-0 w-full shrink-0 flex-col border-b border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900/60 lg:h-full lg:min-h-0 lg:w-44 lg:border-b-0 lg:border-r lg:bg-gray-100 lg:dark:bg-gray-900/50"
-          aria-label="On this page"
-        >
-          <div className="flex min-h-0 flex-1 flex-col px-4 py-3 lg:py-5 lg:pl-5 lg:pr-3">
-            <p className="mb-2 block shrink-0 text-[10px] font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-300">
-              On this page
-            </p>
-            <nav className="flex min-h-0 flex-1 flex-row flex-wrap content-start gap-1 overflow-y-auto lg:flex-col lg:flex-nowrap">
+      <div ref={tabContentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
+        <div className="max-w-5xl mx-auto">
+          {/* Mobile / Tablet horizontal section nav */}
+          {sectionNav.length > 1 && (
+            <nav
+              aria-label="On this page"
+              className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-3 mb-5 border-b border-slate-200"
+            >
               {sectionNav.map(s => {
                 const domId = `settings-${s.id}`;
                 return (
@@ -959,10 +1015,10 @@ export default function Settings() {
                     type="button"
                     onClick={() => scrollToSection(s.id)}
                     className={
-                      'rounded-md px-2 py-1.5 text-left text-xs transition-colors lg:text-sm whitespace-nowrap lg:whitespace-normal ' +
+                      'rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ' +
                       (activeSectionDomId === domId
-                        ? 'bg-primary/15 text-primary ring-1 ring-primary/30 dark:bg-primary/20 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-200/80 hover:text-primary dark:text-gray-300 dark:hover:bg-gray-800/80')
+                        ? 'bg-[#062056] text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50')
                     }
                   >
                     {s.label}
@@ -970,54 +1026,85 @@ export default function Settings() {
                 );
               })}
             </nav>
-          </div>
-        </aside>
+          )}
 
-        <div
-          ref={tabContentRef}
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6 lg:px-8"
-        >
+          <div className="flex flex-col lg:flex-row gap-8 items-start">
+            {/* Sticky desktop section anchor menu */}
+            <aside
+              className="hidden lg:block w-52 shrink-0 sticky top-4"
+              aria-label="On this page"
+            >
+              <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                On this page
+              </p>
+              <nav className="space-y-1">
+                {sectionNav.map(s => {
+                  const domId = `settings-${s.id}`;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => scrollToSection(s.id)}
+                      className={
+                        'w-full rounded-lg px-3 py-2 text-left text-sm transition-colors ' +
+                        (activeSectionDomId === domId
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 font-semibold'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-[#062056] dark:text-slate-300 dark:hover:bg-slate-800/80 font-medium')
+                      }
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            </aside>
+
+            <div className="min-h-0 min-w-0 flex-1 w-full space-y-6 pb-16">
 
         {activeTab === 'general' && (
           <>
-        <section id="settings-scheduling" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-3 border-b border-gray-200 dark:border-gray-700 pb-2">Scheduling</h2>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Controls how Recalculate All Campaigns distributes emails.</p>
-          <div className="space-y-3">
-            <label className="flex gap-2 items-start cursor-pointer">
-              <input type="radio" name="strategy" value="priority" checked={strategy === 'priority'} onChange={() => submitStrategy('priority')} />
-              <span>
-                <strong>Priority by campaign</strong><br />
-                <span className="text-xs text-gray-500 dark:text-gray-400">
-                  Campaigns processed in ascending priority order.{' '}
-                  <a href="/campaigns" className="text-teal-500 underline">Reorder campaigns</a>
-                </span>
-              </span>
-            </label>
-            <label className="flex gap-2 items-start cursor-pointer">
-              <input type="radio" name="strategy" value="round_robin" checked={strategy === 'round_robin'} onChange={() => submitStrategy('round_robin')} />
-              <span>
-                <strong>Round-robin distribution</strong><br />
-                <span className="text-xs text-gray-500 dark:text-gray-400">
-                  Inbox capacity divided evenly across active campaigns.
-                </span>
-              </span>
-            </label>
+        <SettingsCard
+          id="settings-scheduling"
+          title="Default Sending & Scheduling"
+          description="Controls how Recalculate All Campaigns allocates capacity across active outbound campaigns."
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Scheduling strategy">
+            <SelectableRadioCard
+              selected={strategy === 'priority'}
+              onSelect={() => submitStrategy('priority')}
+              title="Priority by campaign"
+              badge={<SettingsBadge tone="navy">Ordered</SettingsBadge>}
+              description="Processes campaigns sequentially in ascending priority order. Reorder anytime under Campaigns."
+            />
+            <SelectableRadioCard
+              selected={strategy === 'round_robin'}
+              onSelect={() => submitStrategy('round_robin')}
+              title="Round-robin distribution"
+              badge={<SettingsBadge tone="emerald">Balanced</SettingsBadge>}
+              description="Splits daily inbox send slots evenly across all currently active campaigns."
+            />
           </div>
-        </section>
+          <div className="text-xs text-slate-500">
+            Need to change campaign order?{' '}
+            <Link to="/campaigns" className="text-emerald-700 font-semibold hover:underline">
+              Reorder campaigns →
+            </Link>
+          </div>
+        </SettingsCard>
 
         {queue && (queue.mode === 'legacy' || queue.legacy_available) && (
-          <section id="settings-scheduling-engine" className="mb-10 scroll-mt-6">
-            <h2 className="text-lg font-semibold mb-3 border-b border-gray-200 dark:border-gray-700 pb-2">Scheduling engine (temporary)</h2>
-            <div className="space-y-3">
-              <div className="text-sm text-gray-600 dark:text-gray-300">
-                Engine: <strong>{queue.mode === 'legacy' ? 'Previous' : 'New'}</strong>
-                <span className="mx-2 text-gray-300">·</span>
-                Repairs run: <strong>{queue.repairs || 0}</strong>
-                <span className="mx-2 text-gray-300">·</span>
-                Legacy trial wins: <strong>{queue.legacy_wins || 0}</strong>
-                <span className="mx-2 text-gray-300">·</span>
-                Unresolved incidents: <strong>{queue.unresolved_incidents || 0}</strong>
+          <SettingsCard
+            id="settings-scheduling-engine"
+            title="Scheduling Engine"
+            description="Diagnostics for queue capacity repairs and engine version rollout."
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-sm text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
+                <span>Engine: <strong className="text-[#062056] dark:text-white">{queue.mode === 'legacy' ? 'Previous' : 'New'}</strong></span>
+                <span className="text-slate-300">·</span>
+                <span>Repairs: <strong>{queue.repairs || 0}</strong></span>
+                <span className="text-slate-300">·</span>
+                <span>Unresolved incidents: <strong>{queue.unresolved_incidents || 0}</strong></span>
               </div>
               {isAdmin && (queue.mode === 'legacy' || queue.legacy_available) && (
                 <Button
@@ -1030,113 +1117,162 @@ export default function Settings() {
                 </Button>
               )}
             </div>
-          </section>
+          </SettingsCard>
         )}
 
-        <section id="settings-appearance" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-3 border-b border-gray-200 dark:border-gray-700 pb-2">Appearance</h2>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Theme follows your choice; System uses your device light/dark setting (default).</p>
-          <div className="space-y-3">
-            <label className="flex gap-2 items-start cursor-pointer">
-              <input
-                type="radio"
-                name="appearance"
-                value="system"
-                checked={themePreference === 'system'}
-                onChange={() => setThemePreference('system')}
-              />
-              <span>
-                <strong>System</strong>
-                <br />
-                <span className="text-xs text-gray-500 dark:text-gray-400">
-                  Match your OS or browser appearance automatically.
-                </span>
-              </span>
-            </label>
-            <label className="flex gap-2 items-start cursor-pointer">
-              <input
-                type="radio"
-                name="appearance"
-                value="light"
-                checked={themePreference === 'light'}
-                onChange={() => setThemePreference('light')}
-              />
-              <span>
-                <strong>Light</strong>
-                <br />
-                <span className="text-xs text-gray-500 dark:text-gray-400">Always use light theme.</span>
-              </span>
-            </label>
-            <label className="flex gap-2 items-start cursor-pointer">
-              <input
-                type="radio"
-                name="appearance"
-                value="dark"
-                checked={themePreference === 'dark'}
-                onChange={() => setThemePreference('dark')}
-              />
-              <span>
-                <strong>Dark</strong>
-                <br />
-                <span className="text-xs text-gray-500 dark:text-gray-400">Always use dark theme.</span>
-              </span>
-            </label>
+        <SettingsCard
+          id="settings-appearance"
+          title="Appearance"
+          description="Choose your preferred interface theme or sync automatically with your operating system."
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" role="radiogroup" aria-label="Theme preference">
+            <SelectableRadioCard
+              selected={themePreference === 'system'}
+              onSelect={() => setThemePreference('system')}
+              title="System"
+              description="Match your device light/dark setting."
+            />
+            <SelectableRadioCard
+              selected={themePreference === 'light'}
+              onSelect={() => setThemePreference('light')}
+              title="Light"
+              description="Always use crisp daylight mode."
+            />
+            <SelectableRadioCard
+              selected={themePreference === 'dark'}
+              onSelect={() => setThemePreference('dark')}
+              title="Dark"
+              description="Low-glare palette for night sessions."
+            />
           </div>
-        </section>
+        </SettingsCard>
 
-        <section id="settings-account" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-3 border-b border-gray-200 dark:border-gray-700 pb-2">Account &amp; Security</h2>
+        <SettingsCard
+          id="settings-account"
+          title="Profile, Plan & Connected Accounts"
+          description="Manage your user profile, subscription tier, connected inboxes, and notification shortcuts."
+          headerAction={
+            user && (
+              <Button size="sm" variant="outline" onClick={logout}>Log Out</Button>
+            )
+          }
+        >
           {user && (
-            <div className="space-y-4">
-              <div className="text-sm">
-                <span className="text-gray-500 dark:text-gray-400">Logged in as </span>
-                <span className="font-medium">{user.username}</span>
-                <span className="ml-2 text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 uppercase">{user.role}</span>
+            <div className="space-y-5">
+              {/* Profile + Billing Row */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-4 flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-[#062056] text-white flex items-center justify-center font-bold text-sm shrink-0">
+                      {(user.username || user.email || 'S')[0].toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {user.username}
+                        </span>
+                        <SettingsBadge tone={isAdmin ? 'emerald' : 'slate'}>
+                          {isAdmin ? 'Super Admin' : (user.role || 'User')}
+                        </SettingsBadge>
+                      </div>
+                      <p className="text-xs text-slate-500 truncate mt-0.5">{user.email}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Plan &amp; Quota</span>
+                      <SettingsBadge tone={user.plan_tier === 'expired' ? 'rose' : 'emerald'}>
+                        {isAdmin ? 'Unlimited' : (user.plan_tier || 'trial')}
+                      </SettingsBadge>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                      {isAdmin ? 'Unlimited connected inboxes' : `Up to ${user.max_inboxes || 1} connected inboxes`}
+                    </p>
+                  </div>
+                  <Link
+                    to="/billing"
+                    className="shrink-0 rounded-lg bg-[#062056] hover:bg-[#0B2F70] text-white px-3 py-1.5 text-xs font-semibold no-underline hover:no-underline"
+                  >
+                    Billing →
+                  </Link>
+                </div>
               </div>
 
-              <Button size="sm" variant="outline" onClick={logout}>Log Out</Button>
+              {/* Connected Accounts + Notifications quick cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Connected Accounts</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {healthData?.inboxes?.total ?? 0} total inbox(es) · Gmail OAuth, Microsoft 365 &amp; SMTP
+                    </p>
+                  </div>
+                  <Link
+                    to="/inboxes"
+                    className="shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#062056] no-underline hover:no-underline"
+                  >
+                    Manage →
+                  </Link>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {notifConfig.enabled ? 'Email alert delivery active' : 'In-app reply & bounce alerts'}
+                    </p>
+                  </div>
+                  <Link
+                    to="/notifications"
+                    className="shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#062056] no-underline hover:no-underline"
+                  >
+                    Configure →
+                  </Link>
+                </div>
+              </div>
 
               {isAdmin && (
-                <div className="mt-6 rounded-xl border border-gray-200 dark:border-gray-700 p-4 space-y-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-4">
                   <div>
-                    <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Admin Panel — Workspace Users</h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">View registered accounts and add team users.</p>
+                    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Admin Panel — Workspace Users</h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">View registered accounts and invite team members.</p>
                   </div>
-                  <div className="max-h-48 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800 text-xs">
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                     {adminUsers.map(u => (
                       <div key={u.id} className="py-2 flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <span className="font-medium text-gray-900 dark:text-gray-100">{u.username}</span>
-                          <span className="ml-2 text-gray-500">{u.email}</span>
+                          <span className="font-medium text-slate-900 dark:text-slate-100">{u.username}</span>
+                          <span className="ml-2 text-slate-500">{u.email}</span>
                         </div>
-                        <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 uppercase text-[10px] font-semibold">
-                          {u.role}
-                        </span>
+                        <SettingsBadge tone="slate">{u.role}</SettingsBadge>
                       </div>
                     ))}
-                    {adminUsers.length === 0 && <p className="text-gray-400 py-2">No users loaded.</p>}
+                    {adminUsers.length === 0 && <p className="text-slate-400 py-2">No users loaded.</p>}
                   </div>
-                  <form onSubmit={handleCreateUser} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                  <form onSubmit={handleCreateUser} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                     <input
                       type="text"
                       placeholder="Username"
                       value={inviteForm.username}
                       onChange={e => setInviteForm(p => ({ ...p, username: e.target.value }))}
-                      className="border rounded-lg px-2.5 py-1.5 text-xs dark:bg-gray-900 dark:border-gray-700"
+                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs dark:bg-slate-900 dark:border-slate-700"
                     />
                     <input
                       type="email"
                       placeholder="Email"
                       value={inviteForm.email}
                       onChange={e => setInviteForm(p => ({ ...p, email: e.target.value }))}
-                      className="border rounded-lg px-2.5 py-1.5 text-xs dark:bg-gray-900 dark:border-gray-700"
+                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs dark:bg-slate-900 dark:border-slate-700"
                     />
                     <input
                       type="password"
                       placeholder="Password (8+ chars)"
                       value={inviteForm.password}
                       onChange={e => setInviteForm(p => ({ ...p, password: e.target.value }))}
-                      className="border rounded-lg px-2.5 py-1.5 text-xs dark:bg-gray-900 dark:border-gray-700"
+                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs dark:bg-slate-900 dark:border-slate-700"
                     />
                     <Button size="sm" type="submit" disabled={inviteBusy}>
                       {inviteBusy ? 'Adding…' : 'Add User'}
@@ -1146,22 +1282,27 @@ export default function Settings() {
               )}
             </div>
           )}
-        </section>
+        </SettingsCard>
 
-        <section id="settings-known-ips" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-2 border-b border-gray-200 dark:border-gray-700 pb-2">Known IPs</h2>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-            Opens and clicks from these IPs are ignored for self-open filtering.
-          </p>
-          <Button size="sm" variant="outline" onClick={() => setKnownIpsOpen(true)}>
-            Manage Known IPs
-          </Button>
-        </section>
+        <SettingsCard
+          id="settings-known-ips"
+          title="Known IPs (Self-Open Filtering)"
+          description="Opens and clicks triggered from your own office or VPN IP addresses are automatically excluded from campaign analytics."
+          headerAction={
+            <Button size="sm" variant="outline" onClick={() => setKnownIpsOpen(true)}>
+              Manage Known IPs
+            </Button>
+          }
+        >
+          <div className="text-xs text-slate-600 dark:text-slate-300">
+            {knownIps.length} known IP rule(s) active{currentIp ? ` · Current IP: ${currentIp}` : ''}.
+          </div>
+        </SettingsCard>
 
-        <section id="settings-about" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-3 border-b border-gray-200 dark:border-gray-700 pb-2">About</h2>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
-            Your version, what&apos;s new, announcements, and anonymous usage data.
+        <section id="settings-about" className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs p-6 scroll-mt-6">
+          <h2 className="text-base font-semibold text-[#062056] dark:text-slate-100 mb-1">About &amp; Diagnostics</h2>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-4">
+            Your version, release notes, announcements, and anonymous usage telemetry.
           </p>
 
           {/* 1 — version + channel */}
@@ -1307,20 +1448,13 @@ export default function Settings() {
 
           {/* 4 — usage data (the telemetry opt-out, at the bottom of About) */}
           {user?.role === 'admin' && (
-            <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-              <div className="text-sm font-medium">Usage data</div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                A coarse heartbeat that never identifies you or your leads. Uncheck to opt
-                out: one anonymous count is sent, then nothing.
-              </p>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={telemetryEnabled}
-                  onChange={e => submitTelemetry(e.target.checked)}
-                />
-                <span className="text-sm">Send anonymous usage data</span>
-              </label>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 px-4">
+              <SwitchRow
+                label="Send anonymous usage data"
+                description="A coarse heartbeat that never identifies you or your leads."
+                checked={telemetryEnabled}
+                onChange={(val) => submitTelemetry(val)}
+              />
             </div>
           )}
         </section>
@@ -1330,37 +1464,36 @@ export default function Settings() {
         {activeTab === 'setup' && (
           <>
         {/* ──────────────── Gmail Sync ──────────────── */}
-        <section id="settings-gmail-sync" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-1 border-b pb-2">Gmail Sync</h2>
-          <p className="text-xs text-gray-500 mb-4">
-            Configure how sellGym detects replies from Gmail inboxes. Optional — polling works
-            without these settings, but push notifications make reply detection instant.
-          </p>
+        <SettingsCard
+          id="settings-gmail-sync"
+          title="Gmail Sync & Reply Push"
+          description="Configure how sellGym detects replies from Gmail inboxes. Optional — background polling works automatically even without push topics."
+          badge={gmailSyncDirty ? <SettingsBadge tone="amber">Unsaved</SettingsBadge> : null}
+        >
           <div className="space-y-4">
 
             {/* Push Topic */}
             <div>
-              <label className="block text-sm font-medium mb-1">Google Pub/Sub Topic</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Google Pub/Sub Topic</label>
               <input
                 type="text"
-                className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
+                className="w-full border border-slate-300 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
                 placeholder="projects/your-project/topics/gmail-replies"
                 value={gmailSync.push_topic}
                 onChange={e => setGmailSync(prev => ({ ...prev, push_topic: e.target.value }))}
               />
-              <p className="text-xs text-gray-400 mt-1">
-                Create a Pub/Sub topic in Google Cloud Console and enter its full resource name here.
-                Leave blank to use polling only.
+              <p className="text-xs text-slate-500 mt-1">
+                Create a Pub/Sub topic in Google Cloud Console and enter its full resource name here. Leave blank for polling only.
               </p>
             </div>
 
             {/* Webhook token */}
             <div>
-              <label className="block text-sm font-medium mb-1">Push Webhook Token</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Push Webhook Token</label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  className="flex-1 border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-300"
+                  className="flex-1 border border-slate-300 rounded-lg px-3.5 py-2 text-sm font-mono focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
                   placeholder="auto-generated on first startup"
                   value={gmailSync.webhook_token}
                   onChange={e => setGmailSync(prev => ({ ...prev, webhook_token: e.target.value }))}
@@ -1378,50 +1511,41 @@ export default function Settings() {
                   Copy URL
                 </Button>
               </div>
-              <p className="text-xs text-gray-400 mt-1">
+              <p className="text-xs text-slate-500 mt-1">
                 Append this token to your Pub/Sub push endpoint:
-                {' '}<code className="bg-gray-100 dark:bg-gray-800 rounded px-1">/api/unibox/gmail/push?token=…</code>
+                {' '}<code className="bg-slate-100 dark:bg-slate-800 rounded px-1">/api/unibox/gmail/push?token=…</code>
               </p>
             </div>
 
             {/* Sync interval */}
             <div>
-              <label className="block text-sm font-medium mb-1">Polling Interval (minutes)</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Polling Interval (minutes)</label>
               <input
                 type="number"
                 min="1"
                 max="60"
-                className="w-28 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
+                className="w-28 border border-slate-300 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
                 value={gmailSync.sync_interval_minutes}
                 onChange={e => setGmailSync(prev => ({ ...prev, sync_interval_minutes: Math.max(1, parseInt(e.target.value) || 1) }))}
               />
-              <p className="text-xs text-gray-400 mt-1">How often to poll Gmail for new replies (fallback when push is not configured).</p>
+              <p className="text-xs text-slate-500 mt-1">How often to poll Gmail for new replies when Pub/Sub push is not active.</p>
             </div>
 
-            <Button
-              size="sm"
-              disabled={gmailSyncSaving}
-              onClick={async () => {
-                setGmailSyncSaving(true);
-                try {
-                  await api.post('/settings/gmail-sync', gmailSync);
-                  savedGmailSyncRef.current = { ...gmailSync };
-                  notify({ type: 'success', message: 'Gmail sync settings saved' });
-                } catch (e) {
-                  notify({ type: 'error', message: e.message });
-                } finally {
-                  setGmailSyncSaving(false);
-                }
-              }}
-            >
-              {gmailSyncSaving ? 'Saving…' : 'Save'}
-            </Button>
+            <div className="pt-1">
+              <Button
+                size="sm"
+                disabled={gmailSyncSaving}
+                onClick={saveGmailSync}
+              >
+                {gmailSyncSaving ? 'Saving…' : 'Save Gmail sync'}
+              </Button>
+            </div>
           </div>
-        </section>
+        </SettingsCard>
 
         {user?.role === 'admin' && (
-        <section id="settings-backup-restore" className="mb-10 scroll-mt-6">
-          <h2 className="text-lg font-semibold mb-1 border-b pb-2 dark:border-gray-700">Backup & restore</h2>
+        <section id="settings-backup-restore" className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs p-6 scroll-mt-6">
+          <h2 className="text-base font-semibold text-[#062056] dark:text-slate-100 mb-1">Backup &amp; Restore</h2>
           <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
             Backup and restore the database containing all your leads, campaigns, and other data.
           </p>
@@ -1431,23 +1555,22 @@ export default function Settings() {
             unrecoverable from that file. The optional hint is stored in the file in plain text; it is not a secret.
           </div>
 
-          <h3 className="text-sm font-semibold mb-2 text-gray-900 dark:text-gray-100">Backup settings</h3>
-          <div className="space-y-4 text-sm mb-8 rounded-lg border border-gray-200 dark:border-gray-700 p-4 bg-gray-50/50 dark:bg-gray-900/30">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={backupCfg.encrypt_backups}
-                onChange={e => {
-                  const on = e.target.checked;
-                  setBackupCfg(prev => ({
-                    ...prev,
-                    encrypt_backups: on,
-                    ...(on ? {} : { backup_encryption_password: '' }),
-                  }));
-                }}
-              />
-              <span>Encrypt backups with password (recommended)</span>
-            </label>
+          <h3 className="text-sm font-semibold mb-2 text-slate-900 dark:text-slate-100">Backup settings</h3>
+          <div className="space-y-4 text-sm mb-8 rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/50 dark:bg-slate-900/30">
+            <SwitchRow
+              label="Encrypt backups with password"
+              badge={<SettingsBadge tone="emerald">Recommended</SettingsBadge>}
+              description="Protects exported .qbk backup files with password encryption."
+              checked={backupCfg.encrypt_backups}
+              onChange={(on) => {
+                setBackupCfg(prev => ({
+                  ...prev,
+                  encrypt_backups: on,
+                  ...(on ? {} : { backup_encryption_password: '' }),
+                }));
+              }}
+              className="py-1"
+            />
             {!backupCfg.encrypt_backups && (
               <p className="text-xs text-amber-700 dark:text-amber-400">
                 Unencrypted backups are readable by anyone with the file. Download, Run backup now, and scheduled backups will not use encryption.
@@ -1491,19 +1614,18 @@ export default function Settings() {
               </div>
             )}
 
-            <div className="border-t border-gray-200 dark:border-gray-700 pt-4 mt-2 space-y-3">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={backupCfg.schedule_enabled}
-                  onChange={e => setBackupCfg(prev => ({ ...prev, schedule_enabled: e.target.checked }))}
-                />
-                <span>Enable scheduled backup</span>
-              </label>
+            <div className="border-t border-slate-200 dark:border-slate-700 pt-4 mt-2 space-y-3">
+              <SwitchRow
+                label="Enable scheduled backup"
+                description="Automatically generate periodic database snapshots on a UTC cron schedule."
+                checked={backupCfg.schedule_enabled}
+                onChange={(v) => setBackupCfg(prev => ({ ...prev, schedule_enabled: v }))}
+                className="py-1"
+              />
               {backupCfg.schedule_enabled && (
-                <div className="space-y-3 sm:border-l-2 border-gray-200 dark:border-gray-600 sm:pl-3">
+                <div className="space-y-3 sm:border-l-2 border-slate-200 dark:border-slate-600 sm:pl-4">
                   <div>
-                    <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
+                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
                       Cron (minute hour day month day-of-week, UTC)
                     </label>
                     <input
@@ -1514,24 +1636,23 @@ export default function Settings() {
                     />
                   </div>
                   {!backupMeta.local_disk_available && (
-                    <p className="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2">
                       Saving backups on the server requires the deployment to set{' '}
                       <code className="text-[11px]">QUICKLY_LOCAL_DISK_BACKUPS</code> and a persistent{' '}
-                      <code className="text-[11px]">backups</code> folder (Docker Compose in this repo does). On hosts without that, use{' '}
+                      <code className="text-[11px]">backups</code> folder. On hosts without that, use{' '}
                       <strong>POST to webhook</strong> below.
                     </p>
                   )}
-                  <label className={`flex items-center gap-2 ${backupMeta.local_disk_available ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}>
-                    <input
-                      type="checkbox"
-                      disabled={!backupMeta.local_disk_available}
-                      checked={backupCfg.save_local}
-                      onChange={e => setBackupCfg(prev => ({ ...prev, save_local: e.target.checked }))}
-                    />
-                    <span>Save to server disk (keeps 10 newest files; older ones are removed)</span>
-                  </label>
+                  <SwitchRow
+                    label="Save to server disk"
+                    description="Retains the 10 newest backup files on local persistent storage."
+                    disabled={!backupMeta.local_disk_available}
+                    checked={backupCfg.save_local}
+                    onChange={(v) => setBackupCfg(prev => ({ ...prev, save_local: v }))}
+                    className="py-1"
+                  />
                   <div>
-                    <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">
+                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
                       Folder (under the app directory, default <code className="text-[11px]">backups</code>)
                     </label>
                     <input
@@ -1542,19 +1663,18 @@ export default function Settings() {
                       placeholder="backups"
                     />
                     {backupMeta.local_disk_available && backupMeta.local_backup_resolved && (
-                      <p className="text-xs text-gray-400 mt-1 break-all">
+                      <p className="text-xs text-slate-400 mt-1 break-all">
                         Resolves to: {backupMeta.local_backup_resolved}
                       </p>
                     )}
                   </div>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={backupCfg.send_webhook}
-                      onChange={e => setBackupCfg(prev => ({ ...prev, send_webhook: e.target.checked }))}
-                    />
-                    <span>POST backup file to webhook URL</span>
-                  </label>
+                  <SwitchRow
+                    label="POST backup file to webhook URL"
+                    description="Streams each scheduled snapshot to an external storage webhook."
+                    checked={backupCfg.send_webhook}
+                    onChange={(v) => setBackupCfg(prev => ({ ...prev, send_webhook: v }))}
+                    className="py-1"
+                  />
                   <div>
                     <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">Webhook URL</label>
                     <input
@@ -1973,16 +2093,18 @@ export default function Settings() {
                     }
                   </div>
                   {/* Enable toggle — click doesn't propagate to collapse toggle */}
-                  <label
-                    className="flex items-center gap-1.5 cursor-pointer shrink-0 ml-4"
+                  <div
+                    className="flex items-center gap-2 shrink-0 ml-4"
                     onClick={e => e.stopPropagation()}
                   >
-                    <input
-                      type="checkbox"
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      Enable
+                    </span>
+                    <ToggleSwitch
+                      size="sm"
                       checked={feature.enabled}
-                      className="rounded"
-                      onChange={e => {
-                        const next = e.target.checked;
+                      ariaLabel={`Enable ${feature.label}`}
+                      onChange={(next) => {
                         if (next && !feature.connection_tested) {
                           notify({ type: 'error', message: 'Test the connection successfully before enabling this feature.' });
                           return;
@@ -1992,10 +2114,7 @@ export default function Settings() {
                         saveAiFeature(fid, { enabled: next });
                       }}
                     />
-                    <span className="text-xs font-medium text-gray-600 whitespace-nowrap">
-                      Enable
-                    </span>
-                  </label>
+                  </div>
                 </div>
 
                 {/* ── Expanded body ── */}
@@ -2156,40 +2275,43 @@ export default function Settings() {
 
         </section>
 
-        <section id="settings-other" className="mb-10 scroll-mt-6">
-          <h2 className="mb-1 border-b border-gray-200 pb-2 text-lg font-semibold dark:border-gray-700">Other</h2>
-          <p className="mb-6 text-xs text-gray-500 dark:text-gray-400">
-            Email notifications and lead verification — optional additions to your workflow.
-          </p>
-
-          <div className="mb-8">
-            <h3 className="mb-2 text-base font-semibold text-gray-800 dark:text-gray-100">Notifications</h3>
-            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
-              View your in-app notification history and manage email delivery preferences.
-            </p>
-            <Card className="flex items-center justify-between">
+        <SettingsCard
+          id="settings-other"
+          title="Notifications & Email Verification"
+          description="Email alerts for prospect replies and automatic lead verification before queueing sends."
+        >
+          <div className="space-y-6">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-100">Notification center</h4>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notification Center</h4>
+                  <SettingsBadge tone={notifConfig.enabled ? 'emerald' : 'slate'}>
+                    {notifConfig.enabled ? 'Alerts Active' : 'In-App Only'}
+                  </SettingsBadge>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   {notifConfig.enabled
-                    ? 'Email notifications are enabled. Click to view history and preferences.'
-                    : 'Email notifications are disabled. Click to view history and preferences.'}
+                    ? 'Email notifications are enabled for new replies and inbox health alerts.'
+                    : 'View notification history and enable optional email delivery alerts.'}
                 </p>
               </div>
-              <Button size="sm" variant="outline" onClick={() => window.location.href = '/notifications'}>
-                Open notifications
-              </Button>
-            </Card>
-          </div>
+              <Link
+                to="/notifications"
+                className="shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#062056] no-underline hover:no-underline"
+              >
+                Open Notifications →
+              </Link>
+            </div>
 
-          <div>
-            <h3 className="mb-2 text-base font-semibold text-gray-800 dark:text-gray-100">Email verification</h3>
-            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
-              Verify new leads automatically when they are added to a campaign.
-            </p>
-            <EmailVerificationSettings />
+            <div>
+              <h4 className="mb-1 text-sm font-semibold text-slate-800 dark:text-slate-100">Lead Email Verification</h4>
+              <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+                Verify new leads automatically when they are added to a campaign.
+              </p>
+              <EmailVerificationSettings />
+            </div>
           </div>
-        </section>
+        </SettingsCard>
           </>
         )}
 
@@ -2449,14 +2571,13 @@ export default function Settings() {
                 className="block w-full border rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
               />
               {preSendHook.secret_set && (
-                <label className="mt-1 flex items-center gap-2 text-xs text-gray-500">
-                  <input
-                    type="checkbox"
-                    checked={preSendClearSecret}
-                    onChange={e => setPreSendClearSecret(e.target.checked)}
-                  />
-                  Remove saved secret
-                </label>
+                <SwitchRow
+                  label="Remove saved signing secret"
+                  description="Clears the stored HMAC signing key on next save."
+                  checked={preSendClearSecret}
+                  onChange={setPreSendClearSecret}
+                  className="py-1.5"
+                />
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2571,17 +2692,34 @@ export default function Settings() {
         )}
 
         {activeTab === 'dev' && !isProduction && (
-          <section id="settings-test-mode" className="mb-10 scroll-mt-6">
-            <h2 className="text-lg font-semibold mb-3 border-b border-gray-200 dark:border-gray-700 pb-2">Test mode</h2>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-              When enabled emails are simulated — no real messages are sent.
-            </p>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={testMode} onChange={e => submitTestMode(e.target.checked)} />
-              <span className="text-sm">Enabled</span>
-            </label>
-          </section>
+          <SettingsCard
+            id="settings-test-mode"
+            title="Developer Test Mode"
+            description="Simulate outbound delivery safely during local or staging verification."
+          >
+            <SwitchRow
+              label="Enable Test Mode"
+              badge={testMode ? <SettingsBadge tone="amber">Simulated</SettingsBadge> : <SettingsBadge tone="slate">Live Sends</SettingsBadge>}
+              description="When enabled, emails are simulated locally — no real outbound SMTP/Gmail messages are dispatched."
+              checked={testMode}
+              onChange={(val) => submitTestMode(val)}
+              className="py-1"
+            />
+          </SettingsCard>
         )}
+            </div>
+          </div>
+
+          <StickySaveBar
+            dirty={activeTab === 'setup' && gmailSyncDirty}
+            saving={gmailSyncSaving}
+            onDiscard={() => {
+              if (savedGmailSyncRef.current) setGmailSync(savedGmailSyncRef.current);
+            }}
+            onSave={saveGmailSync}
+            saveLabel="Save Gmail sync"
+            message="You have unsaved Gmail sync changes"
+          />
         </div>
       </div>
 
