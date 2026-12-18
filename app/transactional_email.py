@@ -6,8 +6,11 @@ import html as _html
 import logging
 import os
 import smtplib
+import socket
 import ssl
 from email.message import EmailMessage
+
+import httpx
 
 from app.settings_manager import _normalize_base_url, settings
 
@@ -93,8 +96,18 @@ def smtp_transport_config(*, prefer_auth: bool = False) -> tuple[str, int, str, 
     )
 
 
+def _has_http_transactional_provider() -> bool:
+    return bool(
+        (os.getenv("RESEND_API_KEY") or "").strip()
+        or (os.getenv("BREVO_API_KEY") or "").strip()
+        or (os.getenv("SENDGRID_API_KEY") or "").strip()
+    )
+
+
 def missing_smtp_config_keys(*, prefer_auth: bool = False) -> list[str]:
-    """Return missing SMTP configuration items when transactional email cannot send."""
+    """Return missing delivery configuration items when transactional email cannot send."""
+    if _has_http_transactional_provider():
+        return []
     _host, _port, user, password, _sender = smtp_transport_config(prefer_auth=prefer_auth)
     missing: list[str] = []
     if not user:
@@ -102,6 +115,150 @@ def missing_smtp_config_keys(*, prefer_auth: bool = False) -> list[str]:
     if not password:
         missing.append("SMTP_PASSWORD / SMTP_PASS (or BILLING_SMTP_PASSWORD / AUTH_SMTP_PASSWORD)")
     return missing
+
+
+def _send_via_http_provider_sync(
+    *,
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    from_name: str,
+    from_addr: str,
+    reply_to: str,
+) -> bool | None:
+    """Try Resend / Brevo / SendGrid over HTTPS port 443 when configured.
+
+    Returns True on delivery, False if configured provider rejected/errored, or None
+    if no HTTPS provider API key is present.
+    """
+    explicit = (os.getenv("CUSTOMER_EMAIL_PROVIDER") or os.getenv("EMAIL_PROVIDER") or "").strip().lower()
+    order: list[str] = []
+    if explicit in ("resend", "brevo", "sendgrid"):
+        order.append(explicit)
+    for k, name in (("RESEND_API_KEY", "resend"), ("BREVO_API_KEY", "brevo"), ("SENDGRID_API_KEY", "sendgrid")):
+        if (os.getenv(k) or "").strip() and name not in order:
+            order.append(name)
+    if not order:
+        return None
+
+    for prov in order:
+        try:
+            if prov == "resend":
+                api_key = (os.getenv("RESEND_API_KEY") or "").strip()
+                with httpx.Client(timeout=20.0) as client:
+                    r = client.post(
+                        "https://api.resend.com/emails",
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            "from": f"{from_name} <{from_addr}>",
+                            "to": [to_email],
+                            "reply_to": reply_to,
+                            "subject": subject,
+                            "html": html_body,
+                            "text": text_body,
+                        },
+                    )
+                if 200 <= r.status_code < 300:
+                    return True
+                log.warning("Resend transactional email failed (%s): %s", r.status_code, r.text[:200])
+            elif prov == "brevo":
+                api_key = (os.getenv("BREVO_API_KEY") or "").strip()
+                with httpx.Client(timeout=20.0) as client:
+                    r = client.post(
+                        "https://api.brevo.com/v3/smtp/email",
+                        headers={"api-key": api_key, "Content-Type": "application/json"},
+                        json={
+                            "sender": {"name": from_name, "email": from_addr},
+                            "to": [{"email": to_email}],
+                            "replyTo": {"email": reply_to, "name": from_name},
+                            "subject": subject,
+                            "htmlContent": html_body,
+                            "textContent": text_body,
+                        },
+                    )
+                if 200 <= r.status_code < 300:
+                    return True
+                log.warning("Brevo transactional email failed (%s): %s", r.status_code, r.text[:200])
+            elif prov == "sendgrid":
+                api_key = (os.getenv("SENDGRID_API_KEY") or "").strip()
+                with httpx.Client(timeout=20.0) as client:
+                    r = client.post(
+                        "https://api.sendgrid.com/v3/mail/send",
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            "personalizations": [{"to": [{"email": to_email}]}],
+                            "from": {"email": from_addr, "name": from_name},
+                            "reply_to": {"email": reply_to, "name": from_name},
+                            "subject": subject,
+                            "content": [
+                                {"type": "text/plain", "value": text_body},
+                                {"type": "text/html", "value": html_body},
+                            ],
+                        },
+                    )
+                if 200 <= r.status_code < 300:
+                    return True
+                log.warning("SendGrid transactional email failed (%s): %s", r.status_code, r.text[:200])
+        except Exception as exc:
+            log.warning("%s transactional request error to %s: %s", prov, mask_email(to_email), exc)
+    return False
+
+
+class _IPv4SMTP(smtplib.SMTP):
+    """SMTP client that prefers IPv4 addresses to avoid broken Docker IPv6 routes."""
+
+    def _get_socket(self, host, port, timeout):
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if not infos:
+            return super()._get_socket(host, port, timeout)
+        last_err: Exception | None = None
+        for af, socktype, proto, _canonname, sa in infos:
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(timeout)
+                sock.connect(sa)
+                return sock
+            except OSError as exc:
+                last_err = exc
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+        if last_err is not None:
+            raise last_err
+        return super()._get_socket(host, port, timeout)
+
+
+class _IPv4SMTPSSL(smtplib.SMTP_SSL):
+    """SMTP_SSL client that prefers IPv4 addresses to avoid broken Docker IPv6 routes."""
+
+    def _get_socket(self, host, port, timeout):
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if not infos:
+            return super()._get_socket(host, port, timeout)
+        last_err: Exception | None = None
+        for af, socktype, proto, _canonname, sa in infos:
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(timeout)
+                sock.connect(sa)
+                return self.context.wrap_socket(sock, server_hostname=self._host or host)
+            except OSError as exc:
+                last_err = exc
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+        if last_err is not None:
+            raise last_err
+        return super()._get_socket(host, port, timeout)
 
 
 def get_trusted_base_url() -> str:
@@ -128,8 +285,24 @@ def send_smtp_html_email_sync(
     use_ssl = bool(cfg["use_ssl"])
     smtp_user = str(cfg["user"])
     smtp_password = str(cfg["password"])
-    from_addr = str(cfg["sender"])
+    from_addr = (os.getenv("CUSTOMER_EMAIL_FROM") or str(cfg["sender"]) or SUPPORT_EMAIL).strip()
     configured_from_name = str(cfg["from_name"] or "").strip() or from_name
+
+    # Prefer HTTPS transactional providers (port 443) when configured — works
+    # reliably on PaaS hosts (such as Render Free) where outbound SMTP is blocked.
+    if not inline_images and not attachments:
+        http_sent = _send_via_http_provider_sync(
+            to_email=to_email,
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+            from_name=configured_from_name,
+            from_addr=from_addr,
+            reply_to=reply_to,
+        )
+        if http_sent is True:
+            return True
+
     missing = []
     if not smtp_user:
         missing.append("SMTP_USER")
@@ -137,7 +310,7 @@ def send_smtp_html_email_sync(
         missing.append("SMTP_PASSWORD/SMTP_PASS")
     if missing:
         log.error(
-            "Transactional email NOT sent — missing SMTP configuration (%s): to=%s subject=%s",
+            "Transactional email NOT sent — missing SMTP/HTTPS configuration (%s): to=%s subject=%s",
             ", ".join(missing),
             mask_email(to_email),
             subject,
@@ -171,11 +344,11 @@ def send_smtp_html_email_sync(
     ctx = ssl.create_default_context()
     try:
         if use_ssl or port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) as client:
+            with _IPv4SMTPSSL(host, port, timeout=15, context=ctx) as client:
                 client.login(smtp_user, smtp_password)
                 client.send_message(msg)
         else:
-            with smtplib.SMTP(host, port, timeout=20) as client:
+            with _IPv4SMTP(host, port, timeout=15) as client:
                 client.ehlo()
                 client.starttls(context=ctx)
                 client.ehlo()
@@ -183,7 +356,14 @@ def send_smtp_html_email_sync(
                 client.send_message(msg)
         return True
     except Exception as exc:
-        log.warning("Failed sending transactional email to %s: %s", mask_email(to_email), exc)
+        log.warning(
+            "Failed sending transactional email via SMTP (%s:%s) to %s: %s "
+            "(Note: Render Free blocks outbound SMTP ports 25/465/587; set BREVO_API_KEY or RESEND_API_KEY for HTTPS port 443 delivery)",
+            host,
+            port,
+            mask_email(to_email),
+            exc,
+        )
         return False
 
 

@@ -1155,7 +1155,11 @@ async def forgot_password(
             purpose="forgot_password",
         )
         if not sent:
-            log.warning("Password reset OTP email dispatch failed for user_id=%s", user.id)
+            log.error("Password reset OTP email dispatch failed for user_id=%s", user.id)
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to send the verification OTP email right now. Please try again later or contact support.",
+            )
 
     return {"detail": FORGOT_PASSWORD_GENERIC_DETAIL}
 

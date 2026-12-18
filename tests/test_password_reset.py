@@ -146,6 +146,15 @@ def test_forgot_password_fails_explicitly_when_smtp_unconfigured(client: TestCli
     assert sent_emails == []
 
 
+def test_forgot_password_surfaces_503_when_transport_fails(client: TestClient, monkeypatch):
+    _register_and_login(client, email="failmail@sellgym.in")
+    monkeypatch.setattr("app.transactional_email.send_smtp_html_email_sync", lambda **kwargs: False)
+
+    res = client.post("/api/auth/forgot-password", json={"email": "failmail@sellgym.in"})
+    assert res.status_code == 503
+    assert "unable to send" in res.json()["detail"].lower()
+
+
 def test_forgot_password_otp_no_enumeration_and_verify_flow(client: TestClient, sent_emails):
     _register_and_login(client, email="Alice@SellGym.in")
 
