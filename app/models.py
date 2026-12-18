@@ -118,11 +118,13 @@ class APIKey(Base):
 
 
 class PasswordResetToken(Base):
-    """Single-use, time-limited password reset token (SHA-256 hashed at rest)."""
+    """Single-use, time-limited password reset / OTP token (SHA-256 hashed at rest)."""
     __tablename__ = "password_reset_token"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
     token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    purpose = Column(String(32), default="forgot_password", nullable=False)
+    failed_attempts = Column(Integer, default=0, nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
     used_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)

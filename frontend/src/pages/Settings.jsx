@@ -28,6 +28,7 @@ import {
 } from '../components/ui/SettingsPrimitives';
 import Markdown from '../components/Markdown';
 import EmailVerificationSettings from '../components/EmailVerificationSettings';
+import PasswordOtpFields, { checkPasswordRules } from '../components/PasswordOtpFields';
 
 const SETTINGS_TABS = [
   { id: 'general', label: 'General' },
@@ -141,6 +142,79 @@ export default function Settings() {
   const [adminUsers, setAdminUsers] = useState([]);
   const [inviteForm, setInviteForm] = useState({ username: '', email: '', password: '' });
   const [inviteBusy, setInviteBusy] = useState(false);
+
+  // OTP-based authenticated password update flow
+  const [pwStep, setPwStep] = useState('idle'); // 'idle' | 'otp' | 'password'
+  const [pwOtp, setPwOtp] = useState('');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState('');
+
+  const handleSendChangePwOtp = async () => {
+    setPwError('');
+    setPwBusy(true);
+    try {
+      await api.post('/auth/change-password/send-otp', {});
+      notify({ type: 'success', message: `6-digit verification OTP sent to ${user?.email || 'your email'}.` });
+      setPwStep('otp');
+    } catch (err) {
+      setPwError(err.message || 'Unable to send OTP.');
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const handleVerifyChangePwOtp = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    const cleanOtp = pwOtp.replace(/\D/g, '').slice(0, 6);
+    if (cleanOtp.length !== 6) {
+      setPwError('Enter the 6-digit OTP code sent to your email.');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await api.post('/auth/change-password/verify-otp', { otp: cleanOtp });
+      setPwOtp(cleanOtp);
+      setPwStep('password');
+    } catch (err) {
+      setPwError(err.message || 'Invalid or expired OTP.');
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const handleUpdatePasswordWithOtp = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    const rules = checkPasswordRules(pwNew, pwConfirm);
+    if (!rules.hasLength || !rules.hasUpper || !rules.hasLower || !rules.hasDigit) {
+      setPwError('Password must be at least 8 characters with uppercase, lowercase, and a number.');
+      return;
+    }
+    if (!rules.matches) {
+      setPwError('Passwords do not match.');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await api.put('/auth/change-password', {
+        otp: pwOtp.trim(),
+        new_password: pwNew,
+        confirm_password: pwConfirm,
+      });
+      notify({ type: 'success', message: 'Password updated successfully.' });
+      setPwStep('idle');
+      setPwOtp('');
+      setPwNew('');
+      setPwConfirm('');
+    } catch (err) {
+      setPwError(err.message || 'Could not update password.');
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   const loadAdminUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -1232,6 +1306,90 @@ export default function Settings() {
                     Configure →
                   </Link>
                 </div>
+              </div>
+
+              {/* Update Password via Email OTP */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Update Password (Email OTP)
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Verify your identity with a 6-digit OTP sent to {user.email} before setting a new password.
+                    </p>
+                  </div>
+                  {pwStep === 'idle' && (
+                    <Button size="sm" variant="outline" disabled={pwBusy} onClick={handleSendChangePwOtp}>
+                      {pwBusy ? 'Sending OTP…' : 'Send OTP'}
+                    </Button>
+                  )}
+                </div>
+
+                {pwStep === 'otp' && (
+                  <form onSubmit={handleVerifyChangePwOtp} className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800 max-w-sm">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Enter 6-digit OTP
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={pwOtp}
+                        onChange={(e) => setPwOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="123456"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono tracking-[0.35em] text-center dark:bg-slate-900 dark:border-slate-700"
+                        disabled={pwBusy}
+                      />
+                    </div>
+                    {pwError && <p className="text-xs text-red-600">{pwError}</p>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="submit" size="sm" disabled={pwBusy}>
+                        {pwBusy ? 'Verifying…' : 'Verify OTP'}
+                      </Button>
+                      <Button type="button" size="sm" variant="outline" disabled={pwBusy} onClick={handleSendChangePwOtp}>
+                        Resend OTP
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => { setPwStep('idle'); setPwOtp(''); setPwError(''); }}
+                        className="text-xs text-slate-500 hover:text-slate-800 px-2"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {pwStep === 'password' && (
+                  <form onSubmit={handleUpdatePasswordWithOtp} className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800 max-w-md">
+                    <div className="text-xs font-medium text-emerald-700">OTP verified. Enter your new password below:</div>
+                    <PasswordOtpFields
+                      idPrefix="settings-pw"
+                      newPassword={pwNew}
+                      onNewPasswordChange={setPwNew}
+                      confirmPassword={pwConfirm}
+                      onConfirmPasswordChange={setPwConfirm}
+                      disabled={pwBusy}
+                    />
+                    {pwError && <p className="text-xs text-red-600">{pwError}</p>}
+                    <div className="flex items-center gap-2">
+                      <Button type="submit" size="sm" disabled={pwBusy}>
+                        {pwBusy ? 'Updating…' : 'Update Password'}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => { setPwStep('idle'); setPwOtp(''); setPwNew(''); setPwConfirm(''); setPwError(''); }}
+                        className="text-xs text-slate-500 hover:text-slate-800 px-2"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {pwStep === 'idle' && pwError && <p className="text-xs text-red-600">{pwError}</p>}
               </div>
 
               {isAdmin && (

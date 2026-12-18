@@ -376,6 +376,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             or path.startswith("/forgot-password")
             or path.startswith("/api/auth/reset-password")
             or path.startswith("/api/auth/forgot-password")
+            or path.startswith("/api/auth/verify-reset-otp")
+            or path.startswith("/api/auth/change-password")
         ):
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["Cache-Control"] = "no-store"

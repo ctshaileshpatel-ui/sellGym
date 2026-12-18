@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import logging
 import os
 import secrets
@@ -87,6 +88,7 @@ from app.transactional_email import (
     get_trusted_base_url,
     missing_smtp_config_keys,
     send_password_changed_email,
+    send_password_otp_email,
     send_password_reset_email,
 )
 
@@ -132,10 +134,17 @@ def _hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-PASSWORD_RESET_EXPIRE_MINUTES = 20
+def _hash_otp_code(user_id: int, otp: str) -> str:
+    from app.auth import SECRET_KEY
+
+    return hashlib.sha256(f"{SECRET_KEY}:otp:{int(user_id)}:{(otp or '').strip()}".encode("utf-8")).hexdigest()
+
+
+PASSWORD_RESET_EXPIRE_MINUTES = 15
+OTP_MAX_FAILED_ATTEMPTS = 5
 FORGOT_PASSWORD_GENERIC_DETAIL = (
-    "If an account exists with this email address, you will receive a password "
-    "reset link shortly. Please check your inbox."
+    "If an account exists with this email address, a 6-digit verification OTP "
+    "has been sent. Please check your inbox."
 )
 
 
@@ -172,13 +181,27 @@ class LoginRequest(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
+    current_password: str | None = None
+    otp: str | None = None
     new_password: str = Field(min_length=8, max_length=128)
+    confirm_password: str | None = None
 
     @field_validator("new_password")
     @classmethod
     def password_strength(cls, v: str) -> str:
         return _validate_password_strength(v)
+
+
+class ChangePasswordOtpVerifyRequest(BaseModel):
+    otp: str = Field(min_length=4, max_length=12)
+
+    @field_validator("otp")
+    @classmethod
+    def clean_otp(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise ValueError("Enter a valid 6-digit OTP code")
+        return cleaned
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -190,17 +213,56 @@ class ForgotPasswordRequest(BaseModel):
         return _normalize_email_format(v)
 
 
+class VerifyResetOtpRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    otp: str = Field(min_length=4, max_length=12)
+
+    @field_validator("email")
+    @classmethod
+    def email_format(cls, v: str) -> str:
+        return _normalize_email_format(v)
+
+    @field_validator("otp")
+    @classmethod
+    def clean_otp(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise ValueError("Enter a valid 6-digit OTP code")
+        return cleaned
+
+
 class ResetPasswordRequest(BaseModel):
-    token: str = Field(min_length=16, max_length=512)
+    token: str | None = None
+    email: str | None = None
+    otp: str | None = None
     new_password: str = Field(min_length=8, max_length=128)
     confirm_password: str | None = None
 
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        return _normalize_email_format(v)
+
     @field_validator("token")
     @classmethod
-    def clean_token(cls, v: str) -> str:
-        cleaned = (v or "").strip()
+    def clean_token(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = v.strip()
         if len(cleaned) < 16:
             raise ValueError("Invalid password reset token")
+        return cleaned
+
+    @field_validator("otp")
+    @classmethod
+    def clean_otp(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = v.strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise ValueError("Enter a valid 6-digit OTP code")
         return cleaned
 
     @field_validator("new_password")
@@ -798,28 +860,227 @@ async def get_me(user=Depends(get_current_user)):
     )
 
 
-@router.put("/change-password")
-async def change_password(
-    data: ChangePasswordRequest,
+async def _verify_active_otp_row(
+    db: AsyncSession,
+    *,
+    user: User | None,
+    otp: str,
+    purpose: str,
+    client_ip: str,
+) -> PasswordResetToken:
+    """Validate an active 6-digit OTP without consuming it yet, enforcing attempt limits."""
+    now = utcnow()
+    if user is None or not user.is_active:
+        record_reset_password_failure(client_ip)
+        raise HTTPException(status_code=400, detail="Invalid or expired OTP code.")
+
+    row = (
+        await db.execute(
+            select(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.purpose == purpose,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .order_by(PasswordResetToken.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if row is None:
+        record_reset_password_failure(client_ip)
+        raise HTTPException(status_code=400, detail="No active OTP code found. Please request a new OTP.")
+
+    if row.expires_at <= now:
+        row.used_at = now
+        await db.commit()
+        record_reset_password_failure(client_ip)
+        raise HTTPException(status_code=400, detail="This OTP code has expired. Please request a new one.")
+
+    expected_hash = _hash_otp_code(user.id, otp)
+    if not hmac.compare_digest(row.token_hash, expected_hash):
+        row.failed_attempts = int(getattr(row, "failed_attempts", 0) or 0) + 1
+        locked_out = row.failed_attempts >= OTP_MAX_FAILED_ATTEMPTS
+        if locked_out:
+            row.used_at = now
+        await db.commit()
+        record_reset_password_failure(client_ip)
+        if locked_out:
+            raise HTTPException(
+                status_code=400,
+                detail="Too many incorrect OTP attempts. Please request a new verification code.",
+            )
+        raise HTTPException(status_code=400, detail="Invalid OTP code. Please check the 6-digit code and try again.")
+
+    return row
+
+
+@router.post("/change-password/send-otp")
+async def send_change_password_otp(
     request: Request,
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Change the current user's password."""
-    if not user.password_hash or not verify_password(data.current_password, user.password_hash):
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    """Send a 6-digit OTP to the authenticated user's email before updating password."""
+    client_ip = client_ip_from_request(request)
+    retry_after = check_forgot_password(client_ip, user.email)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=FORGOT_PASSWORD_RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(retry_after)},
+        )
+    record_forgot_password(client_ip, user.email)
+
+    missing_smtp = missing_smtp_config_keys(prefer_auth=True)
+    if missing_smtp:
+        log.error("Change-password OTP requested but SMTP is unconfigured (%s)", ", ".join(missing_smtp))
+        raise HTTPException(
+            status_code=503,
+            detail="Email OTP delivery is currently unavailable. Please contact support.",
+        )
+
+    now = utcnow()
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.purpose == "update_password",
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    db.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=_hash_otp_code(user.id, otp_code),
+            purpose="update_password",
+            failed_attempts=0,
+            expires_at=now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
+            created_at=now,
+        )
+    )
+    await db.commit()
+
+    sent = await send_password_otp_email(
+        to_email=user.email,
+        otp_code=otp_code,
+        expires_minutes=PASSWORD_RESET_EXPIRE_MINUTES,
+        purpose="update_password",
+    )
+    if not sent:
+        raise HTTPException(status_code=502, detail="Could not send verification OTP email. Please try again.")
+    return {"ok": True, "detail": "A 6-digit verification OTP has been sent to your email."}
+
+
+@router.post("/change-password/verify-otp")
+async def verify_change_password_otp(
+    data: ChangePasswordOtpVerifyRequest,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify the authenticated user's 6-digit password-update OTP."""
+    client_ip = client_ip_from_request(request)
+    retry_after = check_reset_password(client_ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=RESET_PASSWORD_RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(retry_after)},
+        )
+    await _verify_active_otp_row(
+        db,
+        user=user,
+        otp=data.otp,
+        purpose="update_password",
+        client_ip=client_ip,
+    )
+    return {"ok": True, "verified": True}
+
+
+@router.put("/change-password")
+async def change_password(
+    data: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update the authenticated user's password via 6-digit OTP (or legacy current_password)."""
+    client_ip = client_ip_from_request(request)
+    if data.confirm_password is not None and data.new_password != data.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match")
+
+    used_otp = False
+    if data.otp and data.otp.strip():
+        clean_otp = data.otp.strip()
+        if not clean_otp.isdigit() or len(clean_otp) != 6:
+            raise HTTPException(status_code=400, detail="Enter a valid 6-digit OTP code")
+        retry_after = check_reset_password(client_ip)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=RESET_PASSWORD_RATE_LIMIT_DETAIL,
+                headers={"Retry-After": str(retry_after)},
+            )
+        otp_row = await _verify_active_otp_row(
+            db,
+            user=user,
+            otp=clean_otp,
+            purpose="update_password",
+            client_ip=client_ip,
+        )
+        now = utcnow()
+        consumed = (
+            await db.execute(
+                update(PasswordResetToken)
+                .where(
+                    PasswordResetToken.id == otp_row.id,
+                    PasswordResetToken.used_at.is_(None),
+                    PasswordResetToken.expires_at > now,
+                )
+                .values(used_at=now)
+                .returning(PasswordResetToken.id)
+            )
+        ).first()
+        if consumed is None:
+            raise HTTPException(status_code=400, detail="This OTP code has already been used.")
+        used_otp = True
+    elif data.current_password is not None:
+        if not user.password_hash or not verify_password(data.current_password, user.password_hash):
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
+    else:
+        raise HTTPException(status_code=400, detail="Provide a valid 6-digit OTP or your current password")
+
     from app.activity_log import record_user_activity
 
+    now = utcnow()
     user.password_hash = hash_password(data.new_password)
+    if used_otp:
+        user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+        await db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
     await record_user_activity(
         db,
         user_id=user.id,
         event_type="password_changed",
-        auth_method="password",
+        auth_method="otp" if used_otp else "password",
         request=request,
         user=user,
     )
-    await db.flush()
+    await db.commit()
+    clear_reset_password(client_ip)
+    if used_otp:
+        _issue_session_cookies(response, user)
+        await send_password_changed_email(to_email=user.email)
     return {"detail": "Password changed"}
 
 
@@ -829,7 +1090,7 @@ async def forgot_password(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Issue a single-use password reset link without enumerating account existence."""
+    """Send a single-use 6-digit OTP without enumerating account existence."""
     client_ip = client_ip_from_request(request)
     retry_after = check_forgot_password(client_ip, data.email)
     if retry_after is not None:
@@ -858,20 +1119,22 @@ async def forgot_password(
         from app.activity_log import record_user_activity
 
         now = utcnow()
-        raw_token = secrets.token_urlsafe(32)
-        token_hash = _hash_reset_token(raw_token)
-        # Invalidate prior outstanding reset tokens for this account.
+        otp_code = f"{secrets.randbelow(1_000_000):06d}"
+        # Invalidate prior outstanding reset OTPs/tokens for this account.
         await db.execute(
             update(PasswordResetToken)
             .where(
                 PasswordResetToken.user_id == user.id,
+                PasswordResetToken.purpose == "forgot_password",
                 PasswordResetToken.used_at.is_(None),
             )
             .values(used_at=now)
         )
         reset_row = PasswordResetToken(
             user_id=user.id,
-            token_hash=token_hash,
+            token_hash=_hash_otp_code(user.id, otp_code),
+            purpose="forgot_password",
+            failed_attempts=0,
             expires_at=now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
             created_at=now,
         )
@@ -880,21 +1143,50 @@ async def forgot_password(
             db,
             user_id=user.id,
             event_type="password_reset_requested",
-            auth_method="password",
+            auth_method="otp",
             request=request,
         )
         await db.commit()
 
-        reset_url = f"{get_trusted_base_url()}/reset-password?token={raw_token}"
-        sent = await send_password_reset_email(
+        sent = await send_password_otp_email(
             to_email=user.email,
-            reset_url=reset_url,
+            otp_code=otp_code,
             expires_minutes=PASSWORD_RESET_EXPIRE_MINUTES,
+            purpose="forgot_password",
         )
         if not sent:
-            log.warning("Password reset email dispatch failed for user_id=%s", user.id)
+            log.warning("Password reset OTP email dispatch failed for user_id=%s", user.id)
 
     return {"detail": FORGOT_PASSWORD_GENERIC_DETAIL}
+
+
+@router.post("/verify-reset-otp")
+async def verify_reset_otp(
+    data: VerifyResetOtpRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify the 6-digit forgot-password OTP before showing new password fields."""
+    client_ip = client_ip_from_request(request)
+    retry_after = check_reset_password(client_ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=RESET_PASSWORD_RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    user = (
+        await db.execute(select(User).where(func.lower(User.email) == data.email))
+    ).scalar_one_or_none()
+    await _verify_active_otp_row(
+        db,
+        user=user,
+        otp=data.otp,
+        purpose="forgot_password",
+        client_ip=client_ip,
+    )
+    return {"ok": True, "verified": True}
 
 
 @router.post("/reset-password")
@@ -904,7 +1196,7 @@ async def reset_password(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
-    """Consume a valid password reset token atomically, update password, and invalidate old sessions."""
+    """Consume a verified OTP (or reset token) atomically, update password, and invalidate old sessions."""
     client_ip = client_ip_from_request(request)
     retry_after = check_reset_password(client_ip)
     if retry_after is not None:
@@ -917,34 +1209,63 @@ async def reset_password(
     if data.confirm_password is not None and data.new_password != data.confirm_password:
         raise HTTPException(status_code=400, detail="Passwords do not match")
 
-    token_hash = _hash_reset_token(data.token)
     now = utcnow()
-    consumed = (
-        await db.execute(
-            update(PasswordResetToken)
-            .where(
-                PasswordResetToken.token_hash == token_hash,
-                PasswordResetToken.used_at.is_(None),
-                PasswordResetToken.expires_at > now,
-            )
-            .values(used_at=now)
-            .returning(PasswordResetToken.id, PasswordResetToken.user_id)
-        )
-    ).first()
+    consumed = None
 
-    if consumed is None:
-        record_reset_password_failure(client_ip)
-        existing = (
-            await db.execute(
-                select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
-            )
+    if data.email and data.otp:
+        target_user = (
+            await db.execute(select(User).where(func.lower(User.email) == data.email))
         ).scalar_one_or_none()
-        if existing is not None:
-            if existing.used_at is not None:
-                raise HTTPException(status_code=400, detail="This password reset link has already been used.")
-            if existing.expires_at <= now:
-                raise HTTPException(status_code=400, detail="This password reset link has expired. Please request a new one.")
-        raise HTTPException(status_code=400, detail="Invalid password reset link.")
+        otp_row = await _verify_active_otp_row(
+            db,
+            user=target_user,
+            otp=data.otp,
+            purpose="forgot_password",
+            client_ip=client_ip,
+        )
+        consumed = (
+            await db.execute(
+                update(PasswordResetToken)
+                .where(
+                    PasswordResetToken.id == otp_row.id,
+                    PasswordResetToken.used_at.is_(None),
+                    PasswordResetToken.expires_at > now,
+                )
+                .values(used_at=now)
+                .returning(PasswordResetToken.id, PasswordResetToken.user_id)
+            )
+        ).first()
+        if consumed is None:
+            raise HTTPException(status_code=400, detail="This OTP code has already been used.")
+    elif data.token:
+        token_hash = _hash_reset_token(data.token)
+        consumed = (
+            await db.execute(
+                update(PasswordResetToken)
+                .where(
+                    PasswordResetToken.token_hash == token_hash,
+                    PasswordResetToken.used_at.is_(None),
+                    PasswordResetToken.expires_at > now,
+                )
+                .values(used_at=now)
+                .returning(PasswordResetToken.id, PasswordResetToken.user_id)
+            )
+        ).first()
+        if consumed is None:
+            record_reset_password_failure(client_ip)
+            existing = (
+                await db.execute(
+                    select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                if existing.used_at is not None:
+                    raise HTTPException(status_code=400, detail="This password reset link has already been used.")
+                if existing.expires_at <= now:
+                    raise HTTPException(status_code=400, detail="This password reset link has expired. Please request a new one.")
+            raise HTTPException(status_code=400, detail="Invalid password reset link.")
+    else:
+        raise HTTPException(status_code=400, detail="Enter your email and 6-digit OTP code.")
 
     user_id = int(consumed[1])
     user = await db.get(User, user_id)
@@ -961,7 +1282,7 @@ async def reset_password(
         db,
         user_id=user.id,
         event_type="password_reset_completed",
-        auth_method="password",
+        auth_method="otp" if (data.email and data.otp) else "password",
         request=request,
         user=user,
     )

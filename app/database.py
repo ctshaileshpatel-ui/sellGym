@@ -604,6 +604,8 @@ async def _run_migrations(conn) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS ix_password_reset_token_user_id ON password_reset_token (user_id)",
         "CREATE INDEX IF NOT EXISTS ix_password_reset_token_expires_at ON password_reset_token (expires_at)",
+        "ALTER TABLE password_reset_token ADD COLUMN IF NOT EXISTS purpose VARCHAR(32) NOT NULL DEFAULT 'forgot_password'",
+        "ALTER TABLE password_reset_token ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0",
         # 2026-12-18: Gmail OAuth resilience status + Customer Management + Email Automation
         "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS connection_status VARCHAR(32) NOT NULL DEFAULT 'connected'",
         "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT ''",

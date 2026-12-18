@@ -1,9 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo';
-
-const INPUT_CLASS =
-  'w-full border border-gray-300 rounded-lg pl-3 pr-16 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#062056]/25 focus:border-[#062056]';
+import PasswordOtpFields, { checkPasswordRules } from '../components/PasswordOtpFields';
 
 function parseDetailMessage(text) {
   try {
@@ -11,7 +9,7 @@ function parseDetailMessage(text) {
     const d = j.detail;
     if (typeof d === 'string') return d;
     if (Array.isArray(d)) {
-      return d.map(x => (typeof x === 'string' ? x : x.msg || JSON.stringify(x))).join(' ');
+      return d.map((x) => (typeof x === 'string' ? x : x.msg || JSON.stringify(x))).join(' ');
     }
   } catch {
     /* ignore */
@@ -25,27 +23,9 @@ export default function ResetPassword() {
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
-
-  const checks = useMemo(() => {
-    const hasLength = newPassword.length >= 8;
-    const hasUpper = /[A-Z]/.test(newPassword);
-    const hasLower = /[a-z]/.test(newPassword);
-    const hasDigit = /\d/.test(newPassword);
-    const matches = Boolean(newPassword) && newPassword === confirmPassword;
-    return {
-      hasLength,
-      hasUpper,
-      hasLower,
-      hasDigit,
-      matches,
-      allValid: hasLength && hasUpper && hasLower && hasDigit && matches,
-    };
-  }, [newPassword, confirmPassword]);
 
   const tokenMissing = !token || token.length < 16;
 
@@ -53,9 +33,10 @@ export default function ResetPassword() {
     e.preventDefault();
     setError('');
     if (tokenMissing) {
-      setError('Invalid or missing password reset link. Request a new one below.');
+      setError('Invalid or missing password reset link. Request a fresh OTP below.');
       return;
     }
+    const checks = checkPasswordRules(newPassword, confirmPassword);
     if (!checks.hasLength || !checks.hasUpper || !checks.hasLower || !checks.hasDigit) {
       setError('Password must be at least 8 characters with uppercase, lowercase, and a number.');
       return;
@@ -89,20 +70,6 @@ export default function ResetPassword() {
     }
   };
 
-  const renderRequirement = (ok, label) => (
-    <li className={`flex items-center gap-2 text-xs ${ok ? 'text-emerald-700 font-medium' : 'text-slate-500'}`}>
-      <span
-        className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${
-          ok ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'
-        }`}
-        aria-hidden="true"
-      >
-        {ok ? '✓' : '•'}
-      </span>
-      <span>{label}</span>
-    </li>
-  );
-
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-white to-lime-50/50 px-4 py-10">
       <div className="max-w-md w-full space-y-6 p-8 bg-white rounded-2xl shadow-xl border border-slate-200/80">
@@ -110,7 +77,7 @@ export default function ResetPassword() {
           <BrandLogo variant="full" />
           <h1 className="mt-5 text-xl font-bold text-[#062056]">Set a new password</h1>
           <p className="mt-1.5 text-sm text-slate-600">
-            Choose a strong password to secure your sellGym account.
+            Choose a strong password to secure your SellGym account.
           </p>
         </div>
 
@@ -136,16 +103,16 @@ export default function ResetPassword() {
           <div className="space-y-4">
             <div
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50/80 p-4 text-sm text-red-800 space-y-1"
+              className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 space-y-1"
             >
-              <p className="font-semibold">Invalid reset link</p>
-              <p>This password reset link is missing or malformed. Please request a fresh link.</p>
+              <p className="font-semibold text-[#062056]">Reset password with 6-digit email OTP</p>
+              <p>Request a quick 6-digit OTP to your email address to set a new password.</p>
             </div>
             <Link
               to="/forgot-password"
               className="block w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-[#062056] hover:bg-[#0B2F70] transition-colors text-center shadow-sm"
             >
-              Request New Reset Link
+              Reset Password with OTP
             </Link>
             <div className="text-center">
               <Link to="/login" className="text-sm font-medium text-slate-600 hover:text-[#062056]">
@@ -155,72 +122,23 @@ export default function ResetPassword() {
           </div>
         ) : (
           <form className="space-y-4" onSubmit={handleSubmit} noValidate>
-            <div className="space-y-1 text-left">
-              <label htmlFor="reset-new-password" className="block text-sm font-medium text-gray-700">
-                New Password
-              </label>
-              <div className="relative">
-                <input
-                  id="reset-new-password"
-                  type={showNew ? 'text' : 'password'}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className={INPUT_CLASS}
-                  autoComplete="new-password"
-                  autoFocus
-                  disabled={busy}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNew((v) => !v)}
-                  aria-label={showNew ? 'Hide new password' : 'Show new password'}
-                  className="absolute inset-y-0 right-2.5 flex items-center text-xs font-medium text-slate-500 hover:text-[#062056]"
-                >
-                  {showNew ? 'Hide' : 'Show'}
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-1 text-left">
-              <label htmlFor="reset-confirm-password" className="block text-sm font-medium text-gray-700">
-                Confirm Password
-              </label>
-              <div className="relative">
-                <input
-                  id="reset-confirm-password"
-                  type={showConfirm ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className={INPUT_CLASS}
-                  autoComplete="new-password"
-                  disabled={busy}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirm((v) => !v)}
-                  aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
-                  className="absolute inset-y-0 right-2.5 flex items-center text-xs font-medium text-slate-500 hover:text-[#062056]"
-                >
-                  {showConfirm ? 'Hide' : 'Show'}
-                </button>
-              </div>
-            </div>
-
-            <ul className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-1.5">
-              {renderRequirement(checks.hasLength, 'At least 8 characters')}
-              {renderRequirement(checks.hasUpper, 'At least one uppercase letter (A-Z)')}
-              {renderRequirement(checks.hasLower, 'At least one lowercase letter (a-z)')}
-              {renderRequirement(checks.hasDigit, 'At least one number (0-9)')}
-              {renderRequirement(checks.matches, 'Passwords match')}
-            </ul>
+            <PasswordOtpFields
+              idPrefix="reset"
+              newPassword={newPassword}
+              onNewPasswordChange={setNewPassword}
+              confirmPassword={confirmPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              disabled={busy}
+              autoFocus
+            />
 
             {error && (
               <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700 space-y-1">
                 <p>{error}</p>
                 <p className="text-xs">
-                  Need a fresh link?{' '}
+                  Need a verification code?{' '}
                   <Link to="/forgot-password" className="font-semibold underline hover:text-red-900">
-                    Request another reset email
+                    Use 6-digit OTP recovery
                   </Link>
                 </p>
               </div>

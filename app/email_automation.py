@@ -505,12 +505,13 @@ def send_provider_email_sync(
         except Exception as exc:
             return ProviderSendResult(False, "sendgrid", error=str(exc)[:220], transient=True)
 
+    smtp_from_name = (os.getenv("SMTP_FROM_NAME") or "SellGym").strip() or "SellGym"
     ok = send_smtp_html_email_sync(
         to_email=to_email,
         subject=subject,
         html_body=html_body,
         text_body=text_body,
-        from_name="sellGym",
+        from_name=smtp_from_name,
         reply_to=SUPPORT_EMAIL,
         prefer_auth=True,
     )

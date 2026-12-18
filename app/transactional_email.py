@@ -34,7 +34,18 @@ def _first_env(*names: str, default: str = "") -> str:
     return default
 
 
-def smtp_transport_config(*, prefer_auth: bool = False) -> tuple[str, int, str, str, str]:
+def _parse_bool_env(raw: str | None) -> bool | None:
+    if raw is None or not raw.strip():
+        return None
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def smtp_transport_settings(*, prefer_auth: bool = False) -> dict[str, object]:
     """Resolve transactional SMTP settings from env vars (AUTH_SMTP_* / BILLING_SMTP_* / SMTP_*)."""
     prefixes = ("AUTH_SMTP", "BILLING_SMTP", "SMTP") if prefer_auth else ("BILLING_SMTP", "SMTP")
     host = _first_env(*(f"{p}_HOST" for p in prefixes), default="smtp.gmail.com")
@@ -43,10 +54,43 @@ def smtp_transport_config(*, prefer_auth: bool = False) -> tuple[str, int, str, 
         port = int(port_raw)
     except ValueError:
         port = 587
+    secure_flag = None
+    for p in prefixes:
+        parsed = _parse_bool_env(os.getenv(f"{p}_SECURE"))
+        if parsed is not None:
+            secure_flag = parsed
+            break
+    use_ssl = bool(secure_flag) if secure_flag is not None else (port == 465)
+    if port == 465:
+        use_ssl = True
     user = _first_env(*(f"{p}_USER" for p in prefixes))
-    password = _first_env(*(f"{p}_PASSWORD" for p in prefixes))
+    password_keys: list[str] = []
+    for p in prefixes:
+        password_keys.extend((f"{p}_PASSWORD", f"{p}_PASS"))
+    password = _first_env(*password_keys)
     sender = _first_env(*(f"{p}_FROM" for p in prefixes), default=(user or SUPPORT_EMAIL))
-    return host, port, user, password, sender
+    from_name = _first_env(*(f"{p}_FROM_NAME" for p in prefixes), default="")
+    return {
+        "host": host,
+        "port": port,
+        "use_ssl": use_ssl,
+        "user": user,
+        "password": password,
+        "sender": sender,
+        "from_name": from_name,
+    }
+
+
+def smtp_transport_config(*, prefer_auth: bool = False) -> tuple[str, int, str, str, str]:
+    """Resolve transactional SMTP settings tuple (host, port, user, password, sender)."""
+    cfg = smtp_transport_settings(prefer_auth=prefer_auth)
+    return (
+        str(cfg["host"]),
+        int(cfg["port"]),
+        str(cfg["user"]),
+        str(cfg["password"]),
+        str(cfg["sender"]),
+    )
 
 
 def missing_smtp_config_keys(*, prefer_auth: bool = False) -> list[str]:
@@ -56,7 +100,7 @@ def missing_smtp_config_keys(*, prefer_auth: bool = False) -> list[str]:
     if not user:
         missing.append("SMTP_USER (or BILLING_SMTP_USER / AUTH_SMTP_USER)")
     if not password:
-        missing.append("SMTP_PASSWORD (or BILLING_SMTP_PASSWORD / AUTH_SMTP_PASSWORD)")
+        missing.append("SMTP_PASSWORD / SMTP_PASS (or BILLING_SMTP_PASSWORD / AUTH_SMTP_PASSWORD)")
     return missing
 
 
@@ -71,19 +115,26 @@ def send_smtp_html_email_sync(
     subject: str,
     html_body: str,
     text_body: str,
-    from_name: str = "sellGym",
+    from_name: str = "SellGym",
     reply_to: str = SUPPORT_EMAIL,
     inline_images: list[tuple[str, bytes, str]] | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
     prefer_auth: bool = False,
 ) -> bool:
     """Send a multipart plain-text + HTML email via configured transactional SMTP."""
-    host, port, smtp_user, smtp_password, from_addr = smtp_transport_config(prefer_auth=prefer_auth)
+    cfg = smtp_transport_settings(prefer_auth=prefer_auth)
+    host = str(cfg["host"])
+    port = int(cfg["port"])
+    use_ssl = bool(cfg["use_ssl"])
+    smtp_user = str(cfg["user"])
+    smtp_password = str(cfg["password"])
+    from_addr = str(cfg["sender"])
+    configured_from_name = str(cfg["from_name"] or "").strip() or from_name
     missing = []
     if not smtp_user:
         missing.append("SMTP_USER")
     if not smtp_password:
-        missing.append("SMTP_PASSWORD")
+        missing.append("SMTP_PASSWORD/SMTP_PASS")
     if missing:
         log.error(
             "Transactional email NOT sent — missing SMTP configuration (%s): to=%s subject=%s",
@@ -94,7 +145,7 @@ def send_smtp_html_email_sync(
         return False
 
     msg = EmailMessage()
-    msg["From"] = f"{from_name} <{from_addr}>"
+    msg["From"] = f"{configured_from_name} <{from_addr}>"
     msg["To"] = to_email
     msg["Reply-To"] = reply_to
     msg["Subject"] = subject
@@ -119,7 +170,7 @@ def send_smtp_html_email_sync(
 
     ctx = ssl.create_default_context()
     try:
-        if port == 465:
+        if use_ssl or port == 465:
             with smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) as client:
                 client.login(smtp_user, smtp_password)
                 client.send_message(msg)
@@ -134,6 +185,62 @@ def send_smtp_html_email_sync(
     except Exception as exc:
         log.warning("Failed sending transactional email to %s: %s", mask_email(to_email), exc)
         return False
+
+
+async def send_password_otp_email(
+    *,
+    to_email: str,
+    otp_code: str,
+    expires_minutes: int = 15,
+    purpose: str = "forgot_password",
+) -> bool:
+    """Send a 6-digit OTP verification code over transactional SMTP for password reset/update."""
+    safe_email = _html.escape(to_email)
+    safe_otp = _html.escape(otp_code)
+    action_label = "update your SellGym password" if purpose == "update_password" else "reset your SellGym password"
+    subject = f"Your SellGym verification code: {otp_code}"
+    text_body = (
+        f"SellGym Password Verification Code\n\n"
+        f"Use this 6-digit OTP to {action_label} for {to_email}:\n\n"
+        f"OTP Code: {otp_code}\n\n"
+        f"This code expires in {expires_minutes} minutes and can only be used once.\n"
+        "If you did not request this, you can safely ignore this email.\n\n"
+        f"Support: {SUPPORT_EMAIL}\n"
+    )
+    html_body = (
+        "<!doctype html><html><body style=\"margin:0;padding:24px;background:#f8fafc;"
+        "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;\">"
+        "<div style=\"max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;"
+        "border-radius:16px;overflow:hidden;\">"
+        "<div style=\"background:#062056;padding:22px 28px;color:#ffffff;\">"
+        "<div style=\"font-size:20px;font-weight:700;letter-spacing:-0.01em;\">"
+        "sell<span style=\"color:#84F500;\">G</span>ym</div>"
+        "<div style=\"font-size:12px;color:#cbd5e1;margin-top:4px;\">Account Security Verification</div>"
+        "</div>"
+        "<div style=\"padding:28px;\">"
+        "<h1 style=\"margin:0 0 12px;font-size:20px;color:#062056;\">Your 6-digit verification OTP</h1>"
+        f"<p style=\"margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;\">"
+        f"Enter the verification code below to {action_label} for <strong>{safe_email}</strong>:</p>"
+        "<div style=\"margin:20px 0;padding:18px;background:#f1f5f9;border:1px dashed #94a3b8;border-radius:12px;text-align:center;\">"
+        f"<span style=\"font-size:32px;font-weight:800;letter-spacing:8px;color:#062056;font-family:monospace;\">{safe_otp}</span>"
+        "</div>"
+        f"<p style=\"margin:0 0 18px;font-size:13px;line-height:1.6;color:#475569;\">"
+        f"This OTP expires in <strong>{expires_minutes} minutes</strong> and works only once.</p>"
+        "<hr style=\"border:none;border-top:1px solid #e2e8f0;margin:20px 0;\"/>"
+        "<p style=\"margin:0;font-size:12px;line-height:1.5;color:#64748b;\">"
+        "If you did not request this code, ignore this email — your password will remain unchanged. "
+        f"Need help? Email <a href=\"mailto:{SUPPORT_EMAIL}\" style=\"color:#062056;\">{SUPPORT_EMAIL}</a>.</p>"
+        "</div></div></body></html>"
+    )
+    return await asyncio.to_thread(
+        send_smtp_html_email_sync,
+        to_email=to_email,
+        subject=subject,
+        html_body=html_body,
+        text_body=text_body,
+        from_name="SellGym",
+        prefer_auth=True,
+    )
 
 
 async def send_password_reset_email(
