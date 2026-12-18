@@ -590,6 +590,20 @@ async def _run_migrations(conn) -> None:
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_email_log_inbox_id ON email_log (inbox_id)",
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_gmail_attachment_inbox_id ON gmail_attachment (inbox_id)",
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_notification_inbox_id ON notification (inbox_id)",
+        # 2026-12-18: Password reset tokens + JWT session token versioning
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0",
+        """
+        CREATE TABLE IF NOT EXISTS password_reset_token (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            token_hash VARCHAR(64) NOT NULL UNIQUE,
+            expires_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+            used_at TIMESTAMP WITHOUT TIME ZONE NULL,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_password_reset_token_user_id ON password_reset_token (user_id)",
+        "CREATE INDEX IF NOT EXISTS ix_password_reset_token_expires_at ON password_reset_token (expires_at)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

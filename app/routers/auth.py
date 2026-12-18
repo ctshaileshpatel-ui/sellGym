@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import secrets
@@ -23,7 +24,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
@@ -61,20 +62,33 @@ from app.backup_restore_staging import (
 from app.client_ip import client_ip_from_request
 from app.database import AsyncSessionLocal, get_db
 from app.login_rate_limit import (
+    FORGOT_PASSWORD_RATE_LIMIT_DETAIL,
     LOGIN_RATE_LIMIT_DETAIL,
     REGISTER_RATE_LIMIT_DETAIL,
+    RESET_PASSWORD_RATE_LIMIT_DETAIL,
+    check_forgot_password,
     check_login,
     check_register,
+    check_reset_password,
     clear_login,
     clear_register,
+    clear_reset_password,
+    record_forgot_password,
     record_login_failure,
     record_register_failure,
+    record_reset_password_failure,
 )
 from app.restore_preview_rate import allow_restore_preview
-from app.models import APIKey, User
+from app.models import APIKey, PasswordResetToken, User
 from app.settings_manager import settings
 from app.setup_code import clear_setup_code, log_setup_code, verify_setup_code
 from app.time import utcnow
+from app.transactional_email import (
+    get_trusted_base_url,
+    missing_smtp_config_keys,
+    send_password_changed_email,
+    send_password_reset_email,
+)
 
 log = logging.getLogger("quickly.auth.routes")
 
@@ -95,6 +109,36 @@ def _require_setup_code(code: str | None) -> None:
 # Schemas
 # ---------------------------------------------------------------------------
 
+def _normalize_email_format(value: str) -> str:
+    cleaned = (value or "").strip().lower()
+    if not cleaned or "@" not in cleaned or "." not in cleaned.split("@")[-1]:
+        raise ValueError("Invalid email format")
+    return cleaned
+
+
+def _validate_password_strength(value: str) -> str:
+    if len(value) < 8:
+        raise ValueError("Password must be at least 8 characters")
+    if not any(c.isupper() for c in value):
+        raise ValueError("Password must contain at least one uppercase letter")
+    if not any(c.islower() for c in value):
+        raise ValueError("Password must contain at least one lowercase letter")
+    if not any(c.isdigit() for c in value):
+        raise ValueError("Password must contain at least one digit")
+    return value
+
+
+def _hash_reset_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+PASSWORD_RESET_EXPIRE_MINUTES = 20
+FORGOT_PASSWORD_GENERIC_DETAIL = (
+    "If an account exists with this email address, you will receive a password "
+    "reset link shortly. Please check your inbox."
+)
+
+
 class RegisterRequest(BaseModel):
     username: str = Field(min_length=3, max_length=150)
     email: str = Field(min_length=5, max_length=255)
@@ -112,22 +156,12 @@ class RegisterRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def email_format(cls, v: str) -> str:
-        if "@" not in v or "." not in v.split("@")[-1]:
-            raise ValueError("Invalid email format")
-        return v.lower()
+        return _normalize_email_format(v)
 
     @field_validator("password")
     @classmethod
     def password_strength(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters")
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one lowercase letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one digit")
-        return v
+        return _validate_password_strength(v)
 
 
 class LoginRequest(BaseModel):
@@ -142,13 +176,35 @@ class ChangePasswordRequest(BaseModel):
     @field_validator("new_password")
     @classmethod
     def password_strength(cls, v: str) -> str:
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one lowercase letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one digit")
-        return v
+        return _validate_password_strength(v)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def email_format(cls, v: str) -> str:
+        return _normalize_email_format(v)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=512)
+    new_password: str = Field(min_length=8, max_length=128)
+    confirm_password: str | None = None
+
+    @field_validator("token")
+    @classmethod
+    def clean_token(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if len(cleaned) < 16:
+            raise ValueError("Invalid password reset token")
+        return cleaned
+
+    @field_validator("new_password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        return _validate_password_strength(v)
 
 
 class CreateAPIKeyRequest(BaseModel):
@@ -485,8 +541,9 @@ async def register(
 
 def _issue_session_cookies(response: Response, user: User) -> TokenResponse:
     """Create JWT tokens and attach httpOnly auth cookies on *response*."""
-    access_token = create_access_token(user.id, user.role)
-    refresh_token = create_refresh_token(user.id, user.role)
+    tv = int(getattr(user, "token_version", 0) or 0)
+    access_token = create_access_token(user.id, user.role, token_version=tv)
+    refresh_token = create_refresh_token(user.id, user.role, token_version=tv)
     response.set_cookie(
         key="refresh_token",
         value=refresh_token,
@@ -623,10 +680,13 @@ async def refresh_token(request: Request, response: Response, db: AsyncSession =
     user = await db.get(User, int(user_id))
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found or disabled")
+    if int(payload.get("tv", 0) or 0) != int(getattr(user, "token_version", 0) or 0):
+        raise HTTPException(status_code=401, detail="Session invalidated")
 
     # Issue new tokens (refresh token rotation)
-    new_access = create_access_token(user.id, user.role)
-    new_refresh = create_refresh_token(user.id, user.role)
+    tv = int(getattr(user, "token_version", 0) or 0)
+    new_access = create_access_token(user.id, user.role, token_version=tv)
+    new_refresh = create_refresh_token(user.id, user.role, token_version=tv)
 
     response.set_cookie(
         key="refresh_token",
@@ -703,11 +763,157 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Change the current user's password."""
-    if not verify_password(data.current_password, user.password_hash):
+    if not user.password_hash or not verify_password(data.current_password, user.password_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     user.password_hash = hash_password(data.new_password)
     await db.flush()
     return {"detail": "Password changed"}
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    data: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Issue a single-use password reset link without enumerating account existence."""
+    client_ip = client_ip_from_request(request)
+    retry_after = check_forgot_password(client_ip, data.email)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=FORGOT_PASSWORD_RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    record_forgot_password(client_ip, data.email)
+
+    missing_smtp = missing_smtp_config_keys(prefer_auth=True)
+    if missing_smtp:
+        log.error(
+            "Forgot-password requested but transactional SMTP is unconfigured (%s)",
+            ", ".join(missing_smtp),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Password reset email delivery is currently unavailable. Please contact support.",
+        )
+
+    result = await db.execute(select(User).where(func.lower(User.email) == data.email))
+    user = result.scalar_one_or_none()
+    if user and user.is_active:
+        now = utcnow()
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_reset_token(raw_token)
+        # Invalidate prior outstanding reset tokens for this account.
+        await db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+        reset_row = PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
+            created_at=now,
+        )
+        db.add(reset_row)
+        await db.commit()
+
+        reset_url = f"{get_trusted_base_url()}/reset-password?token={raw_token}"
+        sent = await send_password_reset_email(
+            to_email=user.email,
+            reset_url=reset_url,
+            expires_minutes=PASSWORD_RESET_EXPIRE_MINUTES,
+        )
+        if not sent:
+            log.warning("Password reset email dispatch failed for user_id=%s", user.id)
+
+    return {"detail": FORGOT_PASSWORD_GENERIC_DETAIL}
+
+
+@router.post("/reset-password")
+async def reset_password(
+    data: ResetPasswordRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Consume a valid password reset token atomically, update password, and invalidate old sessions."""
+    client_ip = client_ip_from_request(request)
+    retry_after = check_reset_password(client_ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=RESET_PASSWORD_RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    if data.confirm_password is not None and data.new_password != data.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match")
+
+    token_hash = _hash_reset_token(data.token)
+    now = utcnow()
+    consumed = (
+        await db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.token_hash == token_hash,
+                PasswordResetToken.used_at.is_(None),
+                PasswordResetToken.expires_at > now,
+            )
+            .values(used_at=now)
+            .returning(PasswordResetToken.id, PasswordResetToken.user_id)
+        )
+    ).first()
+
+    if consumed is None:
+        record_reset_password_failure(client_ip)
+        existing = (
+            await db.execute(
+                select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.used_at is not None:
+                raise HTTPException(status_code=400, detail="This password reset link has already been used.")
+            if existing.expires_at <= now:
+                raise HTTPException(status_code=400, detail="This password reset link has expired. Please request a new one.")
+        raise HTTPException(status_code=400, detail="Invalid password reset link.")
+
+    user_id = int(consumed[1])
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail="Unable to reset password for this account.")
+
+    # Update password hash, revoke any other outstanding reset tokens, and bump
+    # token_version so all existing access & refresh JWTs become invalid.
+    user.password_hash = hash_password(data.new_password)
+    user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    await db.commit()
+
+    clear_reset_password(client_ip)
+    clear_login(client_ip, user.email)
+    clear_login(client_ip, user.username)
+
+    response.delete_cookie("refresh_token", path="/api/auth")
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("access_token", path="/api")
+
+    await send_password_changed_email(to_email=user.email)
+    log.info("Password reset completed for user_id=%s", user.id)
+    return {"detail": "Password has been reset successfully. You can now sign in with your new password."}
 
 
 # ---------------------------------------------------------------------------

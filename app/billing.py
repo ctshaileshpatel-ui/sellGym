@@ -9,10 +9,7 @@ import io
 import logging
 import os
 import secrets
-import smtplib
-import ssl
 from datetime import datetime, timedelta
-from email.message import EmailMessage
 from typing import Any
 
 from fastapi import HTTPException
@@ -22,6 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import time as time_provider
 from app.auth import FOUNDER_ADMIN_EMAIL, is_super_admin, owner_clause
+from app.transactional_email import (
+    SUPPORT_EMAIL,
+    mask_email,
+    send_smtp_html_email_sync as _shared_send_smtp_html_email_sync,
+    smtp_transport_config as _smtp_transport_config,
+)
 from app.models import (
     BillingReminder,
     Campaign,
@@ -110,15 +113,6 @@ is_billing_admin = is_super_admin
 
 def format_usd_cents(cents: int) -> str:
     return f"${(int(cents or 0) / 100):.2f} USD"
-
-
-def mask_email(address: str) -> str:
-    addr = (address or "").strip()
-    local, sep, domain = addr.partition("@")
-    if not sep:
-        return "***"
-    prefix = local[:2] if len(local) > 2 else local[:1]
-    return f"{prefix}***@{domain}"
 
 
 def get_razorpay_credentials() -> tuple[str, str, str]:
@@ -552,19 +546,6 @@ def generate_receipt_pdf_bytes(receipt: PaymentReceipt, payment: Payment, user: 
         return bytes(out)
 
 
-def _smtp_transport_config() -> tuple[str, int, str, str, str]:
-    host = (os.getenv("BILLING_SMTP_HOST") or os.getenv("SMTP_HOST") or "smtp.gmail.com").strip()
-    port_raw = (os.getenv("BILLING_SMTP_PORT") or os.getenv("SMTP_PORT") or "587").strip()
-    try:
-        port = int(port_raw)
-    except ValueError:
-        port = 587
-    user = (os.getenv("BILLING_SMTP_USER") or os.getenv("SMTP_USER") or "").strip()
-    password = (os.getenv("BILLING_SMTP_PASSWORD") or os.getenv("SMTP_PASSWORD") or "").strip()
-    sender = (os.getenv("BILLING_SMTP_FROM") or os.getenv("SMTP_FROM") or user or SUPPORT_EMAIL).strip()
-    return host, port, user, password, sender
-
-
 def _send_smtp_html_email_sync(
     *,
     to_email: str,
@@ -574,47 +555,17 @@ def _send_smtp_html_email_sync(
     inline_images: list[tuple[str, bytes, str]] | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
 ) -> bool:
-    host, port, smtp_user, smtp_password, from_addr = _smtp_transport_config()
-    if not (smtp_user and smtp_password):
-        log.info("Billing email skipped (SMTP credentials not configured): to=%s subject=%s", mask_email(to_email), subject)
-        return False
-
-    msg = EmailMessage()
-    msg["From"] = f"sellGym Billing <{from_addr}>"
-    msg["To"] = to_email
-    msg["Reply-To"] = SUPPORT_EMAIL
-    msg["Subject"] = subject
-    msg.set_content(text_body)
-    msg.add_alternative(html_body, subtype="html")
-
-    if inline_images:
-        html_part = msg.get_payload()[1]
-        for cid, data, subtype in inline_images:
-            if data:
-                html_part.add_related(data, maintype="image", subtype=subtype, cid=f"<{cid}>")
-
-    if attachments:
-        for filename, data, mime in attachments:
-            maintype, _, subtype = mime.partition("/")
-            msg.add_attachment(data, maintype=maintype or "application", subtype=subtype or "pdf", filename=filename)
-
-    ctx = ssl.create_default_context()
-    try:
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) as client:
-                client.login(smtp_user, smtp_password)
-                client.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=20) as client:
-                client.ehlo()
-                client.starttls(context=ctx)
-                client.ehlo()
-                client.login(smtp_user, smtp_password)
-                client.send_message(msg)
-        return True
-    except Exception as exc:
-        log.warning("Failed sending billing email to %s: %s", mask_email(to_email), exc)
-        return False
+    return _shared_send_smtp_html_email_sync(
+        to_email=to_email,
+        subject=subject,
+        html_body=html_body,
+        text_body=text_body,
+        from_name="sellGym Billing",
+        reply_to=SUPPORT_EMAIL,
+        inline_images=inline_images,
+        attachments=attachments,
+        prefer_auth=False,
+    )
 
 
 async def send_payment_receipt_email(

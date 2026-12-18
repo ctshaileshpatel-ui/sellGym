@@ -66,6 +66,7 @@ class User(Base):
     role = Column(String(32), default="user", nullable=False)  # admin or user (first user set explicitly to admin in router)
     is_admin = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    token_version = Column(Integer, default=0, nullable=False)
     # Billing / Plan entitlements (30-day free trial default, 1 inbox -> 5 inboxes paid)
     plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | expired | admin_unlimited
     plan_started_at = Column(DateTime, default=_utcnow, nullable=True)
@@ -107,6 +108,18 @@ class APIKey(Base):
     expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     user = relationship("User", back_populates="api_keys")
+
+
+class PasswordResetToken(Base):
+    """Single-use, time-limited password reset token (SHA-256 hashed at rest)."""
+    __tablename__ = "password_reset_token"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    user = relationship("User")
 
 
 class Inbox(Base):

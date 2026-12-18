@@ -363,8 +363,9 @@ async def _resolve_user_and_login(
     await db.flush()
 
     # Issue JWT tokens
-    jwt_access = create_access_token(user.id, user.role)
-    jwt_refresh = create_refresh_token(user.id, user.role)
+    tv = int(getattr(user, "token_version", 0) or 0)
+    jwt_access = create_access_token(user.id, user.role, token_version=tv)
+    jwt_refresh = create_refresh_token(user.id, user.role, token_version=tv)
 
     response.set_cookie(
         key="refresh_token", value=jwt_refresh,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth, setAccessToken } from '../context/AuthContext';
 import { FileUploadArea } from '../components/ui/FileUploadArea';
 import BrandLogo from '../components/BrandLogo';
@@ -885,9 +886,17 @@ export default function Login({ initialTab = 'signin' }) {
                 />
               </div>
               <div className="space-y-1 text-left">
-                <label htmlFor="login-password" className="block text-sm font-medium text-gray-700">
-                  Password
-                </label>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="login-password" className="block text-sm font-medium text-gray-700">
+                    Password
+                  </label>
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs font-medium text-[#062056] hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
                 <input
                   id="login-password"
                   type="password"

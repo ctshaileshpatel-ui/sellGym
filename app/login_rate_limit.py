@@ -51,6 +51,12 @@ DEFAULT_LOCK_SECONDS = 900.0
 # Generic message; says nothing about whether the account/IP exists.
 LOGIN_RATE_LIMIT_DETAIL = "Too many login attempts. Try again later."
 REGISTER_RATE_LIMIT_DETAIL = "Too many registration attempts. Try again later."
+FORGOT_PASSWORD_RATE_LIMIT_DETAIL = "Too many password reset requests. Try again later."
+RESET_PASSWORD_RATE_LIMIT_DETAIL = "Too many password reset attempts. Try again later."
+
+FORGOT_MAX_PER_IP_ENV = "QUICKLY_FORGOT_MAX_PER_IP"
+FORGOT_MAX_PER_EMAIL_ENV = "QUICKLY_FORGOT_MAX_PER_EMAIL"
+FORGOT_WINDOW_ENV = "QUICKLY_FORGOT_WINDOW_SECONDS"
 
 
 class _Bucket:
@@ -67,6 +73,9 @@ _lock = threading.Lock()
 _login_by_ip: dict[str, _Bucket] = {}
 _login_by_identifier: dict[str, _Bucket] = {}
 _register_by_ip: dict[str, _Bucket] = {}
+_forgot_by_ip: dict[str, _Bucket] = {}
+_forgot_by_identifier: dict[str, _Bucket] = {}
+_reset_by_ip: dict[str, _Bucket] = {}
 
 
 def _now() -> float:
@@ -260,9 +269,71 @@ def clear_register(client_ip: str | None) -> None:
         _reset(_register_by_ip, client_ip or "unknown")
 
 
+def _forgot_config() -> tuple[int, int, float]:
+    max_ip = max(1, _env_int(FORGOT_MAX_PER_IP_ENV, 8))
+    max_email = max(1, _env_int(FORGOT_MAX_PER_EMAIL_ENV, 3))
+    window = max(1.0, _env_float(FORGOT_WINDOW_ENV, DEFAULT_ACCOUNT_WINDOW_SECONDS))
+    return max_ip, max_email, window
+
+
+def check_forgot_password(client_ip: str | None, email: str | None) -> int | None:
+    """Return ``Retry-After`` seconds when forgot-password is throttled for IP or email."""
+    ip_key = client_ip or "unknown"
+    email_key = normalize_identifier(email) or "unknown"
+    max_ip, max_email, window = _forgot_config()
+    now = _now()
+    with _lock:
+        _prune_state(_forgot_by_ip, window, window, now)
+        _prune_state(_forgot_by_identifier, window, window, now)
+        waits = [
+            _wait_seconds(_forgot_by_ip.get(ip_key), max_ip, window, now),
+            _wait_seconds(_forgot_by_identifier.get(email_key), max_email, window, now),
+        ]
+    return _retry_after(waits)
+
+
+def record_forgot_password(client_ip: str | None, email: str | None) -> None:
+    """Record one forgot-password request against both IP and normalized email."""
+    ip_key = client_ip or "unknown"
+    email_key = normalize_identifier(email) or "unknown"
+    max_ip, max_email, window = _forgot_config()
+    now = _now()
+    with _lock:
+        _record(_forgot_by_ip, ip_key, max_ip, window, window, now)
+        _record(_forgot_by_identifier, email_key, max_email, window, window, now)
+
+
+def check_reset_password(client_ip: str | None) -> int | None:
+    """Return ``Retry-After`` seconds when password-reset attempts are throttled for IP."""
+    ip_key = client_ip or "unknown"
+    max_ip, _max_account, ip_window, _account_window, lock_seconds = _config()
+    now = _now()
+    with _lock:
+        _prune_state(_reset_by_ip, ip_window, lock_seconds, now)
+        wait = _wait_seconds(_reset_by_ip.get(ip_key), max_ip, ip_window, now)
+    return _retry_after([wait])
+
+
+def record_reset_password_failure(client_ip: str | None) -> None:
+    """Count one failed password-reset token submission against the client IP."""
+    ip_key = client_ip or "unknown"
+    max_ip, _max_account, ip_window, _account_window, lock_seconds = _config()
+    with _lock:
+        _record(_reset_by_ip, ip_key, max_ip, ip_window, lock_seconds, _now())
+
+
+def clear_reset_password(client_ip: str | None) -> None:
+    """Clear reset-password failure counters after a successful reset."""
+    with _lock:
+        _reset(_reset_by_ip, client_ip or "unknown")
+
+
 def reset_for_tests() -> None:
     """Clear every bucket (tests run in one process)."""
     with _lock:
         _clear_state(_login_by_ip)
         _clear_state(_login_by_identifier)
         _clear_state(_register_by_ip)
+        _clear_state(_forgot_by_ip)
+        _clear_state(_forgot_by_identifier)
+        _clear_state(_reset_by_ip)

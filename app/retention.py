@@ -14,7 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import time as time_provider
-from app.models import EmailClick, EmailOpen, Notification
+from app.models import EmailClick, EmailOpen, Notification, PasswordResetToken
 
 log = logging.getLogger("quickly.retention")
 
@@ -75,12 +75,21 @@ async def sweep_notifications(db: AsyncSession, *, now=None) -> dict[str, int]:
     return {"notifications": deleted}
 
 
+async def sweep_password_reset_tokens(db: AsyncSession, *, now=None) -> dict[str, int]:
+    """Delete expired or already-used password reset tokens older than 24 hours."""
+    now = now or time_provider.utcnow()
+    cutoff = now - timedelta(days=1)
+    expired = await _delete_older_than(db, PasswordResetToken, PasswordResetToken.expires_at, cutoff)
+    return {"password_reset_tokens": expired}
+
+
 async def run_retention_sweep(db: AsyncSession, *, now=None) -> dict[str, int]:
     result = {
         **await sweep_tracking_events(db, now=now),
         **await sweep_notifications(db, now=now),
     }
     log.info("retention sweep: %s", result)
+    await sweep_password_reset_tokens(db, now=now)
     return result
 
 

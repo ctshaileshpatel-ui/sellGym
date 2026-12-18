@@ -100,19 +100,31 @@ def _reinit_secret_key(key: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def create_access_token(user_id: int, role: str) -> str:
+def create_access_token(user_id: int, role: str, token_version: int = 0) -> str:
     expire = utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     return jwt.encode(
-        {"sub": str(user_id), "role": role, "type": "access", "exp": expire},
+        {
+            "sub": str(user_id),
+            "role": role,
+            "tv": int(token_version or 0),
+            "type": "access",
+            "exp": expire,
+        },
         SECRET_KEY,
         algorithm=ALGORITHM,
     )
 
 
-def create_refresh_token(user_id: int, role: str) -> str:
+def create_refresh_token(user_id: int, role: str, token_version: int = 0) -> str:
     expire = utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     return jwt.encode(
-        {"sub": str(user_id), "role": role, "type": "refresh", "exp": expire},
+        {
+            "sub": str(user_id),
+            "role": role,
+            "tv": int(token_version or 0),
+            "type": "refresh",
+            "exp": expire,
+        },
         SECRET_KEY,
         algorithm=ALGORITHM,
     )
@@ -211,6 +223,8 @@ async def resolve_current_user(
     user = await db.get(User, int(user_id))
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found or disabled")
+    if int(payload.get("tv", 0) or 0) != int(getattr(user, "token_version", 0) or 0):
+        raise HTTPException(status_code=401, detail="Session invalidated")
 
     return user
 
@@ -322,7 +336,11 @@ async def try_resolve_user_for_mcp(
     if not user_id:
         return None
     user = await db.get(User, int(user_id))
-    if user and user.is_active:
+    if (
+        user
+        and user.is_active
+        and int(payload.get("tv", 0) or 0) == int(getattr(user, "token_version", 0) or 0)
+    ):
         return user
     return None
 

@@ -24,6 +24,8 @@ const Leads = lazy(() => import('./pages/Leads'));
 const LeadDetail = lazy(() => import('./pages/LeadDetail'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Login = lazy(() => import('./pages/Login'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Billing = lazy(() => import('./pages/Billing'));
 const AdminBilling = lazy(() => import('./pages/AdminBilling'));
 const VerifyReceipt = lazy(() => import('./pages/VerifyReceipt'));
@@ -76,6 +78,8 @@ function AppRoutes() {
         <Route path="/signup" element={
           user ? <Navigate to="/billing" replace /> : <Login initialTab="signup" />
         } />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-receipt/:token" element={<VerifyReceipt />} />
         <Route path="/*" element={
           <ProtectedRoute>
