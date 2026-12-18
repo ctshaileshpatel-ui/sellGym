@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete as sa_delete, select, exists, update as sa_update
+from sqlalchemy import delete as sa_delete, exists, func, select, update as sa_update
 
 from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import AsyncSessionLocal, get_db
@@ -905,7 +905,19 @@ async def delete_inbox(
             await db.execute(select(GmailAccount).where(GmailAccount.inbox_id == inbox_id))
         ).scalar_one_or_none()
         if ga is not None:
-            google_tokens = [t for t in (ga.refresh_token, ga.access_token) if t]
+            shared_grant = (
+                await db.execute(
+                    select(GmailAccount.id)
+                    .where(
+                        GmailAccount.inbox_id != inbox_id,
+                        func.lower(GmailAccount.google_email)
+                        == (ga.google_email or "").strip().lower(),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none() is not None
+            if not shared_grant:
+                google_tokens = [t for t in (ga.refresh_token, ga.access_token) if t]
     elif provider == "office365":
         oa = (
             await db.execute(

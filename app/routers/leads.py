@@ -1198,9 +1198,14 @@ async def create_lead(data: LeadCreate, db: AsyncSession = Depends(get_db)):
 async def mark_lead_replied(
     body: MarkReplied,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     lead_id = body.lead_id
     campaign_id = body.campaign_id
+    lead_res = await db.execute(select(Lead).where(Lead.id == lead_id))
+    ensure_owner(lead_res.scalar_one_or_none(), user, "Lead not found")
+    camp_res = await db.execute(select(Campaign).where(Campaign.id == campaign_id))
+    ensure_owner(camp_res.scalar_one_or_none(), user, "Campaign not found")
     existing = await db.execute(
         select(LeadReply).where(
             LeadReply.lead_id == lead_id,

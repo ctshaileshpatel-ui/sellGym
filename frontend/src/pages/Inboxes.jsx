@@ -855,12 +855,21 @@ export default function Inboxes() {
     }
   }, []);
 
-  // Toast for ?connected=email from OAuth callback redirect (standard auth flow)
+  // Toast for ?connected=email or ?oauth_error=... from OAuth callback redirect
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const connectedEmail = params.get('connected');
+    const oauthError = params.get('oauth_error');
+    const missing = params.get('missing');
     if (connectedEmail) {
       notify({ type: 'success', message: `Connected ${connectedEmail}` });
+      const clean = window.location.pathname + window.location.hash;
+      window.history.replaceState({}, '', clean);
+    } else if (oauthError) {
+      const detail = missing
+        ? `Missing required Gmail permissions (${missing}). Please approve all requested permissions when connecting.`
+        : 'Gmail connection was not completed. Please approve all requested permissions and try again.';
+      notify({ type: 'error', message: detail });
       const clean = window.location.pathname + window.location.hash;
       window.history.replaceState({}, '', clean);
     }

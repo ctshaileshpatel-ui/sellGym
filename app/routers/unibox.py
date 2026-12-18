@@ -115,7 +115,18 @@ async def get_unibox_status(
     if inbox_id is not None:
         res = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
         ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
-    return await get_unibox_sync_status(inbox_id=inbox_id)
+        return await get_unibox_sync_status(inbox_id=inbox_id)
+
+    owned_rows = await db.execute(
+        select(Inbox.id).where(owner_clause(Inbox, user), Inbox.is_deleted.isnot(True))
+    )
+    owned_ids = {int(r[0]) for r in owned_rows.all()}
+    status_payload = await get_unibox_sync_status()
+    filtered = [iid for iid in status_payload.get("inflight_inbox_ids", []) if iid in owned_ids]
+    return {
+        "initial_list_sync_in_progress": bool(filtered),
+        "inflight_inbox_ids": filtered,
+    }
 
 
 @router.get("/notifications")
@@ -138,7 +149,7 @@ async def mark_unibox_thread_read(
     """Mark a thread's unread-lead-reply flag as cleared."""
     res = await db.execute(select(Inbox).where(Inbox.id == inbox_id))
     ensure_owner(res.scalar_one_or_none(), user, "Inbox not found")
-    found = await mark_thread_read(db, thread_id=thread_id, inbox_id=inbox_id)
+    found = await mark_thread_read(db, thread_id=thread_id, inbox_id=inbox_id, owner_user=user)
     if not found:
         raise HTTPException(status_code=404, detail="Thread not found")
     await db.commit()
@@ -175,7 +186,8 @@ async def trigger_unibox_sync(
     if not inbox_ids:
         return {"ok": True, "queued": 0, "inbox_ids": []}
 
-    await queue_sync_for_all_inboxes(reason="manual")
+    for iid in inbox_ids:
+        await queue_sync_for_inbox(iid, reason="manual")
     return {"ok": True, "queued": len(inbox_ids), "inbox_ids": inbox_ids}
 
 
@@ -211,10 +223,12 @@ async def trigger_unibox_load_more(
     if not inbox_ids:
         return {"ok": True, "queued": 0, "inbox_ids": [], "window_days": window_days}
 
-    await queue_backfill_for_all_inboxes(
-        window_days=window_days,
-        reason="manual-backfill",
-    )
+    for iid in inbox_ids:
+        await queue_backfill_for_inbox(
+            iid,
+            window_days=window_days,
+            reason="manual-backfill",
+        )
     return {"ok": True, "queued": len(inbox_ids), "inbox_ids": inbox_ids, "window_days": window_days}
 
 
@@ -480,10 +494,26 @@ async def send_unibox_email(
 
 
 @router.get("/events")
-async def unibox_events_sse(request: Request):
+async def unibox_events_sse(
+    request: Request,
+    user: User = Depends(get_current_user),
+):
+    import time as _time
+    from app.database import AsyncSessionLocal
+
+    async def _load_owned_inbox_ids() -> set[int]:
+        async with AsyncSessionLocal() as session:
+            rows = await session.execute(
+                select(Inbox.id).where(owner_clause(Inbox, user), Inbox.is_deleted.isnot(True))
+            )
+            return {int(r[0]) for r in rows.all()}
+
+    owned_inbox_ids = await _load_owned_inbox_ids()
+    last_refresh = _time.monotonic()
     queue = await unibox_events.subscribe()
 
     async def stream():
+        nonlocal owned_inbox_ids, last_refresh
         try:
             while True:
                 if await request.is_disconnected():
@@ -492,6 +522,20 @@ async def unibox_events_sse(request: Request):
                     event = await asyncio.wait_for(queue.get(), timeout=15.0)
                 except TimeoutError:
                     yield ": keepalive\n\n"
+                    continue
+
+                ev_inbox_id = event.get("inbox_id")
+                if ev_inbox_id is None:
+                    continue
+                try:
+                    ev_iid = int(ev_inbox_id)
+                except (TypeError, ValueError):
+                    continue
+                now_mono = _time.monotonic()
+                if ev_iid not in owned_inbox_ids and (now_mono - last_refresh) >= 5.0:
+                    owned_inbox_ids = await _load_owned_inbox_ids()
+                    last_refresh = now_mono
+                if ev_iid not in owned_inbox_ids:
                     continue
 
                 event_type = str(event.get("type", "unibox.update"))

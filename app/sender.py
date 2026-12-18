@@ -659,7 +659,6 @@ def _send_via_gmail(
                 "token_uri": "https://oauth2.googleapis.com/token",
                 "client_id": google_client_id or settings.google_client_id,
                 "client_secret": google_client_secret or settings.google_client_secret,
-                "scopes": ["https://www.googleapis.com/auth/gmail.send"],
             }
         )
     creds = Credentials(**creds_kwargs)  # type: ignore[arg-type]

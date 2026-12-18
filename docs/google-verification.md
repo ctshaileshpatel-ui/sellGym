@@ -1,78 +1,109 @@
-# Google OAuth Verification Pack — sellGym
+# Google OAuth Verification Pack & Migration Runbook — sellGym
 
-**Product Name (must match Consent Screen):** `sellGym`  
-**Location:** India  
+**Product Name (Consent Screen):** `sellGym`  
 **Marketing Homepage:** `https://www.sellgym.in`  
-**Web Application & OAuth Redirect Host:** `https://app.sellgym.in`  
-**Audit Reference:** See [docs/data-inventory.md](data-inventory.md)
+**Web Application & OAuth Callback Host:** `https://app.sellgym.in`  
+**Support / Contact Email:** `shaileshvpatel18@gmail.com`  
+**Audit Reference:** [docs/data-inventory.md](data-inventory.md)
 
 ---
 
-## 1. Ready-to-Paste "Scopes Justification" Form Text
+## 1. Final Scope Justification (Ready to Paste into Google Cloud Console)
 
-### Scope A: `https://mail.google.com/` (Restricted — Inbox Connection)
-> **Justification:** `sellGym` is a B2B email outreach and reply-automation tool. Users connect their own Gmail / Google Workspace inbox so sellGym can send scheduled outreach sequences on their behalf (`users.messages.send`), read back the RFC `Message-ID` header of sent messages (`users.messages.get`) to preserve email thread continuity (`In-Reply-To` / `References` / `threadId`) on multi-step follow-ups, and synchronize recent thread history (`users.history.list`, `users.threads.get`, `users.watch`) into the in-app Unibox so automated follow-up sequences stop the instant a recipient replies. A narrower send-only scope (`gmail.send`) cannot read the RFC `Message-ID` or sync incoming replies to trigger `stop_on_reply`, and a read-only scope cannot send emails or manage reply threading. *(Note: See Section 4 regarding narrowing to `gmail.send` + `gmail.readonly` or `gmail.send` alone before submitting to avoid/reduce Restricted CASA assessment burden.)*
+### Separation of Auth Flows
+- **Sign in with Google (`/oauth/app/google/authorize`):** Requests **only** `openid`, `email`, and `profile` for workspace login. Never requests Gmail permissions.
+- **Connect Gmail Inbox (`/oauth/google/authorize`):** Requests **only** `https://www.googleapis.com/auth/gmail.send` and `https://www.googleapis.com/auth/gmail.readonly`. (`https://mail.google.com/` and `https://www.googleapis.com/auth/gmail.modify` are NOT requested.)
 
-### Scope B: `https://www.googleapis.com/auth/gmail.send` (Sensitive — App Login Notification Delivery)
-> **Justification:** When a user chooses "Sign in with Google" to log into `sellGym`, we optionally request `gmail.send` so the platform can deliver user-configured account alerts (such as reply notifications or bounce warnings) directly through the user's own Gmail address rather than an external relay. We do not read, list, or store inbox messages under this login token. A narrower profile scope (`userinfo.email`) cannot dispatch outgoing notification emails on the user's behalf.
+### Scope A: `https://www.googleapis.com/auth/gmail.send` (Sensitive)
+> **Why Gmail Sending Is Necessary:** `sellGym` is a B2B cold outreach and reply-automation SaaS platform. Users connect their own Gmail / Google Workspace account so sellGym can deliver scheduled outreach sequence emails, multi-step follow-ups, test emails, and manual replies composed inside the in-app Unibox (`users.messages.send`). Read-only or profile scopes cannot send email on the user's behalf.
 
-### Scope C: `https://www.googleapis.com/auth/userinfo.email` (+ `openid`, `email`, `profile`)
-> **Justification:** Requested during Google Sign-In and Gmail Inbox Connection strictly to retrieve the user's verified primary Google email address and subject identifier (`sub`), display the connected sender identity inside the `sellGym` Inboxes dashboard, and associate OAuth tokens with the correct workspace account.
-
----
-
-## 2. Demo Video Script (3.5–4.5 Minutes, English Narration)
-
-> **Google Reviewer Rule:** You MUST keep the browser address bar clearly visible throughout the video so reviewers can verify the **`client_id=...`**, **`scope=...`**, and **`redirect_uri=...`** URL parameters, and ensure the video is uploaded to YouTube as **Unlisted** (not Private).
-
-### Shot 1 (0:00–0:35) — Homepage, App Branding & Privacy Link
-- **Screen:** Open `https://www.sellgym.in` in Chrome. Slowly scroll down to show the `sellGym` logo, product overview, Google Workspace Transparency card, and click **Privacy Policy** (`https://www.sellgym.in/privacy`) showing the **Google User Data** section.
-  - **Narration:** *"Hello Google OAuth Review Team. This is a walkthrough of sellGym, an automated B2B outreach and reply-tracking web application. On our homepage, the app name sellGym matches our Google OAuth consent screen, and our Privacy Policy is linked directly in the hero and footer, explaining exactly how Google User Data is handled under Google's Limited Use requirements."*
-
-### Shot 2 (0:35–1:40) — Full OAuth Flow with Consent Screen & `client_id` Visible
-- **Screen:** Switch to `https://app.sellgym.in`, log in, click **Inboxes -> Add Inbox -> Gmail / Google Workspace -> Connect with Google**. Pause briefly on the Google Sign-In & OAuth Consent Screen. Zoom/highlight the browser URL bar showing `client_id=YOUR_CLIENT_ID` and `scope=https://mail.google.com/...`. Show the requested permissions screen, check the consent boxes, and click **Continue**.
-- **Narration:** *"Now inside the sellGym dashboard, a user navigates to Inboxes, clicks Add Inbox, selects Gmail, and initiates the OAuth 2.0 flow. In the address bar, you can clearly see our Cloud Project client ID and the requested scopes. Here on the Google consent screen, the app branding matches sellGym. After reviewing the permissions for sending campaign emails and syncing inbox replies, the user clicks Continue and is redirected back to the Inboxes page showing the connected email address."*
-
-### Shot 3 (1:40–2:30) — `gmail.send` / Sending & `Message-ID` Threading
-- **Screen:** Navigate to **Campaigns**, open a test campaign, go to **Sequences**, click **Send Test** (or launch a 1-lead test campaign to your own test recipient), and switch to Gmail Sent Mail showing the delivered message.
-- **Narration:** *"Once connected, the user configures a campaign sequence with personalization tags. Using the Gmail send permission, sellGym dispatches the email directly through the user's authorized Gmail account and reads the returned RFC Message-ID and threadId so scheduled follow-ups stay inside the exact same email thread."*
-
-### Shot 4 (2:30–3:25) — Unibox Sync & `stop_on_reply`
-- **Screen:** From the test recipient mailbox, reply to the outreach email. Return to sellGym, open **Unibox**, click **Sync**, open the synced reply thread, and switch to **Campaigns -> Leads** showing the lead's status changed to **Replied** with remaining follow-up slots automatically cancelled.
-- **Narration:** *"When a prospect replies, sellGym's Unibox periodic sync uses the Gmail history and thread APIs to detect the reply, surface the conversation in Unibox for the user to respond, and automatically pause any remaining scheduled follow-up emails for that prospect so they never receive unwanted messages."*
-
-### Shot 5 (3:25–4:05) — Disconnect & Token Removal
-- **Screen:** Navigate to **Inboxes**, select the connected Gmail inbox, click **Delete inbox** (confirm), and then open `https://myaccount.google.com/permissions` showing **Remove Access** for `sellGym`.
-- **Narration:** *"Finally, users remain in complete control of their data. Deleting the inbox inside sellGym immediately removes stored OAuth tokens and local thread mirrors from our database, and users can also revoke OAuth permissions at any time from their Google Account Permissions page. Thank you."*
+### Scope B: `https://www.googleapis.com/auth/gmail.readonly` (Restricted)
+> **Why Gmail Reading Is Necessary:** Automated B2B outreach requires automatic reply detection and follow-up cancellation (`stop_on_reply`) so prospects who reply never receive subsequent automated follow-ups, alongside unified reply management inside Unibox. Specifically, sellGym uses `gmail.readonly` to:
+> 1. Confirm the connected mailbox address (`users.getProfile`), eliminating the need for `userinfo.email`.
+> 2. Read back the Gmail-assigned RFC `Message-ID` header right after sending (`users.messages.get` with `format=metadata`) so follow-up steps set valid `In-Reply-To` and `References` headers in the same email thread.
+> 3. Synchronize recent mailbox activity and full conversation bodies (`users.messages.list` with date-range search queries, `users.messages.get` with `format=full`, `users.threads.get` with `format=full`, `users.history.list`, and optional `users.watch`) to display prospect replies in Unibox, detect mailer-daemon bounces, and immediately cancel queued follow-up emails when a prospect replies.
+>
+> **Why Narrower Permissions Cannot Work:** `gmail.send` provides zero read, search, or reply-detection access. `gmail.metadata` explicitly forbids email bodies (`format=full`) and message search queries (`q=`), preventing full conversation display in Unibox and bounce content parsing. `sellGym` does not call `messages.modify`, `threads.modify`, `labels`, `drafts`, or `delete`, so `gmail.modify` and `mail.google.com` are not requested.
 
 ---
 
-## 3. Pre-Submission Checklist (Google Cloud Console)
+## 2. Updated Demonstration Video Checklist (Unlisted YouTube)
 
-1. **Same-Origin Branding & Privacy URL Check (CRITICAL):**
-   - Google OAuth Branding expects the **Application home page** and **Privacy policy link** to live under a **verified top-level domain you own** in **Google Search Console**, and expects the OAuth `redirect_uri` authorized domains to be verified too.
-   - **Recommended Production Setup:** Buy one custom domain (e.g., `sellgym.com` / `sellgym.in`), point `sellgym.com` -> Vercel (`marketing/`), point `app.sellgym.com` -> Render (`app.sellgym.in`), verify `sellgym.com` once via DNS TXT in Google Search Console, and register `sellgym.com` in **Authorized Domains**. *(Free `.vercel.app` and `.onrender.com` shared subdomains are harder or blocked for Search Console ownership verification during Google Trust & Safety review!)*
-2. **Exact Branding Match:**
-   - OAuth Consent Screen **App name**: `sellGym` (matches homepage header/logo/footer `sellGym`).
-   - **App logo**: upload the square `sellGym` circuit-S emblem (`marketing/public/favicon.svg` exported as 120×120 PNG).
-   - **Application home page**: `https://www.sellgym.in` (or your custom domain once connected).
-   - **Privacy policy link**: `https://www.sellgym.in/privacy`.
-   - **Terms of service link**: `https://www.sellgym.in/terms`.
-   - **User support email & Developer contact email**: `shaileshvpatel18@gmail.com` (must match a real monitored inbox you control!).
-3. **Publishing Status:**
-   - Switch OAuth Audience from **Testing** (100-user cap, tokens expire in 7 days) to **In production** once ready to submit for verification.
-4. **Sensitive vs. Restricted Scope Audit Decision:**
-   - **Restricted Scope (`https://mail.google.com/` / `gmail.readonly` / `gmail.modify`):** Triggers **CASA Tier 2 Security Assessment** (~$540–$4,500+/yr paid third-party lab scan) before Google approves public production users!
-   - **Sensitive Scope ONLY (`https://www.googleapis.com/auth/gmail.send` + `userinfo.email`):** **NO CASA audit required** — only Google's free Brand + Demo Video verification! *(If staying 100% free tier, consider connecting Gmail for sending via `gmail.send` + optional IMAP/app-password for reply sync, or keep Gmail App Password SMTP for external users alongside HTTP Email APIs like Resend/Brevo!)*
+**Recording Rules (CRITICAL):**
+- Keep Chrome maximized with the **full browser address bar 100% visible and legible** in every shot (`client_id=...`, `scope=...`, `redirect_uri=https://app.sellgym.in/oauth/google/callback`).
+- Do **not** cut or skip the OAuth consent flow; revoke prior test permissions at `https://myaccount.google.com/permissions` before recording.
+- Upload to YouTube as **Unlisted**.
+
+### Shot-by-Shot Walkthrough
+1. **Branding & Privacy Policy (`0:00–0:30`):**
+   - Open `https://www.sellgym.in`, show `sellGym` logo & homepage copy, scroll to footer, open `https://www.sellgym.in/privacy`, pause 3s on **Section 3 (Google User Data)** showing `gmail.send`, `gmail.readonly`, and the Google Limited Use statement.
+2. **Separate Login + Gmail Consent Flow (`0:30–1:30`):**
+   - Log into `https://app.sellgym.in` with the non-admin reviewer test account (`email` + `password`).
+   - Navigate to **Inboxes -> Add Inbox -> Gmail / Google Workspace -> Connect with Google**.
+   - On Google's consent screen, pause 4s highlighting the address bar (`client_id`, `redirect_uri=https://app.sellgym.in/oauth/google/callback`, `scope=https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly`).
+   - Approve both permission checkboxes and click **Continue**.
+   - Return to `https://app.sellgym.in/inboxes` showing the connected Gmail address as **Active**.
+3. **Demonstrate `gmail.send` + Source Gmail Verification (`1:30–2:20`):**
+   - Open **Campaigns -> Verification Demo Campaign -> Sequences**, click **Send Test** (or trigger Step 1 to the test prospect).
+   - **Switch browser tab to the source Gmail account (`https://mail.google.com`) -> Sent folder**, refresh, and open the sent email showing the exact subject/body delivered via sellGym.
+4. **Demonstrate `gmail.readonly` + Reply Auto-Stop + Unibox Reply + Source Gmail (`2:20–3:35`):**
+   - From the prospect test mailbox, reply to the outreach email.
+   - **Show the incoming reply inside the source Gmail Inbox (`https://mail.google.com`)**.
+   - Switch back to `https://app.sellgym.in`, open **Unibox**, click **Sync**, and open the conversation thread showing the **full reply body**.
+   - Open **Campaigns -> Verification Demo Campaign -> Leads** (status changed to **Replied** / follow-up cancelled) and **Queue** (**0 scheduled**, proving `stop_on_reply`).
+   - Inside **Unibox**, compose and send a direct reply back to the prospect, then refresh **source Gmail Sent (`mail.google.com`)** to show the Unibox reply in the exact same Gmail thread.
+5. **Disconnect & Revocation (`3:35–4:05`):**
+   - Open **Inboxes**, disconnect/delete the test Gmail inbox, then refresh `https://myaccount.google.com/permissions` showing access removed.
 
 ---
 
-## 4. Engineering "Gaps to Fix" Before Google Verification Submission
+## 3. Step-by-Step Reviewer Instructions & Test Account Setup
 
-Carried over verbatim from [docs/data-inventory.md](data-inventory.md#L101):
+### Non-Admin Reviewer Account Requirements (Create Before Submitting)
+- Create a dedicated **non-admin** SaaS user account (`is_admin = False`, `role = "user"`) with an active paid/trial entitlement (`plan_expires_at` well beyond the 6-week review window so billing expiry never interrupts review). **Do NOT share administrator credentials.**
+- Pre-populate inside that reviewer workspace:
+  - 1 realistic campaign (**"Q1 Outbound Verification Demo"**) with 2 sequence steps (Step 1 Day 0, Step 2 Wait 2 Days, `stop_on_reply = True`).
+  - 1 reviewer-owned test lead (safe synthetic contact/prospect email under your control).
+- Also ensure the Cloud Console **Authorized redirect URIs** include `https://app.sellgym.in/oauth/google/callback` and `https://app.sellgym.in/oauth/app/google/callback`, and **Data Access Scopes** match **only** `gmail.send` and `gmail.readonly` (plus non-sensitive `openid`, `email`, `profile`).
 
-1. **Encrypt `GmailAccount` & `Office365Account` tokens at rest (`app/models.py`):** Change `access_token` and `refresh_token` from `Column(Text)` to `Column(EncryptedText)` so Google OAuth tokens share the same Fernet encryption already implemented for `User.notif_access_token`, `SmtpAccount`, and `HttpEmailAccount`.
-2. **Add self-serve Account Deletion endpoint (`DELETE /api/auth/me`):** Currently users delete inboxes/leads/campaigns in-app and must email `shaileshvpatel18@gmail.com` for full `app_user` deletion. Adding a one-click "Delete Account" endpoint satisfies stricter reviewer & DPDP/GDPR expectations.
-3. **Call `https://oauth2.googleapis.com/revoke` on Gmail disconnect (`app/routers/gmail_oauth.py`):** Programmatically revoke the refresh/access token with Google on `DELETE /api/gmail/accounts/{id}` and `DELETE /api/inboxes/{id}`, and apply `owner_clause`/`ensure_owner` scoping to `app/routers/gmail_oauth.py`.
-4. **Verify custom domain ownership & update Authorized Redirect URIs:** Move off shared `*.vercel.app` / `*.onrender.com` URLs onto your own verified root domain (`yourdomain.com` + `app.yourdomain.com`) before pressing "Submit for Verification" in Google Cloud Console.
-5. **Narrow Gmail scope if avoiding CASA Tier 2 cost:** Either complete CASA Tier 2 for `https://mail.google.com/` or narrow `GMAIL_SCOPE` to `https://www.googleapis.com/auth/gmail.send` (Sensitive only) if Unibox Gmail API sync isn't required during initial launch.
+### Reviewer Navigation Steps (Paste into Verification Form)
+1. Go to `https://app.sellgym.in/login` and sign in using the provided non-admin reviewer email and password.
+2. In the left sidebar, click **Inboxes** -> **Add Inbox** -> select **Gmail / Google Workspace** -> click **Connect with Google** to review the OAuth consent screen (`gmail.send` + `gmail.readonly`).
+3. Open **Campaigns** -> click **Verification Demo Campaign** -> **Sequences** -> click **Send Test** to verify `gmail.send` delivery (visible in Gmail **Sent**).
+4. Reply to the message from the recipient mailbox, then open **Unibox** in the left sidebar -> click **Sync** -> select the thread to view the full synced reply (`gmail.readonly`), verify **Queue** shows follow-ups automatically cancelled, and send a reply directly from Unibox (`gmail.send`).
+5. Return to **Inboxes** and click **Delete** (or disconnect) to verify immediate credential removal and OAuth token revocation.
+
+---
+
+## 4. Controlled Encryption Migration, Recovery & Rollback Runbook
+
+### Important Notes for Existing Production Data
+- **Existing `https://mail.google.com/` Connections:** Existing `gmail_account` rows continue operating seamlessly (both `app/routers/gmail_oauth.py` and `app/routers/system_health.py` recognize legacy `mail.google.com` / `gmail.modify` grants as covering `send` + `readonly`). Users are **not** forced to disconnect; after Google verification completes, an optional in-app re-consent prompt can rotate legacy connections to the two narrow scopes (`reauth_recommended: true`).
+- **Dual-Read Safety:** `app.models.GmailAccount` and `app.models.Office365Account` use `app.security.EncryptedText`, which automatically reads **both** legacy plaintext strings and `gAAAAA...` Fernet ciphertext.
+
+### Step-by-Step Production Key & Encryption Migration
+1. **Check Existing Key (CRITICAL — Do Not Overwrite Used Key):**
+   - If `QUICKLY_ENCRYPTION_KEY` is NOT yet set in Render Env Vars, check whether `app_setting.quickly_encryption_key` already exists in production Postgres (because `SmtpAccount`, `HttpEmailAccount`, and `User.notif_*` may already be encrypted with it!).
+   - Export that exact value into Render's `QUICKLY_ENCRYPTION_KEY` secret/environment variable, OR generate a fresh key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`) if no rows are currently encrypted.
+   - Store an offline backup of `QUICKLY_ENCRYPTION_KEY` in an external password manager / secret vault (never in Git or SQL dumps).
+2. **Take a Database Snapshot** before running any write migration.
+3. **Dry-Run Audit (Read-Only):**
+   ```bash
+   python scripts/encrypt_oauth_tokens.py --dry-run
+   ```
+4. **Apply Idempotent Encryption Backfill:**
+   ```bash
+   python scripts/encrypt_oauth_tokens.py --apply
+   ```
+   *(Encrypts only non-empty plaintext rows in batches of 200; safe to re-run.)*
+5. **Verify Decryption & Purge Legacy DB Key Copy:**
+   ```bash
+   python scripts/encrypt_oauth_tokens.py --verify
+   python scripts/encrypt_oauth_tokens.py --purge-db-key
+   ```
+6. **Emergency Rollback Procedure:**
+   - Rolling back application code while retaining `EncryptedText` requires **no DB change** (just keep the same `QUICKLY_ENCRYPTION_KEY`).
+   - Only if rolling back to older code that lacks `EncryptedText` on `GmailAccount`/`Office365Account`, decrypt safely first while `QUICKLY_ENCRYPTION_KEY` is still available:
+     ```bash
+     python scripts/encrypt_oauth_tokens.py --decrypt-rollback --confirm-plaintext-rollback
+     ```

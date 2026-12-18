@@ -4,8 +4,8 @@ These endpoints handle authentication for the *application itself* — they
 are completely separate from the inbox-connection OAuth flows in
 ``gmail_oauth.py`` / ``office365_oauth.py``.
 
-The user's OAuth tokens (with mail-send scope) are stored on the ``User``
-model so notification emails can be sent from the user's own account.
+Google Sign-In requests strictly non-sensitive identity scopes
+(``openid email profile``) and never requests Gmail mailbox permissions.
 """
 from __future__ import annotations
 

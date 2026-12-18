@@ -47,11 +47,12 @@ async def test_google_callback_creates_inbox(monkeypatch, session):
         # patch the helper functions used inside the local _post_connect_tasks
 
         # also verify that the status endpoint reflects the in-memory env values
+        from types import SimpleNamespace
         from app.settings_manager import settings
         from app.auth import get_current_user as _real_auth
 
         async def _fake_auth():
-            return object()
+            return SimpleNamespace(id=1, is_admin=True, email="admin@example.com")
 
         settings.google_client_id = "cid"
         settings.google_client_secret = "csecret"

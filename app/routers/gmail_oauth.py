@@ -10,10 +10,10 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, owner_clause
+from app.auth import ensure_owner, get_current_user, is_super_admin, owner_clause
 from app.settings_manager import settings
 from app.database import get_db
 from app.models import Inbox, GmailAccount, OAuthState, PendingOAuthConnect
@@ -30,9 +30,46 @@ callback_router = APIRouter(tags=["gmail-oauth"])
 # Google OAuth endpoints
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
-GMAIL_SCOPE = "https://mail.google.com/"
-USERINFO_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
+GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+GMAIL_PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+GMAIL_REQUIRED_SCOPES = (GMAIL_SEND_SCOPE, GMAIL_READONLY_SCOPE)
+GMAIL_LEGACY_FULL_SCOPES = {
+    "https://mail.google.com/",
+    "https://www.googleapis.com/auth/gmail.modify",
+}
+GMAIL_SCOPE = " ".join(GMAIL_REQUIRED_SCOPES)
+
+
+def _parse_scopes(scopes_str: str | None) -> list[str]:
+    """Parse space-, comma-, or JSON-array-formatted OAuth scope strings."""
+    if not scopes_str:
+        return []
+    raw = scopes_str.strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            data = json.loads(raw)
+            if isinstance(data, list):
+                return [str(s).strip() for s in data if str(s).strip()]
+        except json.JSONDecodeError:
+            pass
+    return [s for s in re.split(r"[\s,]+", raw) if s]
+
+
+def missing_required_gmail_scopes(scopes_str: str | None) -> list[str]:
+    """Return required Gmail scopes missing from *scopes_str*.
+
+    Existing legacy tokens carrying ``mail.google.com`` or ``gmail.modify`` cover
+    both send and read-only operations and continue working without forced
+    reauthorization.
+    """
+    granted = set(_parse_scopes(scopes_str))
+    if granted & GMAIL_LEGACY_FULL_SCOPES:
+        return []
+    return [scope for scope in GMAIL_REQUIRED_SCOPES if scope not in granted]
 
 
 @router.get("/api/gmail/status")
@@ -133,31 +170,11 @@ async def check_gmail_permissions(
         }
     }
 
-    def _parse_scopes(scopes_str: str | None) -> list[str]:
-        if not scopes_str:
-            return []
-        raw = scopes_str.strip()
-        if not raw:
-            return []
-        if raw.startswith("["):
-            try:
-                data = json.loads(raw)
-                if isinstance(data, list):
-                    return [str(s).strip() for s in data if str(s).strip()]
-            except json.JSONDecodeError:
-                pass
-        return [s for s in re.split(r"[\s,]+", raw) if s]
-
-    full_access_scopes = {
-        "https://mail.google.com/",
-        "https://www.googleapis.com/auth/gmail.modify",
-    }
-    required_send_scope = "https://www.googleapis.com/auth/gmail.send"
-    
     accounts_data = []
     for ga, inbox in rows:
         # Parse the scopes stored in the database (space-separated)
         granted_scopes = _parse_scopes(ga.scopes)
+        granted_set = set(granted_scopes)
         
         # Check token validity
         token_valid = False
@@ -181,16 +198,16 @@ async def check_gmail_permissions(
                 granted_details.append({
                     "scope": scope,
                     "name": scope.split('/')[-1],
-                    "description": "Custom scope",
+                    "description": "Legacy or custom scope",
                     "category": "Other"
                 })
         
-        # Find missing critical scopes (send capability only)
+        # Validate required Gmail send + readonly scopes (legacy supersets stay valid)
         missing_scopes = []
-        if not (set(granted_scopes) & full_access_scopes) and required_send_scope not in granted_scopes:
+        for req_scope in missing_required_gmail_scopes(ga.scopes):
             missing_scopes.append({
-                "scope": required_send_scope,
-                **available_scopes[required_send_scope],
+                "scope": req_scope,
+                **available_scopes[req_scope],
             })
         
         accounts_data.append({
@@ -202,6 +219,7 @@ async def check_gmail_permissions(
             "token_expiry": ga.token_expiry.isoformat() if ga.token_expiry else None,
             "granted_scopes": granted_details,
             "missing_scopes": missing_scopes,
+            "reauth_recommended": bool(granted_set & GMAIL_LEGACY_FULL_SCOPES),
             "can_refresh": bool(ga.refresh_token),
             "connected_at": ga.created_at.isoformat() if ga.created_at else None,
         })
@@ -269,7 +287,7 @@ async def google_authorize(
         "client_id": client_id,
         "redirect_uri": settings.google_redirect_uri,
         "response_type": "code",
-        "scope": f"{GMAIL_SCOPE} {USERINFO_EMAIL_SCOPE}",
+        "scope": GMAIL_SCOPE,
         "access_type": "offline",
         "prompt": "consent",
         "state": state_data,
@@ -343,8 +361,32 @@ async def google_callback(
     access_token = token_data.get("access_token", "")
     refresh_token = token_data.get("refresh_token", "")
     expires_in = token_data.get("expires_in", 3600)
-    scopes_str = token_data.get("scope", "") or GMAIL_SCOPE
+    raw_returned_scope = (token_data.get("scope") or "").strip()
+    scopes_str = raw_returned_scope or GMAIL_SCOPE
     token_expiry = datetime.utcnow() + timedelta(seconds=expires_in)
+
+    if raw_returned_scope:
+        missing = missing_required_gmail_scopes(raw_returned_scope)
+        if missing:
+            log.warning(
+                "Gmail OAuth rejected insufficient scopes (missing=%s)",
+                [s.rsplit("/", 1)[-1] for s in missing],
+            )
+            base = settings.base_url.rstrip("/")
+            if source == "connect_url":
+                return HTMLResponse(
+                    "<h3>Insufficient Gmail permissions granted</h3>"
+                    "<p>sellGym requires both Gmail Send and Gmail Read-Only permissions "
+                    "to send campaigns and detect prospect replies. Please reopen your "
+                    "connection link and approve both permissions.</p>",
+                    status_code=403,
+                )
+            missing_names = ",".join(s.rsplit("/", 1)[-1] for s in missing)
+            target = (
+                f"{base}/inboxes?oauth_error=missing_permissions"
+                f"&missing={urllib.parse.quote(missing_names)}"
+            )
+            return RedirectResponse(target, status_code=303)
 
     if not refresh_token:
         raise HTTPException(
@@ -457,13 +499,48 @@ async def google_callback(
     return RedirectResponse(target, status_code=303)
 
 
+async def _revoke_google_tokens_bg(tokens: list[str], inbox_id: int) -> None:
+    """Best-effort Google OAuth token revocation with short timeout.
+
+    Revoking the ``refresh_token`` invalidates the entire OAuth grant.  If
+    Google returns an error (for example ``invalid_token`` because access was
+    already revoked via Google Account permissions) or is temporarily
+    unreachable, log safely without ever exposing token values.
+    """
+    if not tokens:
+        return
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            for tok in tokens:
+                if not tok:
+                    continue
+                try:
+                    resp = await client.post(
+                        GOOGLE_REVOKE_URL,
+                        data={"token": tok},
+                        headers={"content-type": "application/x-www-form-urlencoded"},
+                    )
+                    if resp.status_code in (200, 400):
+                        # 200 = revoked cleanly; 400 = already revoked/expired
+                        return
+                except Exception:
+                    continue
+    except Exception as exc:
+        log.debug("Google token revoke skipped inbox_id=%s: %s", inbox_id, exc)
+
+
 @router.delete("/api/gmail/accounts/{account_id}")
 async def disconnect_gmail(
     account_id: int,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
-    """Disconnect a Gmail account (removes tokens, deletes inbox)."""
+    """Disconnect a Gmail account (ownership enforced, local wipe + upstream revoke)."""
+    from app.models import GmailAttachment, GmailMessage, GmailSyncState, GmailThread
+
     result = await db.execute(
         select(GmailAccount).where(GmailAccount.id == account_id)
     )
@@ -471,17 +548,51 @@ async def disconnect_gmail(
     if not ga:
         raise HTTPException(404, "Gmail account not found")
 
-    # Get the inbox
+    # Enforce strict inbox ownership (404 prevents cross-tenant enumeration).
     result2 = await db.execute(select(Inbox).where(Inbox.id == ga.inbox_id))
     inbox = result2.scalar_one_or_none()
+    if inbox is not None:
+        ensure_owner(inbox, _user, "Gmail account not found")
+    elif not is_super_admin(_user):
+        raise HTTPException(404, "Gmail account not found")
 
     email = ga.google_email
-    await db.delete(ga)
-    # Optionally revert inbox provider or delete it
+    inbox_id = ga.inbox_id
+    tokens_to_revoke = [t for t in (ga.refresh_token, ga.access_token) if t]
+
+    # Guard against revoking a shared Google grant if another active inbox uses
+    # the same Google account email.
+    shared_row = await db.execute(
+        select(GmailAccount.id)
+        .where(
+            GmailAccount.id != ga.id,
+            func.lower(GmailAccount.google_email) == (email or "").strip().lower(),
+        )
+        .limit(1)
+    )
+    has_shared_grant = shared_row.scalar_one_or_none() is not None
+
+    # Purge OAuth tokens and mirrored Gmail content immediately before commit.
+    await db.execute(sa_delete(GmailAccount).where(GmailAccount.id == ga.id))
+    await db.execute(sa_delete(GmailSyncState).where(GmailSyncState.inbox_id == inbox_id))
+    await db.execute(sa_delete(GmailAttachment).where(GmailAttachment.inbox_id == inbox_id))
+    await db.execute(sa_delete(GmailMessage).where(GmailMessage.inbox_id == inbox_id))
+    await db.execute(sa_delete(GmailThread).where(GmailThread.inbox_id == inbox_id))
+
     if inbox and inbox.provider == "gmail":
-        inbox.provider = "resend"  # revert so it's still usable if needed
-    await db.flush()
-    log.info("Gmail disconnected: %s", email)
+        inbox.provider = "resend"  # revert so non-OAuth config remains usable if needed
+    await db.commit()
+
+    if tokens_to_revoke and not has_shared_grant:
+        background_tasks.add_task(_revoke_google_tokens_bg, tokens_to_revoke, inbox_id)
+    elif has_shared_grant:
+        log.info(
+            "Gmail disconnected locally for inbox_id=%s (%s); skipping upstream revoke due to shared grant",
+            inbox_id,
+            email,
+        )
+
+    log.info("Gmail disconnected: %s (inbox_id=%s)", email, inbox_id)
     return {"ok": True, "email": email}
 
 
@@ -512,17 +623,22 @@ def _exchange_code(code: str, client_id: str, client_secret: str, redirect_uri: 
 
 
 def _get_user_email(access_token: str) -> str | None:
-    """Fetch the user's email from Google userinfo endpoint."""
+    """Fetch the connected mailbox's primary address via Gmail ``users.getProfile``.
+
+    Using Gmail's profile endpoint removes the need for ``userinfo.email`` while
+    also confirming that Gmail is enabled for the authorized Google account.
+    """
     req = urllib.request.Request(
-        GOOGLE_USERINFO_URL,
+        GMAIL_PROFILE_URL,
         headers={"Authorization": f"Bearer {access_token}"},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode())
-            return data.get("email")
+            email = (data.get("emailAddress") or "").strip().lower()
+            return email or None
     except Exception as e:
-        log.error("Google userinfo error: %s", e)
+        log.error("Gmail profile lookup error: %s", e)
         return None
 
 
@@ -722,7 +838,7 @@ async def oauth_connect_redirect(
             "client_id": client_id,
             "redirect_uri": settings.google_redirect_uri,
             "response_type": "code",
-            "scope": f"{GMAIL_SCOPE} {USERINFO_EMAIL_SCOPE}",
+            "scope": GMAIL_SCOPE,
             "access_type": "offline",
             "prompt": "consent",
             "state": state_data,

@@ -337,22 +337,37 @@ async def _ensure_secrets(db: AsyncSession) -> None:
     # ------------------------------------------------------------------ #
     # 2.  Fernet encryption key (QUICKLY_ENCRYPTION_KEY)                  #
     # ------------------------------------------------------------------ #
-    env_enc = _os.getenv("QUICKLY_ENCRYPTION_KEY", "")
-    db_enc = data.get("quickly_encryption_key", "")
+    # Security requirement: NEVER persist encryption keys in the database
+    # alongside the encrypted tokens. Read from QUICKLY_ENCRYPTION_KEY env var
+    # (or secret manager). Only fall back to reading a pre-existing legacy DB
+    # row if the env var is not yet populated, and warn loudly so operators
+    # move the key out of the DB.
+    env_enc = _os.getenv("QUICKLY_ENCRYPTION_KEY", "").strip()
+    db_enc = (data.get("quickly_encryption_key") or "").strip()
 
     if env_enc:
-        final_enc = env_enc
-        if not db_enc:
-            await save_setting_to_db(db, "quickly_encryption_key", env_enc)
-            changed = True
+        final_enc: str | None = env_enc
+        if db_enc:
+            log.warning(
+                "Legacy quickly_encryption_key row still exists in app_setting; "
+                "using QUICKLY_ENCRYPTION_KEY from environment. Remove the DB row "
+                "with scripts/encrypt_oauth_tokens.py --purge-db-key once verified."
+            )
     elif db_enc:
         final_enc = db_enc
+        log.warning(
+            "QUICKLY_ENCRYPTION_KEY is not set in the environment — falling back "
+            "to legacy DB-stored key for backwards compatibility. Copy this key "
+            "into Render env vars / secrets manager and purge the DB row."
+        )
     else:
-        from cryptography.fernet import Fernet
-        final_enc = Fernet.generate_key().decode()
-        await save_setting_to_db(db, "quickly_encryption_key", final_enc)
-        changed = True
-        log.info("Auto-generated QUICKLY_ENCRYPTION_KEY and stored in the database.")
+        final_enc = None
+        if _is_production_env():
+            log.error(
+                "QUICKLY_ENCRYPTION_KEY is NOT set in production! Set a persistent "
+                "Fernet key in environment variables so OAuth tokens and SMTP passwords "
+                "are encrypted at rest."
+            )
 
     try:
         from app.security import init_encryption

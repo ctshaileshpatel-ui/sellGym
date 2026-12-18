@@ -10,10 +10,10 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, owner_clause
+from app.auth import ensure_owner, get_current_user, is_super_admin, owner_clause
 from app.settings_manager import settings
 from app.database import get_db
 from app.models import Inbox, Office365Account, OAuthState
@@ -333,7 +333,9 @@ async def disconnect_office365(
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
-    """Disconnect an Office 365 account (removes tokens, reverts inbox provider)."""
+    """Disconnect an Office 365 account (ownership enforced, removes tokens and mirrors)."""
+    from app.models import Office365GraphSubscription, Office365Message, Office365SyncState, Office365Thread
+
     result = await db.execute(
         select(Office365Account).where(Office365Account.id == account_id)
     )
@@ -343,9 +345,18 @@ async def disconnect_office365(
 
     result2 = await db.execute(select(Inbox).where(Inbox.id == oa.inbox_id))
     inbox = result2.scalar_one_or_none()
+    if inbox is not None:
+        ensure_owner(inbox, _user, "Office 365 account not found")
+    elif not is_super_admin(_user):
+        raise HTTPException(404, "Office 365 account not found")
 
     email = oa.microsoft_email
-    await db.delete(oa)
+    inbox_id = oa.inbox_id
+    await db.execute(sa_delete(Office365Account).where(Office365Account.id == oa.id))
+    await db.execute(sa_delete(Office365GraphSubscription).where(Office365GraphSubscription.inbox_id == inbox_id))
+    await db.execute(sa_delete(Office365SyncState).where(Office365SyncState.inbox_id == inbox_id))
+    await db.execute(sa_delete(Office365Message).where(Office365Message.inbox_id == inbox_id))
+    await db.execute(sa_delete(Office365Thread).where(Office365Thread.inbox_id == inbox_id))
     if inbox and inbox.provider == "office365":
         inbox.provider = "gmail"
     await db.flush()

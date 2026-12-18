@@ -70,6 +70,8 @@ def _o365_token_status(token_expiry: datetime | None) -> str:
 
 
 _GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+_GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+_GMAIL_REQUIRED_SCOPES = (_GMAIL_SEND_SCOPE, _GMAIL_READONLY_SCOPE)
 _GMAIL_FULL_SCOPES = {
     "https://mail.google.com/",
     "https://www.googleapis.com/auth/gmail.modify",
@@ -94,12 +96,10 @@ def _parse_scopes(scopes_str: str | None) -> set[str]:
 
 def _gmail_missing_scopes(scopes_str: str | None) -> list[str]:
     granted = _parse_scopes(scopes_str)
-    # Any full-access scope covers send capability.
+    # Existing legacy supersets cover both send and readonly operations.
     if granted.intersection(_GMAIL_FULL_SCOPES):
         return []
-    if _GMAIL_SEND_SCOPE in granted:
-        return []
-    return [_GMAIL_SEND_SCOPE]
+    return [s for s in _GMAIL_REQUIRED_SCOPES if s not in granted]
 
 
 def _probe_token(url: str, access_token: str) -> str:

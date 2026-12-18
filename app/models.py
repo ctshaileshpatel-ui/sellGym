@@ -642,15 +642,22 @@ class AppSetting(Base):
 
 
 class GmailAccount(Base):
-    """Stores Gmail/G Suite OAuth 2.0 tokens linked to an Inbox."""
+    """Stores Gmail/G Suite OAuth 2.0 tokens linked to an Inbox.
+
+    Tokens are encrypted at rest via :class:`app.security.EncryptedText` when
+    ``QUICKLY_ENCRYPTION_KEY`` is configured.
+    """
     __tablename__ = "gmail_account"
     id = Column(Integer, primary_key=True, index=True)
     inbox_id = Column(Integer, ForeignKey("inbox.id"), nullable=False, unique=True)
     google_email = Column(String(255), nullable=False)
-    access_token = Column(Text, nullable=False)
-    refresh_token = Column(Text, nullable=False)
+    access_token = Column(EncryptedText, nullable=False)
+    refresh_token = Column(EncryptedText, nullable=False)
     token_expiry = Column(DateTime, nullable=True)
-    scopes = Column(String(1024), default="https://www.googleapis.com/auth/gmail.send")
+    scopes = Column(
+        String(1024),
+        default="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
+    )
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     inbox = relationship("Inbox", back_populates="gmail_account")
@@ -770,13 +777,17 @@ class GmailAttachment(Base):
 # ---------------------------------------------------------------------------
 
 class Office365Account(Base):
-    """Stores Microsoft Office 365 OAuth 2.0 tokens linked to an Inbox."""
+    """Stores Microsoft Office 365 OAuth 2.0 tokens linked to an Inbox.
+
+    Tokens are encrypted at rest via :class:`app.security.EncryptedText` when
+    ``QUICKLY_ENCRYPTION_KEY`` is configured.
+    """
     __tablename__ = "office365_account"
     id = Column(Integer, primary_key=True, index=True)
     inbox_id = Column(Integer, ForeignKey("inbox.id"), nullable=False, unique=True)
     microsoft_email = Column(String(255), nullable=False)
-    access_token = Column(Text, nullable=False)
-    refresh_token = Column(Text, nullable=False)
+    access_token = Column(EncryptedText, nullable=False)
+    refresh_token = Column(EncryptedText, nullable=False)
     token_expiry = Column(DateTime, nullable=True)
     scopes = Column(String(1024), default="Mail.ReadWrite Mail.Send User.Read offline_access")
     created_at = Column(DateTime, default=_utcnow)

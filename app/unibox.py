@@ -2484,6 +2484,7 @@ async def mark_thread_read(
     *,
     thread_id: str,
     inbox_id: int,
+    owner_user=None,
 ) -> bool:
     """Clear the unread_lead_reply flag on a thread (Gmail, Office 365, or SMTP).
 
@@ -2521,11 +2522,12 @@ async def mark_thread_read(
             if smtp_thread.unread_lead_reply:
                 smtp_thread.unread_lead_reply = False
                 await db.flush()
-                new_count = await get_notification_count(db)
+                new_count = await get_notification_count(db, owner_user=owner_user)
                 asyncio.create_task(
                     unibox_events.publish(
                         {
                             "type": "unibox.notification.count",
+                            "inbox_id": inbox_id,
                             "count": new_count,
                             "timestamp": time_provider.utcnow().isoformat() + "Z",
                         }
@@ -2535,11 +2537,12 @@ async def mark_thread_read(
         if o365_thread.unread_lead_reply:
             o365_thread.unread_lead_reply = False
             await db.flush()
-            new_count = await get_notification_count(db)
+            new_count = await get_notification_count(db, owner_user=owner_user)
             asyncio.create_task(
                 unibox_events.publish(
                     {
                         "type": "unibox.notification.count",
+                        "inbox_id": inbox_id,
                         "count": new_count,
                         "timestamp": time_provider.utcnow().isoformat() + "Z",
                     }
@@ -2550,12 +2553,13 @@ async def mark_thread_read(
     if thread.unread_lead_reply:
         thread.unread_lead_reply = False
         await db.flush()
-        # Broadcast updated notification count via SSE.
-        new_count = await get_notification_count(db)
+        # Broadcast updated notification count via SSE (scoped to the inbox).
+        new_count = await get_notification_count(db, owner_user=owner_user)
         asyncio.create_task(
             unibox_events.publish(
                 {
                     "type": "unibox.notification.count",
+                    "inbox_id": inbox_id,
                     "count": new_count,
                     "timestamp": time_provider.utcnow().isoformat() + "Z",
                 }
