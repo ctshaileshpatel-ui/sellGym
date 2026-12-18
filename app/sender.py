@@ -640,8 +640,25 @@ def _send_via_gmail(
     the RFC‑822 Message‑ID header (the library requires a second API call to
     fetch the real value) and ``thread_id`` is the Gmail thread identifier.
     """
-    # prefer the token on the account if one is supplied
+    # Proactively refresh token before expiration with per-account concurrency guard
     if gmail_account:
+        from app.gmail_tokens import STATE_PERMISSION_ERROR, ensure_fresh_gmail_token
+
+        _cid = google_client_id or settings.google_client_id
+        _csec = google_client_secret or settings.google_client_secret
+        pre_outcome = ensure_fresh_gmail_token(gmail_account, _cid, _csec)
+        if not pre_outcome.ok:
+            if not pre_outcome.permanent:
+                log.warning(
+                    "Gmail proactive refresh hit temporary error for %s; deferring send: %s",
+                    _mask_email(from_email),
+                    pre_outcome.error_message,
+                )
+                return None
+            return SendFailure(
+                error_type="permission_denied" if pre_outcome.state == STATE_PERMISSION_ERROR else "auth_failed",
+                message=pre_outcome.error_message or "Gmail OAuth credentials require reconnection.",
+            )
         access_token = gmail_account.access_token or ""
 
     if not access_token:
@@ -803,11 +820,39 @@ def _send_via_gmail(
                 message=f"Gmail rejected the message (400): {err_body[:300]}",
             )
         if status_code in (401, 403):
+            err_lower = err_body.lower()
+            is_scope_or_perm_error = status_code == 403 and any(
+                marker in err_lower
+                for marker in (
+                    "insufficientpermissions",
+                    "access_token_scope_insufficient",
+                    "insufficient permission",
+                    "insufficient authentication scopes",
+                    "gmail service has not been used",
+                )
+            )
+            is_transient_rate_limit = status_code == 403 and any(
+                marker in err_lower
+                for marker in ("ratelimitexceeded", "userratelimitexceeded", "quotaexceeded", "backenderror")
+            )
+            if is_transient_rate_limit:
+                log.warning("Gmail 403 transient rate/quota error for %s; retaining slot", _mask_email(from_email))
+                return None
+            if is_scope_or_perm_error:
+                if gmail_account:
+                    from app.gmail_tokens import mark_gmail_api_permission_error
+                    mark_gmail_api_permission_error(gmail_account, err_body[:250])
+                return SendFailure(
+                    error_type="permission_denied",
+                    message=f"Gmail insufficient permissions (403): {err_body[:300]}",
+                )
             if retry_on_auth_fail and gmail_account and gmail_account.refresh_token:
+                from app.gmail_tokens import refresh_gmail_token_with_outcome
+
                 _cid = google_client_id or settings.google_client_id
                 _csec = google_client_secret or settings.google_client_secret
-                refreshed = refresh_access_token(gmail_account, _cid, _csec)
-                if refreshed:
+                outcome = refresh_gmail_token_with_outcome(gmail_account, _cid, _csec, force=True)
+                if outcome.ok:
                     return _send_via_gmail(
                         to_email=to_email,
                         subject=subject,
@@ -826,6 +871,12 @@ def _send_via_gmail(
                         google_client_secret=google_client_secret,
                         retry_on_auth_fail=False,
                     )
+                if not outcome.permanent:
+                    return None
+                return SendFailure(
+                    error_type="auth_failed",
+                    message=outcome.error_message or f"Gmail OAuth failure ({status_code})",
+                )
             # Auth / permission: token expired or account suspended.
             err_type = "auth_failed" if status_code == 401 else "permission_denied"
             return SendFailure(

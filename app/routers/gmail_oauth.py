@@ -171,20 +171,12 @@ async def check_gmail_permissions(
     }
 
     accounts_data = []
+    from app.gmail_tokens import derive_gmail_connection_state
+
     for ga, inbox in rows:
         # Parse the scopes stored in the database (space-separated)
         granted_scopes = _parse_scopes(ga.scopes)
         granted_set = set(granted_scopes)
-        
-        # Check token validity
-        token_valid = False
-        token_status = "expired"
-        if ga.token_expiry:
-            time_until_expiry = ga.token_expiry - datetime.utcnow()
-            token_valid = time_until_expiry.total_seconds() > 0
-            token_status = "valid" if token_valid else "expired"
-            if token_valid and time_until_expiry.total_seconds() < 600:  # Less than 10 minutes
-                token_status = "expiring_soon"
         
         # Build granted scopes details
         granted_details = []
@@ -209,13 +201,24 @@ async def check_gmail_permissions(
                 "scope": req_scope,
                 **available_scopes[req_scope],
             })
+
+        derived = derive_gmail_connection_state(ga, missing_scopes=missing_scopes)
         
         accounts_data.append({
             "id": ga.id,
+            "inbox_id": ga.inbox_id,
             "google_email": ga.google_email,
             "inbox_display_name": inbox.display_name,
-            "token_status": token_status,
-            "token_valid": token_valid,
+            "token_status": derived["token_status"],
+            "token_valid": derived["token_valid"],
+            "connection_status": derived["connection_status"],
+            "connection_label": derived["connection_label"],
+            "severity": derived["severity"],
+            "reason": derived["reason"],
+            "reconnect_required": derived["reconnect_required"],
+            "last_error": derived["last_error"],
+            "last_error_code": derived["last_error_code"],
+            "last_refresh_at": derived["last_refresh_at"],
             "token_expiry": ga.token_expiry.isoformat() if ga.token_expiry else None,
             "granted_scopes": granted_details,
             "missing_scopes": missing_scopes,
@@ -358,12 +361,13 @@ async def google_callback(
     if not token_data:
         raise HTTPException(502, "Failed to exchange authorization code for tokens")
 
-    access_token = token_data.get("access_token", "")
-    refresh_token = token_data.get("refresh_token", "")
-    expires_in = token_data.get("expires_in", 3600)
+    access_token = (token_data.get("access_token") or "").strip()
+    refresh_token = (token_data.get("refresh_token") or "").strip()
+    expires_in = int(token_data.get("expires_in", 3600) or 3600)
     raw_returned_scope = (token_data.get("scope") or "").strip()
     scopes_str = raw_returned_scope or GMAIL_SCOPE
-    token_expiry = datetime.utcnow() + timedelta(seconds=expires_in)
+    now_utc = _utcnow_fn()
+    token_expiry = now_utc + timedelta(seconds=expires_in)
 
     if raw_returned_scope:
         missing = missing_required_gmail_scopes(raw_returned_scope)
@@ -388,12 +392,6 @@ async def google_callback(
             )
             return RedirectResponse(target, status_code=303)
 
-    if not refresh_token:
-        raise HTTPException(
-            400,
-            "No refresh token received. Revoke access at https://myaccount.google.com/permissions and try again.",
-        )
-
     # Get user email from Google
     email = _get_user_email(access_token)
     if not email:
@@ -405,6 +403,21 @@ async def google_callback(
     else:
         result = await db.execute(select(Inbox).where(Inbox.email == email))
     inbox = result.scalar_one_or_none()
+
+    existing_ga = None
+    if inbox is not None:
+        existing_ga = (
+            await db.execute(select(GmailAccount).where(GmailAccount.inbox_id == inbox.id))
+        ).scalar_one_or_none()
+
+    # Preserve an existing valid refresh token if Google omits one on reconnect,
+    # and never overwrite a non-empty refresh token with NULL or an empty string.
+    effective_refresh_token = refresh_token or (existing_ga.refresh_token.strip() if existing_ga and existing_ga.refresh_token else "")
+    if not effective_refresh_token:
+        raise HTTPException(
+            400,
+            "No refresh token received. Revoke access at https://myaccount.google.com/permissions and try again.",
+        )
 
     if owner_id is not None:
         from app.billing import enforce_inbox_quota
@@ -428,26 +441,35 @@ async def google_callback(
         if display_name:
             inbox.display_name = display_name
         # Update or create GmailAccount
-        result2 = await db.execute(
-            select(GmailAccount).where(GmailAccount.inbox_id == inbox.id)
-        )
-        ga = result2.scalar_one_or_none()
+        ga = existing_ga
         if ga:
             ga.access_token = access_token
-            ga.refresh_token = refresh_token
+            if refresh_token:
+                ga.refresh_token = refresh_token
             ga.token_expiry = token_expiry
             if scopes_str:
                 ga.scopes = scopes_str
             ga.google_email = email
-            ga.updated_at = datetime.utcnow()
+            ga.connection_status = "connected"
+            ga.last_error = ""
+            ga.last_error_code = ""
+            ga.last_error_at = None
+            ga.last_refresh_at = now_utc
+            ga.consecutive_refresh_failures = 0
+            ga.updated_at = now_utc
         else:
             ga = GmailAccount(
                 inbox_id=inbox.id,
                 google_email=email,
                 access_token=access_token,
-                refresh_token=refresh_token,
+                refresh_token=effective_refresh_token,
                 token_expiry=token_expiry,
                 scopes=scopes_str or None,
+                connection_status="connected",
+                last_error="",
+                last_error_code="",
+                last_refresh_at=now_utc,
+                consecutive_refresh_failures=0,
             )
             db.add(ga)
     else:
@@ -464,7 +486,7 @@ async def google_callback(
             ramp_up_enabled=ramp_up_enabled,
             ramp_up_start=ramp_up_start,
             ramp_up_step_size=ramp_up_step_size,
-            ramp_up_started_at=datetime.utcnow() if ramp_up_enabled else None,
+            ramp_up_started_at=now_utc if ramp_up_enabled else None,
         )
         db.add(inbox)
         await db.flush()
@@ -473,9 +495,14 @@ async def google_callback(
             inbox_id=inbox.id,
             google_email=email,
             access_token=access_token,
-            refresh_token=refresh_token,
+            refresh_token=effective_refresh_token,
             token_expiry=token_expiry,
             scopes=scopes_str or None,
+            connection_status="connected",
+            last_error="",
+            last_error_code="",
+            last_refresh_at=now_utc,
+            consecutive_refresh_failures=0,
         )
         db.add(ga)
 
@@ -646,41 +673,27 @@ def refresh_access_token(
     gmail_account: GmailAccount,
     client_id: str = "",
     client_secret: str = "",
+    *,
+    force: bool = True,
+    allow_retry_permanent: bool = False,
 ) -> str | None:
     """Refresh the access token using the refresh token. Updates the model in-place.
 
-    *client_id* / *client_secret* should be passed explicitly.  When
-    omitted the function falls back to ``settings`` (.env) for backward
-    compatibility.
+    Uses per-account locking, exponential backoff on transient failures, strict
+    classification of ``invalid_grant`` vs temporary API errors, and preserves
+    the existing refresh token whenever Google does not return a replacement.
     """
-    _cid = client_id or settings.google_client_id
-    _csec = client_secret or settings.google_client_secret
-    data = urllib.parse.urlencode({
-        "client_id": _cid,
-        "client_secret": _csec,
-        "refresh_token": gmail_account.refresh_token,
-        "grant_type": "refresh_token",
-    }).encode()
+    from app.gmail_tokens import refresh_gmail_token_with_outcome
 
-    req = urllib.request.Request(
-        GOOGLE_TOKEN_URL,
-        data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
+    outcome = refresh_gmail_token_with_outcome(
+        gmail_account,
+        client_id=client_id,
+        client_secret=client_secret,
+        force=force,
+        allow_retry_permanent=allow_retry_permanent,
+        urlopen_fn=urllib.request.urlopen,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            token_data = json.loads(resp.read().decode())
-            gmail_account.access_token = token_data["access_token"]
-            gmail_account.token_expiry = datetime.utcnow() + timedelta(
-                seconds=token_data.get("expires_in", 3600)
-            )
-            gmail_account.updated_at = datetime.utcnow()
-            log.info("Refreshed Gmail token for %s", gmail_account.google_email)
-            return gmail_account.access_token
-    except Exception as e:
-        log.error("Failed to refresh Gmail token for %s: %s", gmail_account.google_email, e)
-        return None
+    return outcome.access_token if outcome.ok else None
 
 
 # ── One-time connect URL for OAuth flows ──────────────────────────────────────

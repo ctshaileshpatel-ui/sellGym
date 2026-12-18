@@ -604,6 +604,21 @@ async def _run_migrations(conn) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS ix_password_reset_token_user_id ON password_reset_token (user_id)",
         "CREATE INDEX IF NOT EXISTS ix_password_reset_token_expires_at ON password_reset_token (expires_at)",
+        # 2026-12-18: Gmail OAuth resilience status + Customer Management + Email Automation
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS connection_status VARCHAR(32) NOT NULL DEFAULT 'connected'",
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS last_error_code VARCHAR(64) NOT NULL DEFAULT ''",
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS last_error_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS last_refresh_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS last_refresh_attempt_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE gmail_account ADD COLUMN IF NOT EXISTS consecutive_refresh_failures INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS full_name VARCHAR(255) NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS marketing_unsubscribed_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS lifecycle_opt_in BOOLEAN NOT NULL DEFAULT TRUE",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

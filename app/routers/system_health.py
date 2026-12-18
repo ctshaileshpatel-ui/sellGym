@@ -115,12 +115,14 @@ def _probe_token(url: str, access_token: str) -> str:
             if 200 <= resp.getcode() < 300:
                 return "valid"
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
+        if e.code == 401:
             return "invalid"
-        return "unknown"
+        if e.code == 403:
+            return "permission_error"
+        return "temporary_error"
     except Exception:
-        return "unknown"
-    return "unknown"
+        return "temporary_error"
+    return "temporary_error"
 
 
 def _probe_gmail(access_token: str) -> str:
@@ -317,21 +319,19 @@ async def get_system_health(
     smtp_by_inbox: dict[int, SmtpAccount] = {sa.inbox_id: sa for sa, _inbox in smtp_rows_list}
     inbox_list = list(inbox_rows.scalars().all())
 
-    # Auto-refresh expired Gmail access tokens before probing so valid
-    # refresh tokens don't flash "Token expired" every 60 minutes.
+    # Auto-refresh expiring/expired Gmail access tokens before probing so valid
+    # refresh tokens keep working seamlessly without flashing false errors.
+    gmail_state_changed = False
     if gmail_rows_list and google_client_id and google_client_secret:
-        from app.routers.gmail_oauth import refresh_access_token
+        from app.gmail_tokens import ensure_fresh_gmail_token
 
-        refreshed_any = False
         for ga, _ in gmail_rows_list:
-            if ga.refresh_token and _gmail_token_status(ga.token_expiry) == "expired":
-                new_tok = await asyncio.to_thread(
-                    refresh_access_token, ga, google_client_id, google_client_secret
+            if ga.refresh_token:
+                outcome = await asyncio.to_thread(
+                    ensure_fresh_gmail_token, ga, google_client_id, google_client_secret
                 )
-                if new_tok:
-                    refreshed_any = True
-        if refreshed_any:
-            await db.commit()
+                if outcome.refreshed or not outcome.ok:
+                    gmail_state_changed = True
 
     gmail_probe_results = []
     o365_probe_results = []
@@ -340,6 +340,28 @@ async def get_system_health(
         gmail_probe_results = await asyncio.gather(
             *[asyncio.to_thread(_probe_gmail, ga.access_token or "") for ga, _ in gmail_rows_list]
         )
+        # If an unexpired token unexpectedly returns 401 ("invalid"), try one
+        # forced refresh before treating the account as unhealthy.
+        if google_client_id and google_client_secret:
+            from app.gmail_tokens import refresh_gmail_token_with_outcome
+
+            for idx, (ga, _) in enumerate(gmail_rows_list):
+                if gmail_probe_results[idx] == "invalid" and ga.refresh_token:
+                    outcome = await asyncio.to_thread(
+                        refresh_gmail_token_with_outcome,
+                        ga,
+                        google_client_id,
+                        google_client_secret,
+                        force=True,
+                    )
+                    gmail_state_changed = True
+                    if outcome.ok:
+                        gmail_probe_results[idx] = await asyncio.to_thread(_probe_gmail, ga.access_token or "")
+                    elif outcome.state in ("revoked", "reauth_required", "permission_error", "temporary_error"):
+                        gmail_probe_results[idx] = outcome.state
+
+    if gmail_state_changed:
+        await db.commit()
     if o365_rows_list:
         o365_probe_results = await asyncio.gather(
             *[asyncio.to_thread(_probe_o365, oa.access_token or "") for oa, _ in o365_rows_list]
@@ -488,23 +510,33 @@ async def get_system_health(
     # ------------------------------------------------------------------
     # Google OAuth
     # ------------------------------------------------------------------
+    from app.gmail_tokens import derive_gmail_connection_state
+
     google_configured = bool(google_client_id and google_client_secret)
     google_accounts = []
     for idx, (ga, inbox) in enumerate(gmail_rows_list):
         probe = gmail_probe_results[idx] if idx < len(gmail_probe_results) else "unknown"
-        token_st = _gmail_token_status(ga.token_expiry)
         missing = _gmail_missing_scopes(ga.scopes)
+        derived = derive_gmail_connection_state(ga, missing_scopes=missing, probe_result=probe)
         google_accounts.append({
             "id": ga.id,
             "inbox_id": ga.inbox_id,
             "google_email": ga.google_email,
             "inbox_display_name": inbox.display_name,
-            "token_status": token_st,
-            "token_valid": token_st == "valid",
+            "token_status": derived["token_status"],
+            "token_valid": derived["token_valid"],
+            "connection_status": derived["connection_status"],
+            "connection_label": derived["connection_label"],
+            "severity": derived["severity"],
+            "reason": derived["reason"],
+            "last_error": derived["last_error"],
+            "last_error_code": derived["last_error_code"],
+            "last_refresh_at": derived["last_refresh_at"],
+            "reconnect_required": derived["reconnect_required"],
             "token_expiry": ga.token_expiry.isoformat() if ga.token_expiry else None,
             "can_refresh": bool(ga.refresh_token),
-            "login_status": probe or "unknown",
-            "login_valid": probe == "valid",
+            "login_status": derived["login_status"],
+            "login_valid": derived["login_valid"],
             "missing_scopes": [{"scope": s, "name": s.split("/")[-1]} for s in missing],
         })
 

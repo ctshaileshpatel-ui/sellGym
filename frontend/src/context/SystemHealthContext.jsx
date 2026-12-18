@@ -69,33 +69,35 @@ function buildChecks(d) {
     }
     googleAccounts.forEach(acc => {
       const inboxLink = `/inboxes?inbox=${acc.inbox_id}`;
-      if (acc.token_status === 'expired') {
-        googleStatus = 'error';
-        googleIssues.push({
-          level: 'error',
-          text: `Token expired for ${acc.google_email} (${acc.inbox_display_name || ''})`,
-          fix: 'Reconnect this account from the Inboxes page.',
-          action: { label: 'Fix it', to: inboxLink },
-        });
+      const status = acc.connection_status || (
+        acc.missing_scopes?.length > 0
+          ? 'permission_error'
+          : acc.login_status === 'invalid' || acc.token_status === 'expired'
+            ? 'reauth_required'
+            : 'connected'
+      );
+      if (['connected', 'refreshing', 'expiring_soon'].includes(status)) {
+        return;
       }
-      if (acc.login_status === 'invalid') {
+      const label = acc.connection_label || status.replace(/_/g, ' ');
+      const displayTarget = acc.inbox_display_name
+        ? `${acc.google_email} (${acc.inbox_display_name})`
+        : acc.google_email;
+      const isWarning = status === 'temporary_error';
+      if (isWarning) {
+        if (googleStatus === 'ok') googleStatus = 'warning';
+      } else {
         googleStatus = 'error';
-        googleIssues.push({
-          level: 'error',
-          text: `Login is no longer valid for ${acc.google_email}`,
-          fix: 'Reconnect this account from the Inboxes page.',
-          action: { label: 'Fix it', to: inboxLink },
-        });
       }
-      if (acc.missing_scopes?.length > 0) {
-        googleStatus = 'error';
-        googleIssues.push({
-          level: 'error',
-          text: `Missing required send scope for ${acc.google_email}: ${acc.missing_scopes.map(s => s.name).join(', ')}`,
-          fix: 'Disconnect and reconnect the account, granting the required Gmail send permission.',
-          action: { label: 'Fix it', to: inboxLink },
-        });
-      }
+      const defaultFix = isWarning
+        ? 'Temporary Google API/network failure. Automatic retry is active — refresh health shortly.'
+        : 'Reconnect this Gmail account from the Inboxes page.';
+      googleIssues.push({
+        level: isWarning ? 'warning' : 'error',
+        text: `${label} for ${displayTarget}`,
+        fix: acc.reason || defaultFix,
+        action: isWarning ? null : { label: 'Fix it', to: inboxLink },
+      });
     });
   }
 

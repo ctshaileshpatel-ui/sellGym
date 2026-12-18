@@ -225,22 +225,49 @@ function CheckCard({ check, muted, onToggleMute }) {
 
 /* ─── Per-check extra metadata ──────────────────────────────────────────── */
 
-function TokenStatusBadge({ status }) {
-  if (status === 'valid')         return <span className="text-xs bg-green-100  text-green-700  px-1.5 py-0.5 rounded-full font-medium">Valid</span>;
-  if (status === 'expiring_soon') return <span className="text-xs bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded-full font-medium">Expiring</span>;
-  return                                  <span className="text-xs bg-red-100    text-red-700    px-1.5 py-0.5 rounded-full font-medium">Expired</span>;
+function TokenStatusBadge({ status, connectionStatus, connectionLabel }) {
+  const effective = connectionStatus || status;
+  if (effective === 'connected' || effective === 'valid') {
+    return <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">{connectionLabel || 'Connected'}</span>;
+  }
+  if (effective === 'refreshing') {
+    return <span className="text-xs bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-medium">{connectionLabel || 'Refreshing'}</span>;
+  }
+  if (effective === 'expiring_soon') {
+    return <span className="text-xs bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full font-medium">{connectionLabel || 'Expiring Soon'}</span>;
+  }
+  if (effective === 'temporary_error') {
+    return <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-medium">{connectionLabel || 'Temporary API Error'}</span>;
+  }
+  const map = {
+    revoked: 'Revoked',
+    reauth_required: 'Reauthorization Required',
+    permission_error: 'Permission Error',
+    disconnected: 'Disconnected',
+    expired: 'Expired',
+  };
+  return <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">{connectionLabel || map[effective] || 'Expired'}</span>;
 }
 
 function CheckMeta({ check }) {
   const { isProduction } = useAppMode();
   if (check.id === 'google_oauth' && check.meta.accounts?.length > 0) {
     return (
-      <div className="mt-1 space-y-1.5 border-t border-gray-100 pt-2">
+      <div className="mt-1 space-y-2 border-t border-gray-100 pt-2">
         <p className="text-xs text-gray-400 font-medium uppercase tracking-wide">Connected accounts</p>
         {check.meta.accounts.map(acc => (
-          <div key={acc.id} className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-gray-700 truncate">{acc.google_email}</span>
-            <TokenStatusBadge status={acc.token_status} />
+          <div key={acc.id} className="space-y-0.5">
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <span className="text-gray-700 truncate">{acc.google_email}</span>
+              <TokenStatusBadge
+                status={acc.token_status}
+                connectionStatus={acc.connection_status}
+                connectionLabel={acc.connection_label}
+              />
+            </div>
+            {acc.reason && (
+              <p className="text-[11px] text-gray-500 leading-snug">{acc.reason}</p>
+            )}
           </div>
         ))}
       </div>

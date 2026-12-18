@@ -67,6 +67,13 @@ class User(Base):
     is_admin = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     token_version = Column(Integer, default=0, nullable=False)
+    full_name = Column(String(255), nullable=True)
+    last_login_at = Column(DateTime, nullable=True)
+    last_activity_at = Column(DateTime, nullable=True)
+    suspended_at = Column(DateTime, nullable=True)
+    marketing_opt_in = Column(Boolean, default=False, nullable=False)
+    marketing_unsubscribed_at = Column(DateTime, nullable=True)
+    lifecycle_opt_in = Column(Boolean, default=True, nullable=False)
     # Billing / Plan entitlements (30-day free trial default, 1 inbox -> 5 inboxes paid)
     plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | expired | admin_unlimited
     plan_started_at = Column(DateTime, default=_utcnow, nullable=True)
@@ -667,10 +674,14 @@ class GmailAccount(Base):
     access_token = Column(EncryptedText, nullable=False)
     refresh_token = Column(EncryptedText, nullable=False)
     token_expiry = Column(DateTime, nullable=True)
-    scopes = Column(
-        String(1024),
-        default="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
-    )
+    scopes = Column(String(1024), default="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly")
+    connection_status = Column(String(32), default="connected", nullable=False)
+    last_error = Column(Text, default="", nullable=False)
+    last_error_code = Column(String(64), default="", nullable=False)
+    last_error_at = Column(DateTime, nullable=True)
+    last_refresh_at = Column(DateTime, nullable=True)
+    last_refresh_attempt_at = Column(DateTime, nullable=True)
+    consecutive_refresh_failures = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     inbox = relationship("Inbox", back_populates="gmail_account")
@@ -1184,6 +1195,125 @@ class BillingReminder(Base):
     plan_expires_at_snapshot = Column(DateTime, nullable=False)
     sent_at = Column(DateTime, default=_utcnow, nullable=False)
     user = relationship("User")
+
+
+class UserActivityEvent(Base):
+    """Customer authentication, recovery, and administrative activity history."""
+    __tablename__ = "user_activity_event"
+    __table_args__ = (
+        Index("ix_user_activity_user_created", "user_id", "created_at"),
+        Index("ix_user_activity_event_type", "event_type"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type = Column(String(64), nullable=False)
+    auth_method = Column(String(32), nullable=False, default="password")
+    ip_address = Column(String(64), nullable=False, default="")
+    user_agent = Column(String(512), nullable=False, default="")
+    details_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    user = relationship("User")
+
+
+class AdminAuditLog(Base):
+    """Immutable audit log of Super Admin customer management and compliance actions."""
+    __tablename__ = "admin_audit_log"
+    __table_args__ = (
+        Index("ix_admin_audit_target_created", "target_user_id", "created_at"),
+        Index("ix_admin_audit_admin_created", "admin_user_id", "created_at"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    admin_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True)
+    target_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=True)
+    action = Column(String(64), nullable=False)
+    details_json = Column(JSON, nullable=False, default=dict)
+    ip_address = Column(String(64), nullable=False, default="")
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class CustomerEmailTemplate(Base):
+    """Reusable branded HTML/text templates for lifecycle & marketing automation."""
+    __tablename__ = "customer_email_template"
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(64), unique=True, nullable=True, index=True)
+    name = Column(String(255), nullable=False)
+    category = Column(String(32), nullable=False, default="marketing")  # transactional | onboarding | marketing
+    subject = Column(String(512), nullable=False)
+    preheader = Column(String(512), nullable=False, default="")
+    html_body = Column(Text, nullable=False)
+    text_body = Column(Text, nullable=False, default="")
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class CustomerEmailCampaign(Base):
+    """Admin-managed segmented email campaigns sent via transactional/marketing providers."""
+    __tablename__ = "customer_email_campaign"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    template_id = Column(Integer, ForeignKey("customer_email_template.id", ondelete="SET NULL"), nullable=True)
+    subject = Column(String(512), nullable=False)
+    preheader = Column(String(512), nullable=False, default="")
+    html_body = Column(Text, nullable=False)
+    text_body = Column(Text, nullable=False, default="")
+    category = Column(String(32), nullable=False, default="marketing")  # marketing | onboarding | product_update
+    segment = Column(String(32), nullable=False, default="eligible_all")
+    status = Column(String(32), nullable=False, default="draft")  # draft | scheduled | sending | sent | paused | cancelled
+    scheduled_at = Column(DateTime, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True)
+    total_targeted = Column(Integer, default=0, nullable=False)
+    sent_count = Column(Integer, default=0, nullable=False)
+    failed_count = Column(Integer, default=0, nullable=False)
+    bounce_count = Column(Integer, default=0, nullable=False)
+    complaint_count = Column(Integer, default=0, nullable=False)
+    unsubscribe_count = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class CustomerEmailDelivery(Base):
+    """Queued / logged customer lifecycle or marketing email dispatch record."""
+    __tablename__ = "customer_email_delivery"
+    __table_args__ = (
+        Index("ix_cust_email_deliv_status_retry", "status", "next_retry_at"),
+        Index("ix_cust_email_deliv_campaign", "campaign_id", "status"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("customer_email_campaign.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=True, index=True)
+    recipient_email = Column(String(255), nullable=False, index=True)
+    event_key = Column(String(128), nullable=False, default="custom")
+    category = Column(String(32), nullable=False, default="marketing")  # transactional | onboarding | marketing
+    dedupe_key = Column(String(191), unique=True, nullable=True, index=True)
+    status = Column(String(32), nullable=False, default="queued")
+    attempts = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=3, nullable=False)
+    next_retry_at = Column(DateTime, nullable=True)
+    provider = Column(String(32), nullable=False, default="smtp")
+    provider_message_id = Column(String(255), nullable=False, default="")
+    subject = Column(String(512), nullable=False, default="")
+    html_body = Column(Text, nullable=False, default="")
+    text_body = Column(Text, nullable=False, default="")
+    last_error = Column(Text, nullable=False, default="")
+    sent_at = Column(DateTime, nullable=True)
+    bounced_at = Column(DateTime, nullable=True)
+    complained_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class CustomerEmailSuppression(Base):
+    """Marketing/non-transactional suppression list (unsubscribes, hard bounces, complaints)."""
+    __tablename__ = "customer_email_suppression"
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True)
+    reason = Column(String(32), nullable=False, default="unsubscribe")
+    source = Column(String(64), nullable=False, default="user_link")
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 # All supported webhook event types

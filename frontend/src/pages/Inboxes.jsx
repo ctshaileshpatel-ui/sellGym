@@ -765,18 +765,51 @@ export default function Inboxes() {
   const [selectedInbox, setSelectedInbox] = useState(null);
   const [deletingIds, setDeletingIds] = useState(() => new Set());
 
-  // ---- Token expiry visual indicator (from system health data) ----
+  // ---- Token expiry & Gmail OAuth connection state (works for all customers) ----
   const { rawData } = useSystemHealth();
+  const [gmailPermissionsMap, setGmailPermissionsMap] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    api.get('/gmail/permissions')
+      .then((res) => {
+        if (!active || !res?.accounts) return;
+        const next = {};
+        for (const acc of res.accounts) {
+          if (acc.inbox_id != null) {
+            next[acc.inbox_id] = acc;
+          }
+        }
+        setGmailPermissionsMap(next);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [inboxes.length]);
+
+  const gmailHealthByInbox = useMemo(() => {
+    const map = { ...gmailPermissionsMap };
+    for (const acc of rawData?.google_oauth?.accounts || []) {
+      if (acc.inbox_id != null) {
+        map[acc.inbox_id] = { ...(map[acc.inbox_id] || {}), ...acc };
+      }
+    }
+    return map;
+  }, [gmailPermissionsMap, rawData]);
+
   const expiredInboxIds = useMemo(() => {
-    if (!rawData) return new Set();
     const ids = new Set();
-    for (const acc of [...(rawData.google_oauth?.accounts || []), ...(rawData.microsoft_oauth?.accounts || [])]) {
+    for (const [inboxIdStr, acc] of Object.entries(gmailHealthByInbox)) {
+      if (acc?.reconnect_required || ['revoked', 'reauth_required', 'permission_error', 'disconnected'].includes(acc?.connection_status)) {
+        ids.add(Number(inboxIdStr));
+      }
+    }
+    for (const acc of rawData?.microsoft_oauth?.accounts || []) {
       if (acc.token_status === 'expired' && acc.inbox_id != null) {
         ids.add(acc.inbox_id);
       }
     }
     return ids;
-  }, [rawData]);
+  }, [gmailHealthByInbox, rawData]);
 
   // Auto-open inbox detail panel when ?inbox=<id> is in the URL
   const autoOpenHandledRef = useRef(false);
@@ -1781,7 +1814,7 @@ export default function Inboxes() {
                       }
                       {expiredInboxIds.has(inbox.id) && (
                         <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">
-                          Token Expired
+                          {gmailHealthByInbox[inbox.id]?.connection_label || 'Reconnect Needed'}
                         </span>
                       )}
                       <svg className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${isSelected ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2189,16 +2222,29 @@ export default function Inboxes() {
 
                   {/* Scrollable content */}
                   <div className="px-5 py-4 space-y-4 overflow-y-auto flex-1">
-                    {/* Token expired banner */}
+                    {/* OAuth reconnect / status banner */}
                     {expiredInboxIds.has(selectedInbox.id) && (
-                      <div className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2">
-                        <svg className="w-4 h-4 text-red-500 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-red-800">Token expired</p>
-                          <p className="text-xs text-red-600 mt-0.5">Reconnect this account at the bottom of this panel.</p>
+                      <div className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <svg className="w-4 h-4 text-red-500 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                          </svg>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-red-800">
+                              {gmailHealthByInbox[selectedInbox.id]?.connection_label || 'Reauthorization Required'}
+                            </p>
+                            <p className="text-xs text-red-600 mt-0.5 break-words">
+                              {gmailHealthByInbox[selectedInbox.id]?.reason || 'Reconnect this account to resume sending and inbox sync.'}
+                            </p>
+                          </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => reconnectInbox(selectedInbox)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-md bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors"
+                        >
+                          Reconnect
+                        </button>
                       </div>
                     )}
                     {/* Status + Provider row */}

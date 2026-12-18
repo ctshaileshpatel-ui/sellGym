@@ -619,12 +619,20 @@ async def _get_or_create_sync_state(db: AsyncSession, inbox_id: int) -> GmailSyn
 
 
 async def _ensure_access_token(db: AsyncSession, account: GmailAccount) -> str:
+    from app.gmail_tokens import ensure_fresh_gmail_token
+
     now_utc = time_provider.utcnow()
-    if account.token_expiry and account.token_expiry <= (now_utc + timedelta(minutes=5)):
-        client_id, client_secret = await get_google_oauth_credentials(db)
-        refreshed = refresh_access_token(account, client_id, client_secret)
-        if not refreshed:
-            # notify webhook; callers will usually catch the exception
+    client_id, client_secret = await get_google_oauth_credentials(db)
+    outcome = await asyncio.to_thread(
+        ensure_fresh_gmail_token,
+        account,
+        client_id,
+        client_secret,
+    )
+    if outcome.refreshed or not outcome.ok:
+        await db.flush()
+    if not outcome.ok:
+        if outcome.permanent:
             try:
                 await maybe_fire_email_event(
                     db,
@@ -632,23 +640,32 @@ async def _ensure_access_token(db: AsyncSession, account: GmailAccount) -> str:
                     {
                         "inbox_id": account.inbox_id,
                         "provider": "gmail",
-                        "error_type": "oauth_refresh_failed",
+                        "error_type": outcome.error_code or "oauth_refresh_failed",
                         "at": now_utc.isoformat(),
                     },
                 )
             except Exception:
                 log.exception("failed firing token_expired webhook")
-            raise RuntimeError(f"Could not refresh Gmail access token for inbox_id={account.inbox_id}")
-        await db.flush()
+        raise RuntimeError(
+            outcome.error_message
+            or f"Could not refresh Gmail access token for inbox_id={account.inbox_id}"
+        )
     return account.access_token
 
 
 async def _refresh_gmail_token(db: AsyncSession, account: GmailAccount) -> bool:
+    from app.gmail_tokens import refresh_gmail_token_with_outcome
+
     client_id, client_secret = await get_google_oauth_credentials(db)
-    refreshed = refresh_access_token(account, client_id, client_secret)
-    if refreshed:
-        await db.flush()
-    return bool(refreshed)
+    outcome = await asyncio.to_thread(
+        refresh_gmail_token_with_outcome,
+        account,
+        client_id,
+        client_secret,
+        force=True,
+    )
+    await db.flush()
+    return outcome.ok
 
 
 async def _gmail_call_with_refresh(
@@ -662,23 +679,28 @@ async def _gmail_call_with_refresh(
     try:
         return await asyncio.to_thread(func, account.access_token, *args, **kwargs)
     except GmailAPIError as exc:
-        if exc.status_code in (401, 403):
+        if exc.status_code == 401:
             refreshed = await _refresh_gmail_token(db, account)
             if refreshed:
                 return await asyncio.to_thread(func, account.access_token, *args, **kwargs)
-            try:
-                await maybe_fire_email_event(
-                    db,
-                    "token_expired",
-                    {
-                        "inbox_id": account.inbox_id,
-                        "provider": "gmail",
-                        "error_type": "oauth_refresh_failed",
-                        "at": time_provider.utcnow().isoformat(),
-                    },
-                )
-            except Exception:
-                log.exception("failed firing token_expired webhook after Gmail auth failure")
+            if getattr(account, "connection_status", "") in ("revoked", "reauth_required"):
+                try:
+                    await maybe_fire_email_event(
+                        db,
+                        "token_expired",
+                        {
+                            "inbox_id": account.inbox_id,
+                            "provider": "gmail",
+                            "error_type": getattr(account, "last_error_code", "") or "oauth_refresh_failed",
+                            "at": time_provider.utcnow().isoformat(),
+                        },
+                    )
+                except Exception:
+                    log.exception("failed firing token_expired webhook after Gmail auth failure")
+        elif exc.status_code == 403:
+            from app.gmail_tokens import mark_gmail_api_permission_error
+            mark_gmail_api_permission_error(account, str(exc))
+            await db.flush()
         raise
 
 

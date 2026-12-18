@@ -15,6 +15,8 @@ import {
   RiNotification3Line,
   RiBankCardLine,
   RiMoneyDollarCircleLine,
+  RiUserSettingsLine,
+  RiMailCheckLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -144,7 +146,12 @@ export default function Sidebar({ collapsed, onToggle }) {
       </NavLink>
       <div className="flex flex-col gap-1.5">
         {((user?.is_super_admin || user?.is_admin)
-          ? [...links, { to: '/admin/billing', label: 'Admin Panel', icon: <RiMoneyDollarCircleLine size={20} /> }]
+          ? [
+              ...links,
+              { to: '/admin/customers', label: 'Customer Mgmt', icon: <RiUserSettingsLine size={20} /> },
+              { to: '/admin/email-marketing', label: 'Email Marketing', icon: <RiMailCheckLine size={20} /> },
+              { to: '/admin/billing', label: 'Revenue Ledger', icon: <RiMoneyDollarCircleLine size={20} /> },
+            ]
           : links
         ).map(l => (
           <div key={l.to} className="relative group">
@@ -155,7 +162,8 @@ export default function Sidebar({ collapsed, onToggle }) {
                 const active =
                   isActive ||
                   (l.to === '/analytics' && location.pathname === '/') ||
-                  (l.to.startsWith('/settings') && location.pathname === '/settings');
+                  (l.to.startsWith('/settings') && location.pathname === '/settings') ||
+                  (l.to === '/admin/customers' && location.pathname.startsWith('/admin/customers'));
                 return `flex items-center py-2.5 rounded-lg px-2.5 transition-all duration-150 whitespace-nowrap !no-underline !hover:no-underline ${
                   active
                     ? 'text-[#84F500] font-semibold bg-white/10 shadow-sm'

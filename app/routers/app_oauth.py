@@ -360,6 +360,16 @@ async def _resolve_user_and_login(
         user.notif_access_token = access_token
         user.notif_refresh_token = refresh_token
         user.notif_token_expiry = token_expiry
+
+    from app.activity_log import record_user_activity
+
+    await record_user_activity(
+        db,
+        user_id=user.id,
+        event_type="oauth_login",
+        auth_method=provider,
+        user=user,
+    )
     await db.flush()
 
     # Issue JWT tokens

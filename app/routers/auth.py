@@ -143,6 +143,8 @@ class RegisterRequest(BaseModel):
     username: str = Field(min_length=3, max_length=150)
     email: str = Field(min_length=5, max_length=255)
     password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(default="", max_length=255)
+    marketing_opt_in: bool = False
     # Required only for the first user; ignored for admin-created accounts.
     setup_code: str = ""
 
@@ -519,11 +521,14 @@ async def register(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Username or email already taken")
 
+    from app.activity_log import record_user_activity
     from app.billing import ensure_user_billing_defaults
 
     user = User(
         username=data.username,
         email=data.email,
+        full_name=(data.full_name or "").strip() or data.username,
+        marketing_opt_in=bool(data.marketing_opt_in),
         password_hash=hash_password(data.password),
         role="admin",  # First user is always admin
         is_admin=True,
@@ -532,6 +537,7 @@ async def register(
     ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
+    await record_user_activity(db, user_id=user.id, event_type="registration", auth_method="password", request=request, user=user)
     # Setup is done: this code must not work again, even if env-provided.
     clear_setup_code()
     clear_register(client_ip)
@@ -597,13 +603,17 @@ async def signup(
         record_register_failure(client_ip)
         raise HTTPException(status_code=409, detail="Username or email already taken")
 
+    from app.activity_log import record_user_activity
     from app.auth import FOUNDER_ADMIN_EMAIL
     from app.billing import ensure_user_billing_defaults
+    from app.email_automation import enqueue_lifecycle_email
 
     is_founder = data.email.lower().strip() == FOUNDER_ADMIN_EMAIL
     user = User(
         username=data.username.lower(),
         email=data.email.lower(),
+        full_name=(data.full_name or "").strip() or data.username.lower(),
+        marketing_opt_in=bool(data.marketing_opt_in),
         password_hash=hash_password(data.password),
         role="admin" if is_founder else "user",
         is_admin=is_founder,
@@ -612,6 +622,18 @@ async def signup(
     ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
+    await record_user_activity(db, user_id=user.id, event_type="registration", auth_method="password", request=request, user=user)
+    await record_user_activity(db, user_id=user.id, event_type="login_success", auth_method="password", request=request, user=user)
+    try:
+        await enqueue_lifecycle_email(
+            db,
+            user=user,
+            template_key="welcome",
+            dedupe_key=f"welcome:{user.id}",
+            send_immediately=False,
+        )
+    except Exception:
+        log.exception("Failed queuing welcome email for user_id=%s", user.id)
     clear_register(client_ip)
     log.info("New SaaS workspace user signed up: %s", user.username)
     return _issue_session_cookies(response, user)
@@ -648,9 +670,20 @@ async def login(
     )
     user = result.scalars().first()
 
+    from app.activity_log import record_user_activity
+
     if not user or not verify_password(data.password, user.password_hash):
         # Count bad credentials against this IP and this account, then answer
         # with the same generic 401 whether or not the account exists.
+        if user is not None:
+            await record_user_activity(
+                db,
+                user_id=user.id,
+                event_type="login_failed",
+                auth_method="password",
+                request=request,
+            )
+            await db.commit()
         record_login_failure(client_ip, identifier)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
@@ -662,6 +695,15 @@ async def login(
     from app.billing import ensure_user_billing_defaults
 
     ensure_user_billing_defaults(user)
+    await record_user_activity(
+        db,
+        user_id=user.id,
+        event_type="login_success",
+        auth_method="password",
+        request=request,
+        user=user,
+    )
+    await db.flush()
     return _issue_session_cookies(response, user)
 
 
@@ -759,13 +801,24 @@ async def get_me(user=Depends(get_current_user)):
 @router.put("/change-password")
 async def change_password(
     data: ChangePasswordRequest,
+    request: Request,
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Change the current user's password."""
     if not user.password_hash or not verify_password(data.current_password, user.password_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
+    from app.activity_log import record_user_activity
+
     user.password_hash = hash_password(data.new_password)
+    await record_user_activity(
+        db,
+        user_id=user.id,
+        event_type="password_changed",
+        auth_method="password",
+        request=request,
+        user=user,
+    )
     await db.flush()
     return {"detail": "Password changed"}
 
@@ -802,6 +855,8 @@ async def forgot_password(
     result = await db.execute(select(User).where(func.lower(User.email) == data.email))
     user = result.scalar_one_or_none()
     if user and user.is_active:
+        from app.activity_log import record_user_activity
+
         now = utcnow()
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_reset_token(raw_token)
@@ -821,6 +876,13 @@ async def forgot_password(
             created_at=now,
         )
         db.add(reset_row)
+        await record_user_activity(
+            db,
+            user_id=user.id,
+            event_type="password_reset_requested",
+            auth_method="password",
+            request=request,
+        )
         await db.commit()
 
         reset_url = f"{get_trusted_base_url()}/reset-password?token={raw_token}"
@@ -893,6 +955,16 @@ async def reset_password(
     # token_version so all existing access & refresh JWTs become invalid.
     user.password_hash = hash_password(data.new_password)
     user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+    from app.activity_log import record_user_activity
+
+    await record_user_activity(
+        db,
+        user_id=user.id,
+        event_type="password_reset_completed",
+        auth_method="password",
+        request=request,
+        user=user,
+    )
     await db.execute(
         update(PasswordResetToken)
         .where(

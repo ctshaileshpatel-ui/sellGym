@@ -28,6 +28,9 @@ const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Billing = lazy(() => import('./pages/Billing'));
 const AdminBilling = lazy(() => import('./pages/AdminBilling'));
+const AdminCustomers = lazy(() => import('./pages/AdminCustomers'));
+const AdminCustomerDetail = lazy(() => import('./pages/AdminCustomerDetail'));
+const AdminEmailMarketing = lazy(() => import('./pages/AdminEmailMarketing'));
 const VerifyReceipt = lazy(() => import('./pages/VerifyReceipt'));
 
 function ProtectedRoute({ children }) {
@@ -102,6 +105,9 @@ function AppRoutes() {
                   <Route path="/system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
                   <Route path="/notifications" element={<Notifications />} />
                   <Route path="/billing" element={<Billing />} />
+                  <Route path="/admin/customers" element={<AdminRoute><AdminCustomers /></AdminRoute>} />
+                  <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />
+                  <Route path="/admin/email-marketing" element={<AdminRoute><AdminEmailMarketing /></AdminRoute>} />
                   <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
                   <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
                   <Route path="*" element={<Navigate to="/dashboard" replace />} />

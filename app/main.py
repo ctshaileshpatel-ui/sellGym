@@ -68,6 +68,8 @@ from app.routers import notices as notices_router
 from app.routers import system_health as system_health_router
 from app.routers import analytics as analytics_router
 from app.routers import billing as billing_router
+from app.routers import admin_customers as admin_customers_router
+from app.routers import admin_email_marketing as admin_email_marketing_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -230,6 +232,7 @@ async def lifespan(app: FastAPI):
         # during the sweep simply re-runs it.
         from app.retention import enqueue_retention_sweep_job
         from app.billing import run_billing_lifecycle_job
+        from app.email_automation import run_customer_email_automation_job
 
         schedule.add_job(
             enqueue_retention_sweep_job,
@@ -247,6 +250,16 @@ async def lifespan(app: FastAPI):
             "interval",
             hours=6,
             id="billing_lifecycle",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=3600,
+            coalesce=True,
+        )
+        schedule.add_job(
+            run_customer_email_automation_job,
+            "interval",
+            minutes=2,
+            id="customer_email_automation",
             replace_existing=True,
             max_instances=1,
             misfire_grace_time=3600,
@@ -424,6 +437,9 @@ app.include_router(analytics_router.router, dependencies=_auth_deps)
 app.include_router(billing_router.router, dependencies=_auth_deps)
 app.include_router(billing_router.admin_router, dependencies=_auth_deps)
 app.include_router(billing_router.public_router)
+app.include_router(admin_customers_router.router, dependencies=_auth_deps)
+app.include_router(admin_email_marketing_router.admin_router, dependencies=_auth_deps)
+app.include_router(admin_email_marketing_router.public_router)
 
 # lightweight public utility for MX-based provider detection
 app.include_router(email_provider_router.router)
