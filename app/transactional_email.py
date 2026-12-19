@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import html as _html
 import logging
 import os
@@ -126,6 +127,7 @@ def _send_via_http_provider_sync(
     from_name: str,
     from_addr: str,
     reply_to: str,
+    attachments: list[tuple[str, bytes, str]] | None = None,
 ) -> bool | None:
     """Try Resend / Brevo / SendGrid over HTTPS port 443 when configured.
 
@@ -142,60 +144,85 @@ def _send_via_http_provider_sync(
     if not order:
         return None
 
+    clean_attachments = [(fn, data, mime) for fn, data, mime in (attachments or []) if fn and data]
+
     for prov in order:
         try:
             if prov == "resend":
                 api_key = (os.getenv("RESEND_API_KEY") or "").strip()
+                payload: dict[str, object] = {
+                    "from": f"{from_name} <{from_addr}>",
+                    "to": [to_email],
+                    "reply_to": reply_to,
+                    "subject": subject,
+                    "html": html_body,
+                    "text": text_body,
+                }
+                if clean_attachments:
+                    payload["attachments"] = [
+                        {"filename": fn, "content": base64.b64encode(data).decode("ascii")}
+                        for fn, data, _mime in clean_attachments
+                    ]
                 with httpx.Client(timeout=20.0) as client:
                     r = client.post(
                         "https://api.resend.com/emails",
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                        json={
-                            "from": f"{from_name} <{from_addr}>",
-                            "to": [to_email],
-                            "reply_to": reply_to,
-                            "subject": subject,
-                            "html": html_body,
-                            "text": text_body,
-                        },
+                        json=payload,
                     )
                 if 200 <= r.status_code < 300:
                     return True
                 log.warning("Resend transactional email failed (%s): %s", r.status_code, r.text[:200])
             elif prov == "brevo":
                 api_key = (os.getenv("BREVO_API_KEY") or "").strip()
+                payload = {
+                    "sender": {"name": from_name, "email": from_addr},
+                    "to": [{"email": to_email}],
+                    "replyTo": {"email": reply_to, "name": from_name},
+                    "subject": subject,
+                    "htmlContent": html_body,
+                    "textContent": text_body,
+                }
+                if clean_attachments:
+                    payload["attachment"] = [
+                        {"name": fn, "content": base64.b64encode(data).decode("ascii")}
+                        for fn, data, _mime in clean_attachments
+                    ]
                 with httpx.Client(timeout=20.0) as client:
                     r = client.post(
                         "https://api.brevo.com/v3/smtp/email",
                         headers={"api-key": api_key, "Content-Type": "application/json"},
-                        json={
-                            "sender": {"name": from_name, "email": from_addr},
-                            "to": [{"email": to_email}],
-                            "replyTo": {"email": reply_to, "name": from_name},
-                            "subject": subject,
-                            "htmlContent": html_body,
-                            "textContent": text_body,
-                        },
+                        json=payload,
                     )
                 if 200 <= r.status_code < 300:
                     return True
                 log.warning("Brevo transactional email failed (%s): %s", r.status_code, r.text[:200])
             elif prov == "sendgrid":
                 api_key = (os.getenv("SENDGRID_API_KEY") or "").strip()
+                payload = {
+                    "personalizations": [{"to": [{"email": to_email}]}],
+                    "from": {"email": from_addr, "name": from_name},
+                    "reply_to": {"email": reply_to, "name": from_name},
+                    "subject": subject,
+                    "content": [
+                        {"type": "text/plain", "value": text_body},
+                        {"type": "text/html", "value": html_body},
+                    ],
+                }
+                if clean_attachments:
+                    payload["attachments"] = [
+                        {
+                            "content": base64.b64encode(data).decode("ascii"),
+                            "filename": fn,
+                            "type": mime or "application/pdf",
+                            "disposition": "attachment",
+                        }
+                        for fn, data, mime in clean_attachments
+                    ]
                 with httpx.Client(timeout=20.0) as client:
                     r = client.post(
                         "https://api.sendgrid.com/v3/mail/send",
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                        json={
-                            "personalizations": [{"to": [{"email": to_email}]}],
-                            "from": {"email": from_addr, "name": from_name},
-                            "reply_to": {"email": reply_to, "name": from_name},
-                            "subject": subject,
-                            "content": [
-                                {"type": "text/plain", "value": text_body},
-                                {"type": "text/html", "value": html_body},
-                            ],
-                        },
+                        json=payload,
                     )
                 if 200 <= r.status_code < 300:
                     return True
@@ -290,7 +317,7 @@ def send_smtp_html_email_sync(
 
     # Prefer HTTPS transactional providers (port 443) when configured — works
     # reliably on PaaS hosts (such as Render Free) where outbound SMTP is blocked.
-    if not inline_images and not attachments:
+    if not inline_images:
         http_sent = _send_via_http_provider_sync(
             to_email=to_email,
             subject=subject,
@@ -299,6 +326,7 @@ def send_smtp_html_email_sync(
             from_name=configured_from_name,
             from_addr=from_addr,
             reply_to=reply_to,
+            attachments=attachments,
         )
         if http_sent is True:
             return True

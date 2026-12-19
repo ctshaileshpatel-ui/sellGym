@@ -6,7 +6,7 @@ import hmac
 from datetime import datetime, timedelta
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from sqlalchemy import select
 
 from app import time as time_provider
@@ -101,7 +101,8 @@ async def test_create_order_rejects_retired_mega_plan_and_legacy_receipt_renders
 
     hist = await billing_history(db=session, user=user)
     assert hist["items"][0]["plan_name"] == "3-Year Plan (Legacy)"
-    ver = await verify_receipt_public("tok_legacy_123456", db=session)
+    fake_req = Request({"type": "http", "method": "GET", "path": "/api/billing/verify-receipt/tok_legacy_123456", "headers": [], "client": ("127.0.0.1", 1234)})
+    ver = await verify_receipt_public(fake_req, "tok_legacy_123456", db=session)
     assert ver["valid"] is True
     assert ver["plan_name"] == "3-Year Plan (Legacy)"
 
@@ -194,7 +195,7 @@ async def test_soft_pause_and_payment_auto_resume_idempotent(session):
     lead = Lead(owner_id=user.id, email="prospect@acme.com")
     session.add(lead)
     await session.flush()
-    cl = CampaignLead(campaign_id=active_camp.id, lead_id=lead.id, status="active")
+    cl = CampaignLead(campaign_id=active_camp.id, lead_id=lead.id, enrollment_status="active")
     session.add(cl)
     await session.flush()
     session.add(
@@ -203,6 +204,7 @@ async def test_soft_pause_and_payment_auto_resume_idempotent(session):
             inbox_id=inbox.id,
             sequence_index=0,
             scheduled_date=now + timedelta(minutes=10),
+            position_in_day=1,
         )
     )
     await session.flush()
@@ -410,11 +412,556 @@ async def test_super_admin_bypass_rbac_and_tenant_isolation(session):
 
     # HTTP integration check for /api/admin/billing/*, /api/auth/users, /api/system-health
     await session.commit()
-    reg_token = create_access_token(regular.id, regular.role)
-    adm_token = create_access_token(founder.id, founder.role)
     with TestClient(app) as client:
+        reg_token = create_access_token(regular.id, regular.role)
+        adm_token = create_access_token(founder.id, founder.role)
         for path in ("/api/admin/billing/overview", "/api/auth/users", "/api/system-health"):
             res_reg = client.get(path, headers={"Authorization": f"Bearer {reg_token}"})
             assert res_reg.status_code == 403, f"{path} returned {res_reg.status_code} for non-admin"
             res_adm = client.get(path, headers={"Authorization": f"Bearer {adm_token}"})
             assert res_adm.status_code == 200, f"{path} returned {res_adm.status_code} for super-admin"
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_checkout_receipt_qr_pdf_refund_and_webhook_security(engine, monkeypatch):
+    import asyncio
+    import json
+    from fastapi.testclient import TestClient
+    from app import database as adb
+    from app.auth import create_access_token, hash_password
+    from app.billing import hash_verification_token
+    from app.main import app
+    from app.models import BillingWebhookEvent
+
+    key_id = "rzp_test_unit_123456"
+    key_secret = "rzp_test_secret_abcdef"
+    wh_secret = "rzp_test_webhook_secret_xyz"
+    monkeypatch.setenv("RAZORPAY_KEY_ID", key_id)
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", key_secret)
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", wh_secret)
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-unit-test-key")
+
+    email_calls: list[dict] = []
+
+    class _FakeAsyncResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            body = kwargs.get("json") or {}
+            if "/v1/orders" in url:
+                return _FakeAsyncResp(
+                    201,
+                    {
+                        "id": f"order_test_{body['amount']}",
+                        "amount": body["amount"],
+                        "currency": body["currency"],
+                        "status": "created",
+                    },
+                )
+            return _FakeAsyncResp(404, {})
+
+        async def get(self, url, **kwargs):
+            if "/v1/payments/pay_mismatch_amt" in url:
+                return _FakeAsyncResp(
+                    200,
+                    {
+                        "id": "pay_mismatch_amt",
+                        "order_id": "order_test_2099",
+                        "amount": 100,
+                        "currency": "USD",
+                        "status": "captured",
+                        "amount_refunded": 0,
+                    },
+                )
+            if "/v1/payments/pay_valid_monthly" in url:
+                return _FakeAsyncResp(
+                    200,
+                    {
+                        "id": "pay_valid_monthly",
+                        "order_id": "order_test_2099",
+                        "amount": 2099,
+                        "currency": "USD",
+                        "status": "captured",
+                        "amount_refunded": 0,
+                    },
+                )
+            return _FakeAsyncResp(404, {})
+
+    monkeypatch.setattr("app.routers.billing.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr("app.billing.httpx.AsyncClient", _FakeAsyncClient)
+
+    def _fake_send_email_sync(**kwargs):
+        email_calls.append(kwargs)
+        return True
+
+    monkeypatch.setattr("app.billing._send_smtp_html_email_sync", _fake_send_email_sync)
+
+    client = TestClient(app)
+    if True:
+        now = time_provider.utcnow()
+        async with adb.AsyncSessionLocal() as db:
+            alice = User(
+                username="alice_pay",
+                email="alice.buyer@sellgym.in",
+                password_hash=hash_password("BuyerPass123"),
+                role="user",
+                is_admin=False,
+                is_active=True,
+                plan_tier="trial",
+                plan_started_at=now - timedelta(days=2),
+                plan_expires_at=now + timedelta(days=28),
+                max_inboxes=1,
+            )
+            bob = User(
+                username="bob_other",
+                email="bob.other@sellgym.in",
+                password_hash=hash_password("OtherPass123"),
+                role="user",
+                is_admin=False,
+                is_active=True,
+                plan_tier="trial",
+                plan_started_at=now,
+                plan_expires_at=now + timedelta(days=30),
+                max_inboxes=1,
+            )
+            founder = User(
+                username="founder_admin",
+                email="ct.shaileshpatel@gmail.com",
+                password_hash=hash_password("AdminPass123"),
+                role="admin",
+                is_admin=True,
+                is_active=True,
+            )
+            db.add_all([alice, bob, founder])
+            await db.flush()
+            alice_camp = Campaign(owner_id=alice.id, name="Paused Billing Camp", paused=True, status="paused_billing")
+            db.add(alice_camp)
+            await db.commit()
+            alice_id, bob_id = alice.id, bob.id
+            alice_tok = create_access_token(alice.id, alice.role)
+            bob_tok = create_access_token(bob.id, bob.role)
+            adm_tok = create_access_token(founder.id, founder.role)
+
+        # 1. Create order (monthly $20.99 USD)
+        ord_res = client.post(
+            "/api/billing/create-order",
+            json={"plan_tier": "monthly"},
+            headers={"Authorization": f"Bearer {alice_tok}"},
+        )
+        assert ord_res.status_code == 200
+        ord_data = ord_res.json()
+        assert ord_data["order_id"] == "order_test_2099"
+        assert ord_data["amount"] == 2099
+        assert ord_data["currency"] == "USD"
+        assert "key_secret" not in json.dumps(ord_data)
+
+        # 2. Invalid payment signature rejected
+        bad_sig = client.post(
+            "/api/billing/verify",
+            json={
+                "razorpay_order_id": "order_test_2099",
+                "razorpay_payment_id": "pay_valid_monthly",
+                "razorpay_signature": "0" * 64,
+            },
+            headers={"Authorization": f"Bearer {alice_tok}"},
+        )
+        assert bad_sig.status_code == 400
+
+        # 3. Amount mismatch from Razorpay API rejected even with valid HMAC
+        mismatch_sig = hmac.new(
+            key_secret.encode("utf-8"),
+            b"order_test_2099|pay_mismatch_amt",
+            hashlib.sha256,
+        ).hexdigest()
+        bad_amt = client.post(
+            "/api/billing/verify",
+            json={
+                "razorpay_order_id": "order_test_2099",
+                "razorpay_payment_id": "pay_mismatch_amt",
+                "razorpay_signature": mismatch_sig,
+            },
+            headers={"Authorization": f"Bearer {alice_tok}"},
+        )
+        assert bad_amt.status_code == 400
+
+        # 4. Other customer cannot verify Alice's order (ownership check)
+        valid_sig = hmac.new(
+            key_secret.encode("utf-8"),
+            b"order_test_2099|pay_valid_monthly",
+            hashlib.sha256,
+        ).hexdigest()
+        wrong_owner = client.post(
+            "/api/billing/verify",
+            json={
+                "razorpay_order_id": "order_test_2099",
+                "razorpay_payment_id": "pay_valid_monthly",
+                "razorpay_signature": valid_sig,
+            },
+            headers={"Authorization": f"Bearer {bob_tok}"},
+        )
+        assert wrong_owner.status_code == 404
+
+        # 5. Successful verified capture -> activates plan, resumes campaign, issues 1 unique receipt & emails PDF
+        ok_res = client.post(
+            "/api/billing/verify",
+            json={
+                "razorpay_order_id": "order_test_2099",
+                "razorpay_payment_id": "pay_valid_monthly",
+                "razorpay_signature": valid_sig,
+            },
+            headers={"Authorization": f"Bearer {alice_tok}"},
+        )
+        assert ok_res.status_code == 200
+        ok_body = ok_res.json()
+        assert ok_body["ok"] is True
+        assert ok_body["receipt_number"].startswith("SG-")
+        assert ok_body["resumed_campaigns"] == 1
+        assert ok_body["billing"]["plan_tier"] == "monthly"
+        assert ok_body["billing"]["max_inboxes"] == 5
+        raw_token = ok_body["verification_token"]
+        assert len(raw_token) == 64
+        assert "/verify/receipt/" in ok_body["verify_url"]
+        assert len(email_calls) == 1
+        assert email_calls[0]["attachments"][0][0].endswith(".pdf")
+
+        # Verify token stored as SHA-256 hash in DB (not raw plaintext in verification_token_hash)
+        async with adb.AsyncSessionLocal() as db:
+            rec_row = (await db.execute(select(PaymentReceipt).where(PaymentReceipt.user_id == alice_id))).scalar_one()
+            assert rec_row.verification_token_hash == hash_verification_token(raw_token)
+            assert rec_row.verification_token == rec_row.verification_token_hash
+
+        # 6. Duplicate verification callback does NOT create second receipt or second email
+        dup_verify = client.post(
+            "/api/billing/verify",
+            json={
+                "razorpay_order_id": "order_test_2099",
+                "razorpay_payment_id": "pay_valid_monthly",
+                "razorpay_signature": valid_sig,
+            },
+            headers={"Authorization": f"Bearer {alice_tok}"},
+        )
+        assert dup_verify.status_code == 200
+        assert dup_verify.json()["receipt_number"] == ok_body["receipt_number"]
+        assert len(email_calls) == 1
+
+        # 7. Public QR verification endpoint returns VALID, masked PII, zero internal DB IDs
+        pub_ok = client.get(f"/api/billing/verify-receipt/{raw_token}")
+        assert pub_ok.status_code == 200
+        pub_json = pub_ok.json()
+        assert pub_json["valid"] is True
+        assert pub_json["verification_status"] == "VALID"
+        assert pub_json["receipt_number"] == ok_body["receipt_number"]
+        assert pub_json["masked_email"] == "al***@sellgym.in"
+        assert "alice.buyer@sellgym.in" not in json.dumps(pub_json)
+        assert pub_json["amount_display"] == "$20.99 USD"
+        assert pub_json["provider"] == "Razorpay"
+
+        # Copied QR URL resolves to exact same receipt and never creates another receipt
+        pub_copy = client.get(f"/api/billing/verify-receipt/{raw_token}")
+        assert pub_copy.status_code == 200
+        assert pub_copy.json()["receipt_number"] == ok_body["receipt_number"]
+
+        # 8. Tampered / modified token returns INVALID
+        tampered = raw_token[:-1] + ("0" if raw_token[-1] != "0" else "1")
+        pub_bad = client.get(f"/api/billing/verify-receipt/{tampered}")
+        assert pub_bad.status_code == 200
+        assert pub_bad.json()["valid"] is False
+        assert pub_bad.json()["verification_status"] == "INVALID"
+
+        # 9. QR PNG & PDF downloads work; customer isolation blocks Bob from Alice's authenticated PDF
+        qr_png_res = client.get(f"/api/billing/receipts/{raw_token}/qr.png")
+        assert qr_png_res.status_code == 200
+        assert qr_png_res.content[:4] == b"\x89PNG"
+
+        pub_pdf_res = client.get(f"/api/billing/receipts/{raw_token}/pdf")
+        assert pub_pdf_res.status_code == 200
+        assert pub_pdf_res.content[:4] == b"%PDF"
+
+        alice_hist = client.get("/api/billing/history", headers={"Authorization": f"Bearer {alice_tok}"}).json()
+        alice_pay_id = alice_hist["items"][0]["id"]
+        assert client.get(f"/api/billing/payments/{alice_pay_id}/pdf", headers={"Authorization": f"Bearer {alice_tok}"}).status_code == 200
+        assert client.get(f"/api/billing/payments/{alice_pay_id}/pdf", headers={"Authorization": f"Bearer {bob_tok}"}).status_code == 404
+
+        # 10. Admin overview & admin PDF download enforce RBAC and expose full receipt metadata
+        assert client.get("/api/admin/billing/overview", headers={"Authorization": f"Bearer {bob_tok}"}).status_code == 403
+        adm_ov = client.get("/api/admin/billing/overview", headers={"Authorization": f"Bearer {adm_tok}"})
+        assert adm_ov.status_code == 200
+        ledger_item = adm_ov.json()["payments_ledger"][0]
+        assert ledger_item["razorpay_payment_id"] == "pay_valid_monthly"
+        assert ledger_item["verification_status"] == "VALID"
+        assert ledger_item["receipt_created_at"] is not None
+        assert client.get(ledger_item["pdf_url"], headers={"Authorization": f"Bearer {adm_tok}"}).status_code == 200
+
+        # 11. Webhook signature, missing secret, event deduplication, out-of-order failure, and refund handling
+        cap_payload = json.dumps({
+            "event": "payment.captured",
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_valid_monthly",
+                        "order_id": "order_test_2099",
+                        "amount": 2099,
+                        "currency": "USD",
+                        "status": "captured",
+                    }
+                }
+            },
+        }).encode("utf-8")
+        cap_sig = hmac.new(wh_secret.encode("utf-8"), cap_payload, hashlib.sha256).hexdigest()
+
+        # Invalid webhook sig -> 401
+        assert client.post(
+            "/api/billing/webhook",
+            content=cap_payload,
+            headers={"X-Razorpay-Signature": "bad", "X-Razorpay-Event-Id": "evt_bad_1"},
+        ).status_code == 401
+
+        # Replay captured webhook -> idempotent, deduped on second call
+        w1 = client.post(
+            "/api/billing/webhook",
+            content=cap_payload,
+            headers={"X-Razorpay-Signature": cap_sig, "X-Razorpay-Event-Id": "evt_cap_1"},
+        )
+        assert w1.status_code == 200
+        w2 = client.post(
+            "/api/billing/webhook",
+            content=cap_payload,
+            headers={"X-Razorpay-Signature": cap_sig, "X-Razorpay-Event-Id": "evt_cap_1"},
+        )
+        assert w2.status_code == 200
+        assert w2.json().get("duplicate") is True
+        assert len(email_calls) == 1
+
+        # Out-of-order payment.failed must NOT downgrade already-captured payment
+        fail_payload = json.dumps({
+            "event": "payment.failed",
+            "payload": {"payment": {"entity": {"id": "pay_retry", "order_id": "order_test_2099", "error_description": "late failure"}}},
+        }).encode("utf-8")
+        fail_sig = hmac.new(wh_secret.encode("utf-8"), fail_payload, hashlib.sha256).hexdigest()
+        assert client.post(
+            "/api/billing/webhook",
+            content=fail_payload,
+            headers={"X-Razorpay-Signature": fail_sig, "X-Razorpay-Event-Id": "evt_fail_late"},
+        ).status_code == 200
+        assert client.get(f"/api/billing/verify-receipt/{raw_token}").json()["verification_status"] == "VALID"
+
+        # Refund webhook marks payment refunded, pauses campaigns, and public verify shows REFUNDED (valid=False)
+        ref_payload = json.dumps({
+            "event": "payment.refunded",
+            "payload": {
+                "payment": {"entity": {"id": "pay_valid_monthly", "order_id": "order_test_2099"}},
+                "refund": {"entity": {"id": "rfnd_test_1", "payment_id": "pay_valid_monthly"}},
+            },
+        }).encode("utf-8")
+        ref_sig = hmac.new(wh_secret.encode("utf-8"), ref_payload, hashlib.sha256).hexdigest()
+        ref_res = client.post(
+            "/api/billing/webhook",
+            content=ref_payload,
+            headers={"X-Razorpay-Signature": ref_sig, "X-Razorpay-Event-Id": "evt_refund_1"},
+        )
+        assert ref_res.status_code == 200
+        assert ref_res.json()["status"] == "refunded"
+
+        pub_ref = client.get(f"/api/billing/verify-receipt/{raw_token}").json()
+        assert pub_ref["valid"] is False
+        assert pub_ref["verification_status"] == "REFUNDED"
+        assert pub_ref["status"] == "REFUNDED"
+
+        # Missing webhook secret -> 503
+        monkeypatch.delenv("RAZORPAY_WEBHOOK_SECRET", raising=False)
+        assert client.post("/api/billing/webhook", content=cap_payload, headers={"X-Razorpay-Signature": cap_sig}).status_code == 503
+
+        # Confirm unique webhook events and single receipt persisted
+        async with adb.AsyncSessionLocal() as db:
+            rec_count = len((await db.execute(select(PaymentReceipt).where(PaymentReceipt.user_id == alice_id))).scalars().all())
+            evt_count = len((await db.execute(select(BillingWebhookEvent))).scalars().all())
+            alice_row = await db.get(User, alice_id)
+            assert rec_count == 1
+            assert evt_count >= 3
+            assert alice_row.plan_tier == "expired"
+            assert bob_id != alice_id
+
+
+@pytest.mark.asyncio
+async def test_yearly_plan_interrupted_checkout_failed_webhook_and_cross_order_replay(engine, monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from app import database as adb
+    from app.auth import create_access_token, hash_password
+    from app.main import app
+
+    key_id = "rzp_test_unit_yr"
+    key_secret = "rzp_test_secret_yr"
+    wh_secret = "rzp_test_wh_yr"
+    monkeypatch.setenv("RAZORPAY_KEY_ID", key_id)
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", key_secret)
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", wh_secret)
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, **kwargs):
+            b = kwargs.get("json") or {}
+            if "/v1/orders" in url:
+                suffix = "yr1" if b["amount"] == 20990 else "mo2"
+                return _FakeResp(201, {"id": f"order_{suffix}", "amount": b["amount"], "currency": "USD", "status": "created"})
+            return _FakeResp(404, {})
+
+        async def get(self, url, **kwargs):
+            if "/v1/payments/pay_yr_ok" in url:
+                return _FakeResp(200, {"id": "pay_yr_ok", "order_id": "order_yr1", "amount": 20990, "currency": "USD", "status": "captured", "amount_refunded": 0})
+            return _FakeResp(404, {})
+
+    monkeypatch.setattr("app.routers.billing.httpx.AsyncClient", _FakeClient)
+    monkeypatch.setattr("app.billing.httpx.AsyncClient", _FakeClient)
+    monkeypatch.setattr("app.billing._send_smtp_html_email_sync", lambda **kw: True)
+
+    client = TestClient(app)
+    now = time_provider.utcnow()
+    async with adb.AsyncSessionLocal() as db:
+        u = User(
+            username="yruser",
+            email="yruser@sellgym.in",
+            password_hash=hash_password("YearlyPass1"),
+            role="user",
+            is_admin=False,
+            is_active=True,
+            plan_tier="trial",
+            plan_started_at=now,
+            plan_expires_at=now + timedelta(days=30),
+            max_inboxes=1,
+        )
+        db.add(u)
+        await db.commit()
+        u_id = u.id
+        u_tok = create_access_token(u.id, u.role)
+
+    # Interrupted checkout (order created, never paid): trial stays intact, zero receipts
+    o1 = client.post("/api/billing/create-order", json={"plan_tier": "yearly"}, headers={"Authorization": f"Bearer {u_tok}"})
+    assert o1.status_code == 200
+    assert o1.json()["order_id"] == "order_yr1"
+    st_mid = client.get("/api/billing/status", headers={"Authorization": f"Bearer {u_tok}"}).json()
+    assert st_mid["plan_tier"] == "trial"
+    assert client.get("/api/billing/history", headers={"Authorization": f"Bearer {u_tok}"}).json()["items"][0]["receipt_number"] is None
+
+    # Yearly payment capture succeeds -> 365 days + 5 inboxes
+    sig_yr = hmac.new(key_secret.encode(), b"order_yr1|pay_yr_ok", hashlib.sha256).hexdigest()
+    v1 = client.post(
+        "/api/billing/verify",
+        json={"razorpay_order_id": "order_yr1", "razorpay_payment_id": "pay_yr_ok", "razorpay_signature": sig_yr},
+        headers={"Authorization": f"Bearer {u_tok}"},
+    )
+    assert v1.status_code == 200
+    assert v1.json()["billing"]["plan_tier"] == "yearly"
+    assert v1.json()["billing"]["max_inboxes"] == 5
+
+    # Second order + attempt to replay pay_yr_ok across order_mo2 -> 409 Conflict
+    o2 = client.post("/api/billing/create-order", json={"plan_tier": "monthly"}, headers={"Authorization": f"Bearer {u_tok}"})
+    assert o2.status_code == 200
+    sig_replay = hmac.new(key_secret.encode(), b"order_mo2|pay_yr_ok", hashlib.sha256).hexdigest()
+    v_replay = client.post(
+        "/api/billing/verify",
+        json={"razorpay_order_id": "order_mo2", "razorpay_payment_id": "pay_yr_ok", "razorpay_signature": sig_replay},
+        headers={"Authorization": f"Bearer {u_tok}"},
+    )
+    assert v_replay.status_code == 409
+
+    # payment.failed webhook marks order_mo2 failed without creating receipt
+    fail_body = json.dumps({"event": "payment.failed", "payload": {"payment": {"entity": {"id": "pay_fail_2", "order_id": "order_mo2", "error_description": "card_declined"}}}}).encode()
+    fail_sig = hmac.new(wh_secret.encode(), fail_body, hashlib.sha256).hexdigest()
+    fw = client.post("/api/billing/webhook", content=fail_body, headers={"X-Razorpay-Signature": fail_sig, "X-Razorpay-Event-Id": "evt_fail_mo2"})
+    assert fw.status_code == 200
+
+    async with adb.AsyncSessionLocal() as db:
+        recs = (await db.execute(select(PaymentReceipt).where(PaymentReceipt.user_id == u_id))).scalars().all()
+        assert len(recs) == 1
+        mo2 = (await db.execute(select(Payment).where(Payment.razorpay_order_id == "order_mo2"))).scalar_one()
+        assert mo2.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_brevo_https_receipt_email_sends_pdf_attachment(session, monkeypatch):
+    from app.billing import send_payment_receipt_email
+
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test-receipt-key")
+    monkeypatch.setenv("CUSTOMER_EMAIL_FROM", "ct.shaileshpatel@gmail.com")
+    captured_requests: list[dict] = []
+
+    class _Resp:
+        status_code = 201
+        text = '{"messageId":"<msg-1>"}'
+
+    class _SyncClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, **kwargs):
+            captured_requests.append({"url": url, "json": kwargs.get("json")})
+            return _Resp()
+
+    monkeypatch.setattr("app.transactional_email.httpx.Client", _SyncClient)
+
+    now = time_provider.utcnow()
+    u = User(username="brevo_buyer", email="buyer@example.com", role="user", is_active=True)
+    session.add(u)
+    await session.flush()
+    pay = Payment(
+        user_id=u.id,
+        plan_tier="monthly",
+        amount_usd_cents=2099,
+        currency="USD",
+        razorpay_order_id="order_brevo_1",
+        status="created",
+    )
+    session.add(pay)
+    await session.flush()
+
+    receipt, _ = await activate_paid_plan_for_payment(session, pay, razorpay_payment_id="pay_brevo_1", now=now)
+    ok = await send_payment_receipt_email(receipt, pay, u)
+    assert ok is True
+    assert len(captured_requests) == 1
+    req = captured_requests[0]
+    assert req["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert req["json"]["sender"]["email"] == "ct.shaileshpatel@gmail.com"
+    assert len(req["json"]["attachment"]) == 1
+    assert req["json"]["attachment"][0]["name"].endswith(".pdf")
+    assert "/verify/receipt/" in req["json"]["htmlContent"]
+    assert "/api/billing/receipts/" in req["json"]["htmlContent"]

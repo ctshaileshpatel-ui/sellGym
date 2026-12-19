@@ -1,6 +1,7 @@
 """USD billing, Razorpay checkout/webhook, QR/PDF receipts, and founder revenue routes."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -10,31 +11,42 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import time as time_provider
-from app.auth import get_current_user, require_admin
+from app.auth import get_current_user, is_super_admin, require_admin
 from app.billing import (
     PAID_PLANS,
     PLAN_CONFIG,
+    _verify_receipt_url,
     activate_paid_plan_for_payment,
+    apply_failure_for_payment,
+    apply_refund_for_payment,
+    capture_razorpay_payment,
     compute_billing_snapshot,
     count_user_inboxes,
     ensure_user_billing_defaults,
+    fetch_razorpay_payment,
+    find_receipt_by_token,
     format_usd_cents,
+    generate_qr_png_bytes,
     generate_qr_svg_data_uri,
     generate_receipt_pdf_bytes,
     get_plan_display_name,
     get_razorpay_credentials,
+    get_receipt_raw_token,
     is_billing_admin,
     mask_email,
     run_billing_lifecycle_sweep,
     send_payment_receipt_email,
+    validate_razorpay_payment_entity,
     verify_razorpay_payment_signature,
     verify_razorpay_webhook_signature,
 )
 from app.database import get_db
-from app.models import BillingReminder, Payment, PaymentReceipt, User
+from app.models import BillingReminder, BillingWebhookEvent, Payment, PaymentReceipt, User
+from app.rate_limit import limiter
 from app.settings_manager import settings
 
 log = logging.getLogger("quickly.billing.router")
@@ -137,6 +149,9 @@ async def create_billing_order(
     order_id = str(order_data.get("id") or "")
     if not order_id:
         raise HTTPException(502, "Payment order response missing id")
+    if int(order_data.get("amount") or amount_cents) != amount_cents or str(order_data.get("currency") or "USD").upper() != "USD":
+        log.error("Razorpay /v1/orders returned unexpected amount/currency: %s", order_data)
+        raise HTTPException(502, "Payment order validation failed.")
 
     payment = Payment(
         user_id=user.id,
@@ -183,8 +198,8 @@ async def verify_billing_payment(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _, key_secret, _ = get_razorpay_credentials()
-    if not key_secret:
+    key_id, key_secret, _ = get_razorpay_credentials()
+    if not key_id or not key_secret:
         raise HTTPException(503, "Billing verification key not configured")
 
     if not verify_razorpay_payment_signature(
@@ -208,7 +223,38 @@ async def verify_billing_payment(
     if payment is None:
         raise HTTPException(404, "Payment order not found")
 
+    # Guard against replaying a captured payment_id across a different order.
+    dup_pay = (
+        await db.execute(
+            select(Payment.id).where(
+                Payment.razorpay_payment_id == payload.razorpay_payment_id,
+                Payment.id != payment.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if dup_pay is not None:
+        raise HTTPException(409, "Razorpay payment ID is already linked to another order")
+
+    if payment.status == "refunded":
+        raise HTTPException(409, "This payment has been refunded and cannot be activated.")
+    if payment.status == "failed":
+        raise HTTPException(409, "This payment failed and cannot be activated.")
+
     already_captured = payment.status == "captured"
+    if not already_captured:
+        rp_payment = await fetch_razorpay_payment(payload.razorpay_payment_id, key_id, key_secret)
+        if str(rp_payment.get("status") or "").lower() == "authorized":
+            rp_payment = await capture_razorpay_payment(
+                payload.razorpay_payment_id,
+                int(payment.amount_usd_cents),
+                str(payment.currency or "USD"),
+                key_id,
+                key_secret,
+            )
+        err = validate_razorpay_payment_entity(rp_payment, payment, require_captured=True)
+        if err:
+            raise HTTPException(400, err)
+
     receipt, resumed_ids = await activate_paid_plan_for_payment(
         db,
         payment,
@@ -221,14 +267,35 @@ async def verify_billing_payment(
         await _after_capture_side_effects(db, receipt, payment, user, resumed_ids, background_tasks)
 
     used_inboxes = await count_user_inboxes(db, user)
+    raw_token = get_receipt_raw_token(receipt)
+    verify_url = _verify_receipt_url(raw_token) if raw_token else None
     return {
         "ok": True,
         "receipt_number": receipt.receipt_number,
-        "verification_token": receipt.verification_token,
-        "pdf_url": receipt.pdf_url,
+        "verification_token": raw_token,
+        "verify_url": verify_url,
+        "pdf_url": f"/api/billing/payments/{payment.id}/pdf",
+        "qr_data_uri": generate_qr_svg_data_uri(verify_url) if verify_url else "",
+        "plan_name": get_plan_display_name(payment.plan_tier),
+        "amount_display": format_usd_cents(payment.amount_usd_cents),
+        "currency": payment.currency,
+        "status": str(payment.status or "captured").upper(),
+        "transaction_ref": payment.razorpay_payment_id or payment.razorpay_order_id,
+        "payment_date": (payment.captured_at or receipt.issued_at).isoformat() + "Z"
+        if (payment.captured_at or receipt.issued_at)
+        else None,
         "resumed_campaigns": len(resumed_ids),
         "billing": compute_billing_snapshot(user, used_inboxes),
     }
+
+
+def _verification_status_for_payment(payment: Payment) -> str:
+    st = str(payment.status or "").lower()
+    if st == "captured":
+        return "VALID"
+    if st == "refunded":
+        return "REFUNDED"
+    return "INVALID"
 
 
 @router.get("/history")
@@ -248,6 +315,7 @@ async def billing_history(
 
     items = []
     for p, r in rows:
+        raw_tok = get_receipt_raw_token(r)
         items.append({
             "id": p.id,
             "plan_tier": p.plan_tier,
@@ -256,16 +324,58 @@ async def billing_history(
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,
             "status": p.status,
+            "verification_status": _verification_status_for_payment(p) if r else "UNVERIFIED",
             "razorpay_order_id": p.razorpay_order_id,
             "razorpay_payment_id": p.razorpay_payment_id,
             "billing_period_start": p.billing_period_start.isoformat() + "Z" if p.billing_period_start else None,
             "billing_period_end": p.billing_period_end.isoformat() + "Z" if p.billing_period_end else None,
+            "captured_at": p.captured_at.isoformat() + "Z" if getattr(p, "captured_at", None) else None,
+            "refunded_at": p.refunded_at.isoformat() + "Z" if getattr(p, "refunded_at", None) else None,
             "created_at": p.created_at.isoformat() + "Z" if p.created_at else None,
             "receipt_number": r.receipt_number if r else None,
-            "verification_token": r.verification_token if r else None,
-            "pdf_url": r.pdf_url if r else None,
+            "receipt_created_at": r.issued_at.isoformat() + "Z" if r and r.issued_at else None,
+            "verification_token": raw_tok,
+            "verify_url": f"/verify/receipt/{raw_tok}" if raw_tok else None,
+            "pdf_url": f"/api/billing/payments/{p.id}/pdf" if r else None,
         })
     return {"items": items}
+
+
+@router.get("/payments/{payment_id}/pdf")
+async def download_own_receipt_pdf(
+    payment_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Authenticated receipt PDF download enforced by payment ownership or super-admin role."""
+    stmt = (
+        select(PaymentReceipt, Payment, User)
+        .join(Payment, PaymentReceipt.payment_id == Payment.id)
+        .join(User, PaymentReceipt.user_id == User.id)
+        .where(Payment.id == payment_id)
+    )
+    if not is_super_admin(user):
+        stmt = stmt.where(Payment.user_id == user.id)
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        raise HTTPException(404, "Receipt not found")
+
+    receipt, payment, owner = row
+    pdf_bytes = generate_receipt_pdf_bytes(
+        receipt,
+        payment,
+        owner,
+        raw_token=get_receipt_raw_token(receipt),
+        include_customer_email=True,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="sellGym-Receipt-{receipt.receipt_number}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @public_router.post("/webhook")
@@ -274,7 +384,7 @@ async def billing_webhook(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Idempotent Razorpay webhook fallback for payment.captured."""
+    """Idempotent, signature-verified Razorpay webhook for capture, failure, and refund events."""
     _, _, webhook_secret = get_razorpay_credentials()
     if not webhook_secret:
         raise HTTPException(503, "Webhook secret not configured")
@@ -289,61 +399,178 @@ async def billing_webhook(
     except Exception as exc:
         raise HTTPException(400, "Invalid JSON webhook payload") from exc
 
-    event_name = str(event.get("event") or "")
-    if event_name != "payment.captured":
-        return {"ok": True, "ignored": event_name}
+    event_name = str(event.get("event") or "").strip()
+    payload_hash = hashlib.sha256(raw_body).hexdigest()
+    header_event_id = (request.headers.get("X-Razorpay-Event-Id") or "").strip()
+    event_id = header_event_id or f"sha256:{payload_hash}"
 
-    entity = ((event.get("payload") or {}).get("payment") or {}).get("entity") or {}
-    order_id = str(entity.get("order_id") or "")
-    payment_id = str(entity.get("id") or "")
-    if not order_id:
-        return {"ok": True, "ignored": "missing_order_id"}
+    pay_entity = ((event.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    refund_entity = ((event.get("payload") or {}).get("refund") or {}).get("entity") or {}
+    order_entity = ((event.get("payload") or {}).get("order") or {}).get("entity") or {}
 
-    payment = (
-        await db.execute(
-            select(Payment).where(Payment.razorpay_order_id == order_id).with_for_update()
-        )
-    ).scalar_one_or_none()
-    if payment is None:
-        return {"ok": True, "ignored": "unknown_order"}
+    order_id = str(pay_entity.get("order_id") or order_entity.get("id") or "")
+    payment_id = str(refund_entity.get("payment_id") or pay_entity.get("id") or "")
 
-    already_captured = payment.status == "captured"
-    receipt, resumed_ids = await activate_paid_plan_for_payment(
-        db,
-        payment,
-        razorpay_payment_id=payment_id or None,
+    # Durably record the event ID before processing; duplicate replays exit immediately.
+    wh_row = BillingWebhookEvent(
+        event_id=event_id[:128],
+        event_type=event_name[:64] or "unknown",
+        order_id=order_id[:128] or None,
+        payment_id=payment_id[:128] or None,
+        payload_hash=payload_hash,
+        status="processing",
     )
-    user = await db.get(User, payment.user_id)
+    try:
+        async with db.begin_nested():
+            db.add(wh_row)
+            await db.flush()
+    except IntegrityError:
+        return {"ok": True, "duplicate": True, "event_id": event_id}
+
+    now = time_provider.utcnow()
+
+    if event_name in ("payment.captured", "order.paid"):
+        if not order_id:
+            wh_row.status = "ignored_missing_order"
+            wh_row.processed_at = now
+            await db.commit()
+            return {"ok": True, "ignored": "missing_order_id"}
+
+        payment = (
+            await db.execute(
+                select(Payment).where(Payment.razorpay_order_id == order_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if payment is None:
+            wh_row.status = "ignored_unknown_order"
+            wh_row.processed_at = now
+            await db.commit()
+            return {"ok": True, "ignored": "unknown_order"}
+
+        if payment.status == "refunded":
+            wh_row.status = "ignored_already_refunded"
+            wh_row.processed_at = now
+            await db.commit()
+            return {"ok": True, "ignored": "already_refunded"}
+
+        if pay_entity:
+            err = validate_razorpay_payment_entity(pay_entity, payment, require_captured=True)
+            if err:
+                log.warning("Webhook %s rejected for order %s: %s", event_name, order_id, err)
+                wh_row.status = "rejected_validation"
+                wh_row.processed_at = now
+                await db.commit()
+                return {"ok": True, "ignored": err}
+
+        if payment_id:
+            dup_pay = (
+                await db.execute(
+                    select(Payment.id).where(
+                        Payment.razorpay_payment_id == payment_id,
+                        Payment.id != payment.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if dup_pay is not None:
+                wh_row.status = "rejected_duplicate_payment_id"
+                wh_row.processed_at = now
+                await db.commit()
+                return {"ok": True, "ignored": "duplicate_payment_id"}
+
+        already_captured = payment.status == "captured"
+        receipt, resumed_ids = await activate_paid_plan_for_payment(
+            db,
+            payment,
+            razorpay_payment_id=payment_id or None,
+        )
+        user = await db.get(User, payment.user_id)
+        wh_row.status = "processed"
+        wh_row.processed_at = time_provider.utcnow()
+        await db.commit()
+
+        if not already_captured and user is not None:
+            await _after_capture_side_effects(db, receipt, payment, user, resumed_ids, background_tasks)
+
+        return {"ok": True, "receipt_number": receipt.receipt_number}
+
+    if event_name == "payment.failed":
+        payment = None
+        if order_id:
+            payment = (
+                await db.execute(
+                    select(Payment).where(Payment.razorpay_order_id == order_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+        if payment is not None:
+            reason = pay_entity.get("error_description") or pay_entity.get("error_reason") or "Payment failed"
+            await apply_failure_for_payment(db, payment, reason=str(reason))
+        wh_row.status = "processed"
+        wh_row.processed_at = now
+        await db.commit()
+        return {"ok": True, "event": event_name}
+
+    if event_name in ("payment.refunded", "refund.processed", "refund.created"):
+        payment = None
+        if payment_id:
+            payment = (
+                await db.execute(
+                    select(Payment).where(Payment.razorpay_payment_id == payment_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+        if payment is None and order_id:
+            payment = (
+                await db.execute(
+                    select(Payment).where(Payment.razorpay_order_id == order_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+        if payment is None:
+            wh_row.status = "ignored_unknown_payment"
+            wh_row.processed_at = now
+            await db.commit()
+            return {"ok": True, "ignored": "unknown_payment"}
+
+        refund_id = str(refund_entity.get("id") or "")
+        await apply_refund_for_payment(db, payment, refund_id=refund_id or None, now=now)
+        wh_row.status = "processed"
+        wh_row.processed_at = time_provider.utcnow()
+        await db.commit()
+        return {"ok": True, "status": "refunded", "order_id": payment.razorpay_order_id}
+
+    wh_row.status = "ignored"
+    wh_row.processed_at = now
     await db.commit()
-
-    if not already_captured and user is not None:
-        await _after_capture_side_effects(db, receipt, payment, user, resumed_ids, background_tasks)
-
-    return {"ok": True, "receipt_number": receipt.receipt_number}
+    return {"ok": True, "ignored": event_name}
 
 
 @public_router.get("/verify-receipt/{verification_token}")
+@limiter.limit("30/minute")
 async def verify_receipt_public(
+    request: Request,
     verification_token: str,
     db: AsyncSession = Depends(get_db),
 ):
-    """Public anti-fraud verification endpoint for QR receipt tokens."""
-    row = (
-        await db.execute(
-            select(PaymentReceipt, Payment, User)
-            .join(Payment, PaymentReceipt.payment_id == Payment.id)
-            .join(User, PaymentReceipt.user_id == User.id)
-            .where(PaymentReceipt.verification_token == verification_token.strip())
-        )
-    ).first()
+    """Public anti-fraud verification endpoint for QR receipt tokens (never leaks PII)."""
+    row = await find_receipt_by_token(db, verification_token)
     if row is None:
-        return {"valid": False}
+        return {"valid": False, "verification_status": "INVALID"}
 
     receipt, payment, user = row
-    base = (settings.base_url or "https://app.sellgym.in").strip().rstrip("/")
-    verify_url = f"{base}/verify-receipt/{receipt.verification_token}"
+    pay_status = str(payment.status or "").lower()
+    if pay_status == "refunded":
+        verification_status = "REFUNDED"
+        is_valid = False
+    elif pay_status == "captured":
+        verification_status = "VALID"
+        is_valid = True
+    else:
+        return {"valid": False, "verification_status": "INVALID"}
+
+    clean_token = verification_token.strip()
+    verify_url = _verify_receipt_url(clean_token)
+    payment_dt = getattr(payment, "captured_at", None) or receipt.issued_at
     return {
-        "valid": True,
+        "valid": is_valid,
+        "verification_status": verification_status,
         "receipt_number": receipt.receipt_number,
         "masked_email": mask_email(user.email),
         "plan_tier": payment.plan_tier,
@@ -351,34 +578,41 @@ async def verify_receipt_public(
         "amount_usd_cents": payment.amount_usd_cents,
         "amount_display": format_usd_cents(payment.amount_usd_cents),
         "currency": payment.currency,
-        "status": str(payment.status or "captured").upper(),
+        "status": pay_status.upper(),
+        "provider": "Razorpay",
+        "payment_date": payment_dt.isoformat() + "Z" if payment_dt else None,
         "issued_at": receipt.issued_at.isoformat() + "Z" if receipt.issued_at else None,
+        "refunded_at": payment.refunded_at.isoformat() + "Z" if getattr(payment, "refunded_at", None) else None,
         "billing_period_start": payment.billing_period_start.isoformat() + "Z" if payment.billing_period_start else None,
         "billing_period_end": payment.billing_period_end.isoformat() + "Z" if payment.billing_period_end else None,
         "transaction_ref": payment.razorpay_payment_id or payment.razorpay_order_id,
-        "pdf_url": f"/api/billing/receipts/{receipt.verification_token}/pdf",
+        "pdf_url": f"/api/billing/receipts/{clean_token}/pdf",
         "qr_data_uri": generate_qr_svg_data_uri(verify_url),
     }
 
 
 @public_router.get("/receipts/{verification_token}/pdf")
+@limiter.limit("30/minute")
 async def download_receipt_pdf(
+    request: Request,
     verification_token: str,
     db: AsyncSession = Depends(get_db),
 ):
-    row = (
-        await db.execute(
-            select(PaymentReceipt, Payment, User)
-            .join(Payment, PaymentReceipt.payment_id == Payment.id)
-            .join(User, PaymentReceipt.user_id == User.id)
-            .where(PaymentReceipt.verification_token == verification_token.strip())
-        )
-    ).first()
+    row = await find_receipt_by_token(db, verification_token)
     if row is None:
         raise HTTPException(404, "Receipt not found")
 
     receipt, payment, user = row
-    pdf_bytes = generate_receipt_pdf_bytes(receipt, payment, user)
+    if str(payment.status or "").lower() not in ("captured", "refunded"):
+        raise HTTPException(404, "Receipt not found")
+
+    pdf_bytes = generate_receipt_pdf_bytes(
+        receipt,
+        payment,
+        user,
+        raw_token=verification_token.strip(),
+        include_customer_email=False,
+    )
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -386,6 +620,31 @@ async def download_receipt_pdf(
             "Content-Disposition": f'attachment; filename="sellGym-Receipt-{receipt.receipt_number}.pdf"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+@public_router.get("/receipts/{verification_token}/qr.png")
+@limiter.limit("60/minute")
+async def download_receipt_qr_png(
+    request: Request,
+    verification_token: str,
+    db: AsyncSession = Depends(get_db),
+):
+    row = await find_receipt_by_token(db, verification_token)
+    if row is None:
+        raise HTTPException(404, "Receipt not found")
+
+    receipt, payment, _user = row
+    if str(payment.status or "").lower() not in ("captured", "refunded"):
+        raise HTTPException(404, "Receipt not found")
+
+    png = generate_qr_png_bytes(_verify_receipt_url(verification_token.strip()))
+    if not png:
+        raise HTTPException(500, "Could not render QR image")
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -483,11 +742,21 @@ async def admin_billing_overview(
 
     payments_ledger = []
     for p, r, u in ledger_rows:
-        if q and q not in (u.email or "").lower() and q not in (r.receipt_number.lower() if r else "") and q not in (p.plan_tier or "").lower():
+        if (
+            q
+            and q not in (u.email or "").lower()
+            and q not in (r.receipt_number.lower() if r else "")
+            and q not in (p.plan_tier or "").lower()
+            and q not in (p.razorpay_payment_id or "").lower()
+            and q not in (p.razorpay_order_id or "").lower()
+        ):
             continue
+        raw_tok = get_receipt_raw_token(r)
         payments_ledger.append({
             "id": p.id,
             "created_at": p.created_at.isoformat() + "Z" if p.created_at else None,
+            "receipt_created_at": r.issued_at.isoformat() + "Z" if r and r.issued_at else None,
+            "user_id": u.id,
             "user_email": u.email,
             "plan_tier": p.plan_tier,
             "plan_name": get_plan_display_name(p.plan_tier),
@@ -495,10 +764,13 @@ async def admin_billing_overview(
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,
             "status": p.status,
+            "verification_status": _verification_status_for_payment(p) if r else "UNVERIFIED",
+            "razorpay_order_id": p.razorpay_order_id,
             "razorpay_payment_id": p.razorpay_payment_id,
             "receipt_number": r.receipt_number if r else None,
-            "verification_token": r.verification_token if r else None,
-            "pdf_url": r.pdf_url if r else None,
+            "verification_token": raw_tok,
+            "verify_url": f"/verify/receipt/{raw_tok}" if raw_tok else None,
+            "pdf_url": f"/api/admin/billing/payments/{p.id}/pdf" if r else None,
         })
 
     return {
@@ -516,6 +788,42 @@ async def admin_billing_overview(
         "upcoming_renewals": upcoming_renewals,
         "payments_ledger": payments_ledger,
     }
+
+
+@admin_router.get("/payments/{payment_id}/pdf")
+async def admin_download_receipt_pdf(
+    payment_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Super-admin receipt PDF download for any customer payment."""
+    row = (
+        await db.execute(
+            select(PaymentReceipt, Payment, User)
+            .join(Payment, PaymentReceipt.payment_id == Payment.id)
+            .join(User, PaymentReceipt.user_id == User.id)
+            .where(Payment.id == payment_id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Receipt not found")
+
+    receipt, payment, owner = row
+    pdf_bytes = generate_receipt_pdf_bytes(
+        receipt,
+        payment,
+        owner,
+        raw_token=get_receipt_raw_token(receipt),
+        include_customer_email=True,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="sellGym-Receipt-{receipt.receipt_number}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @admin_router.post("/run-lifecycle")

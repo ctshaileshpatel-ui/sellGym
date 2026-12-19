@@ -1161,6 +1161,10 @@ class Payment(Base):
     status = Column(String(32), nullable=False, default="created")  # created | captured | failed | refunded
     billing_period_start = Column(DateTime, nullable=True)
     billing_period_end = Column(DateTime, nullable=True)
+    captured_at = Column(DateTime, nullable=True)
+    refunded_at = Column(DateTime, nullable=True)
+    refund_id = Column(String(128), nullable=True)
+    failure_reason = Column(String(512), nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     user = relationship("User")
     receipt = relationship("PaymentReceipt", back_populates="payment", uselist=False, cascade="all, delete-orphan")
@@ -1174,10 +1178,26 @@ class PaymentReceipt(Base):
     user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
     receipt_number = Column(String(64), unique=True, nullable=False, index=True)
     verification_token = Column(String(64), unique=True, nullable=False, index=True)
+    verification_token_hash = Column(String(64), unique=True, nullable=True, index=True)
+    verification_token_enc = Column(EncryptedText, nullable=True)
     issued_at = Column(DateTime, default=_utcnow, nullable=False)
     pdf_url = Column(String(512), nullable=True)
     payment = relationship("Payment", back_populates="receipt")
     user = relationship("User")
+
+
+class BillingWebhookEvent(Base):
+    """Durable idempotency log for Razorpay webhooks keyed by x-razorpay-event-id."""
+    __tablename__ = "billing_webhook_events"
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(String(128), unique=True, nullable=False, index=True)
+    event_type = Column(String(64), nullable=False)
+    order_id = Column(String(128), nullable=True, index=True)
+    payment_id = Column(String(128), nullable=True, index=True)
+    payload_hash = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False, default="processed")
+    received_at = Column(DateTime, default=_utcnow, nullable=False)
+    processed_at = Column(DateTime, nullable=True)
 
 
 class BillingReminder(Base):

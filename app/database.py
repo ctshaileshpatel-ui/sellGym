@@ -621,6 +621,29 @@ async def _run_migrations(conn) -> None:
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS marketing_unsubscribed_at TIMESTAMP WITHOUT TIME ZONE NULL",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS lifecycle_opt_in BOOLEAN NOT NULL DEFAULT TRUE",
+        # 2026-12-19: Hardened payment receipts (token hashing, refunds, webhook idempotency)
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS captured_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS refund_id VARCHAR(128) NULL",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS failure_reason VARCHAR(512) NULL",
+        "ALTER TABLE payment_receipts ADD COLUMN IF NOT EXISTS verification_token_hash VARCHAR(64) NULL",
+        "ALTER TABLE payment_receipts ADD COLUMN IF NOT EXISTS verification_token_enc TEXT NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_payment_receipts_token_hash ON payment_receipts (verification_token_hash)",
+        """
+        CREATE TABLE IF NOT EXISTS billing_webhook_events (
+            id SERIAL PRIMARY KEY,
+            event_id VARCHAR(128) NOT NULL UNIQUE,
+            event_type VARCHAR(64) NOT NULL,
+            order_id VARCHAR(128) NULL,
+            payment_id VARCHAR(128) NULL,
+            payload_hash VARCHAR(64) NOT NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'processed',
+            received_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            processed_at TIMESTAMP WITHOUT TIME ZONE NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_billing_webhook_events_order ON billing_webhook_events (order_id)",
+        "CREATE INDEX IF NOT EXISTS ix_billing_webhook_events_payment ON billing_webhook_events (payment_id)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)
@@ -792,6 +815,29 @@ async def _run_migrations(conn) -> None:
         )
     )
     log.info("[DB-MIGRATION] Verified super-admin setup for ct.shaileshpatel@gmail.com")
+
+    # 2026-12-19: Lock-free backfill of SHA-256 verification_token_hash for legacy receipts.
+    import hashlib as _hashlib
+
+    pending_receipts = (
+        await conn.execute(
+            text(
+                "SELECT id, verification_token FROM payment_receipts WHERE verification_token_hash IS NULL"
+            )
+        )
+    ).fetchall()
+    for r_id, r_tok in pending_receipts:
+        if not r_tok:
+            continue
+        tok_hash = _hashlib.sha256(str(r_tok).strip().encode("utf-8")).hexdigest()
+        await conn.execute(
+            text(
+                "UPDATE payment_receipts SET verification_token_hash = :h WHERE id = :id AND verification_token_hash IS NULL"
+            ),
+            {"h": tok_hash, "id": r_id},
+        )
+    if pending_receipts:
+        log.info("[DB-MIGRATION] Backfilled verification_token_hash for %d legacy receipt(s)", len(pending_receipts))
 
 
 async def init_db():

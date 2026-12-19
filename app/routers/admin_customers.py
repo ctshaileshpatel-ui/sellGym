@@ -21,6 +21,7 @@ from app.billing import (
     ensure_user_billing_defaults,
     format_usd_cents,
     get_plan_display_name,
+    get_receipt_raw_token,
 )
 from app.database import get_db
 from app.email_automation import enqueue_lifecycle_email
@@ -340,8 +341,12 @@ async def get_customer_detail(
             .order_by(desc(Payment.created_at), desc(Payment.id))
         )
     ).all()
-    payment_history = [
-        {
+    payment_history = []
+    for p, r in pay_rows:
+        raw_tok = get_receipt_raw_token(r)
+        st = str(p.status or "").lower()
+        v_status = ("VALID" if st == "captured" else "REFUNDED" if st == "refunded" else "INVALID") if r else "UNVERIFIED"
+        payment_history.append({
             "id": p.id,
             "plan_tier": p.plan_tier,
             "plan_name": get_plan_display_name(p.plan_tier),
@@ -349,17 +354,18 @@ async def get_customer_detail(
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,
             "status": p.status,
+            "verification_status": v_status,
             "razorpay_order_id": p.razorpay_order_id,
             "razorpay_payment_id": p.razorpay_payment_id,
             "billing_period_start": _iso(p.billing_period_start),
             "billing_period_end": _iso(p.billing_period_end),
             "created_at": _iso(p.created_at),
             "receipt_number": r.receipt_number if r else None,
-            "verification_token": r.verification_token if r else None,
-            "pdf_url": r.pdf_url if r else None,
-        }
-        for p, r in pay_rows
-    ]
+            "receipt_created_at": _iso(r.issued_at) if r else None,
+            "verification_token": raw_tok,
+            "verify_url": f"/verify/receipt/{raw_tok}" if raw_tok else None,
+            "pdf_url": f"/api/admin/billing/payments/{p.id}/pdf" if r else None,
+        })
     total_paid_cents = sum(p.amount_usd_cents for p, _ in pay_rows if p.status == "captured")
 
     reminders_sent = [

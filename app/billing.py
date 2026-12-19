@@ -12,8 +12,9 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
+import httpx
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, func, select
+from sqlalchemy import and_, delete, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -327,6 +328,138 @@ def verify_razorpay_webhook_signature(
     return hmac.compare_digest(expected, header_signature.strip())
 
 
+def hash_verification_token(raw_token: str) -> str:
+    """Return SHA-256 hex digest of a receipt verification token."""
+    return hashlib.sha256((raw_token or "").strip().encode("utf-8")).hexdigest()
+
+
+def get_receipt_raw_token(receipt: PaymentReceipt | None) -> str | None:
+    """Resolve the raw verification token from memory, encrypted storage, or legacy rows."""
+    if receipt is None:
+        return None
+    cached = getattr(receipt, "_raw_verification_token", None)
+    if cached:
+        return str(cached)
+    enc_tok = getattr(receipt, "verification_token_enc", None)
+    if enc_tok:
+        return str(enc_tok)
+    legacy_tok = getattr(receipt, "verification_token", None)
+    stored_hash = getattr(receipt, "verification_token_hash", None)
+    if legacy_tok and (not stored_hash or hash_verification_token(str(legacy_tok)) == stored_hash):
+        # If verification_token itself equals the stored SHA-256 hash of another secret,
+        # it is a hash-only row and not the raw token unless it was a legacy plaintext token.
+        if not stored_hash or str(legacy_tok) != str(stored_hash):
+            return str(legacy_tok)
+    return None
+
+
+async def find_receipt_by_token(
+    db: AsyncSession,
+    raw_token: str,
+) -> tuple[PaymentReceipt, Payment, User] | None:
+    """Lookup a receipt securely via SHA-256 token hash (with legacy fallback for unmigrated rows)."""
+    token = (raw_token or "").strip()
+    if len(token) < 12 or len(token) > 128:
+        return None
+
+    token_hash = hash_verification_token(token)
+    row = (
+        await db.execute(
+            select(PaymentReceipt, Payment, User)
+            .join(Payment, PaymentReceipt.payment_id == Payment.id)
+            .join(User, PaymentReceipt.user_id == User.id)
+            .where(PaymentReceipt.verification_token_hash == token_hash)
+        )
+    ).first()
+    if row is not None:
+        receipt, payment, user = row
+        receipt._raw_verification_token = token
+        return receipt, payment, user
+
+    # Legacy fallback strictly for rows where verification_token_hash is not yet populated
+    legacy_row = (
+        await db.execute(
+            select(PaymentReceipt, Payment, User)
+            .join(Payment, PaymentReceipt.payment_id == Payment.id)
+            .join(User, PaymentReceipt.user_id == User.id)
+            .where(
+                PaymentReceipt.verification_token_hash.is_(None),
+                PaymentReceipt.verification_token == token,
+            )
+        )
+    ).first()
+    if legacy_row is not None:
+        receipt, payment, user = legacy_row
+        if hmac.compare_digest(str(receipt.verification_token or ""), token):
+            receipt._raw_verification_token = token
+            return receipt, payment, user
+    return None
+
+
+async def fetch_razorpay_payment(
+    payment_id: str,
+    key_id: str,
+    key_secret: str,
+) -> dict[str, Any]:
+    """Fetch authoritative payment record from Razorpay REST API."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(
+            f"https://api.razorpay.com/v1/payments/{payment_id}",
+            auth=(key_id, key_secret),
+        )
+    if resp.status_code != 200:
+        log.error("Razorpay GET /v1/payments/%s returned %s: %s", payment_id, resp.status_code, resp.text[:250])
+        raise HTTPException(502, "Unable to confirm payment status with Razorpay.")
+    return dict(resp.json() or {})
+
+
+async def capture_razorpay_payment(
+    payment_id: str,
+    amount_cents: int,
+    currency: str,
+    key_id: str,
+    key_secret: str,
+) -> dict[str, Any]:
+    """Capture an authorized Razorpay payment when auto-capture has not yet settled."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"https://api.razorpay.com/v1/payments/{payment_id}/capture",
+            auth=(key_id, key_secret),
+            json={"amount": int(amount_cents), "currency": str(currency).upper()},
+        )
+    if resp.status_code not in (200, 201):
+        log.error("Razorpay POST /v1/payments/%s/capture returned %s: %s", payment_id, resp.status_code, resp.text[:250])
+        raise HTTPException(402, "Payment has not been captured.")
+    return dict(resp.json() or {})
+
+
+def validate_razorpay_payment_entity(
+    entity: dict[str, Any],
+    payment: Payment,
+    *,
+    require_captured: bool = True,
+) -> str | None:
+    """Validate order_id, amount, currency, refund state, and status against local Payment."""
+    ent_order = str(entity.get("order_id") or "")
+    if ent_order and ent_order != str(payment.razorpay_order_id):
+        return "Razorpay order ID mismatch"
+    try:
+        ent_amount = int(entity.get("amount"))
+    except (TypeError, ValueError):
+        return "Missing or invalid payment amount"
+    if ent_amount != int(payment.amount_usd_cents):
+        return f"Payment amount mismatch ({ent_amount} != {payment.amount_usd_cents})"
+    ent_currency = str(entity.get("currency") or "").upper()
+    if ent_currency != str(payment.currency or "USD").upper():
+        return f"Payment currency mismatch ({ent_currency} != {payment.currency})"
+    ent_status = str(entity.get("status") or "").lower()
+    if require_captured and ent_status != "captured":
+        return f"Payment status is '{ent_status}', expected 'captured'"
+    if entity.get("refund_status") or int(entity.get("amount_refunded") or 0) > 0:
+        return "Payment has already been refunded"
+    return None
+
+
 async def activate_paid_plan_for_payment(
     db: AsyncSession,
     payment: Payment,
@@ -338,6 +471,9 @@ async def activate_paid_plan_for_payment(
     """Idempotently capture *payment*, extend/upgrade User plan, resume paused_billing campaigns, and issue receipt."""
     ref = now or time_provider.utcnow()
 
+    if payment.status in ("refunded", "failed"):
+        raise HTTPException(409, f"Cannot activate a {payment.status} payment")
+
     existing_receipt = (
         await db.execute(select(PaymentReceipt).where(PaymentReceipt.payment_id == payment.id))
     ).scalar_one_or_none()
@@ -348,6 +484,9 @@ async def activate_paid_plan_for_payment(
     if not plan or not plan.get("paid"):
         raise HTTPException(400, f"Invalid paid plan tier '{payment.plan_tier}'")
 
+    if int(payment.amount_usd_cents or 0) != int(plan["amount_usd_cents"]) or str(payment.currency or "").upper() != "USD":
+        raise HTTPException(400, "Payment amount or currency does not match plan configuration")
+
     user = await db.get(User, payment.user_id)
     if user is None:
         raise HTTPException(404, "Payment owner account not found")
@@ -356,6 +495,7 @@ async def activate_paid_plan_for_payment(
     period_end = base + timedelta(days=int(plan["duration_days"]))
 
     payment.status = "captured"
+    payment.captured_at = payment.captured_at or ref
     if razorpay_payment_id:
         payment.razorpay_payment_id = razorpay_payment_id
     if razorpay_signature:
@@ -363,10 +503,11 @@ async def activate_paid_plan_for_payment(
     payment.billing_period_start = base
     payment.billing_period_end = period_end
 
-    user.plan_tier = payment.plan_tier
-    user.plan_started_at = ref
-    user.plan_expires_at = period_end
-    user.max_inboxes = int(plan["max_inboxes"])
+    if not is_super_admin(user):
+        user.plan_tier = payment.plan_tier
+        user.plan_started_at = ref
+        user.plan_expires_at = period_end
+        user.max_inboxes = int(plan["max_inboxes"])
 
     # Auto-resume campaigns paused specifically due to billing expiration.
     paused_billing_camps = list(
@@ -389,25 +530,95 @@ async def activate_paid_plan_for_payment(
 
     receipt = existing_receipt
     if receipt is None:
-        token = secrets.token_hex(32)
+        raw_token = secrets.token_hex(32)
+        token_hash = hash_verification_token(raw_token)
         receipt_number = f"SG-{ref.year}-{100 + int(payment.id):06d}"
         receipt = PaymentReceipt(
             payment_id=payment.id,
             user_id=user.id,
             receipt_number=receipt_number,
-            verification_token=token,
+            verification_token=token_hash,
+            verification_token_hash=token_hash,
+            verification_token_enc=raw_token,
             issued_at=ref,
-            pdf_url=f"/api/billing/receipts/{token}/pdf",
+            pdf_url=f"/api/billing/receipts/{raw_token}/pdf",
         )
+        receipt._raw_verification_token = raw_token
         db.add(receipt)
         await db.flush()
 
     return receipt, resumed_campaign_ids
 
 
-def _verify_receipt_url(verification_token: str) -> str:
+async def apply_refund_for_payment(
+    db: AsyncSession,
+    payment: Payment,
+    *,
+    refund_id: str | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Record refund on *payment*, update/revoke entitlement if needed, and return paused campaign count."""
+    ref = now or time_provider.utcnow()
+    payment.status = "refunded"
+    payment.refunded_at = payment.refunded_at or ref
+    if refund_id:
+        payment.refund_id = refund_id
+
+    user = await db.get(User, payment.user_id)
+    if user is None or is_super_admin(user):
+        await db.flush()
+        return 0
+
+    other_active = (
+        await db.execute(
+            select(Payment)
+            .where(
+                Payment.user_id == user.id,
+                Payment.id != payment.id,
+                Payment.status == "captured",
+                Payment.billing_period_end.is_not(None),
+                Payment.billing_period_end > ref,
+            )
+            .order_by(desc(Payment.billing_period_end), desc(Payment.id))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if other_active is not None:
+        plan = PLAN_CONFIG.get(other_active.plan_tier, PLAN_CONFIG["monthly"])
+        user.plan_tier = other_active.plan_tier
+        user.plan_expires_at = other_active.billing_period_end
+        user.max_inboxes = int(plan["max_inboxes"])
+        await db.flush()
+        return 0
+
+    user.plan_tier = "expired"
+    user.max_inboxes = 0
+    user.plan_expires_at = ref
+    paused = await soft_pause_expired_user_campaigns(db, user, ref)
+    await db.flush()
+    return paused
+
+
+async def apply_failure_for_payment(
+    db: AsyncSession,
+    payment: Payment,
+    *,
+    reason: str | None = None,
+) -> bool:
+    """Transition an uncaptured payment to 'failed' without clobbering captured/refunded orders."""
+    if payment.status in ("captured", "refunded"):
+        return False
+    payment.status = "failed"
+    if reason:
+        payment.failure_reason = str(reason)[:500]
+    await db.flush()
+    return True
+
+
+def _verify_receipt_url(raw_token: str) -> str:
     base = (settings.base_url or "https://app.sellgym.in").strip().rstrip("/")
-    return f"{base}/verify-receipt/{verification_token}"
+    return f"{base}/verify/receipt/{raw_token}"
 
 
 def generate_qr_png_bytes(url: str) -> bytes:
@@ -437,12 +648,44 @@ def generate_qr_svg_data_uri(url: str) -> str:
         return ""
 
 
-def generate_receipt_pdf_bytes(receipt: PaymentReceipt, payment: Payment, user: User) -> bytes:
+def _draw_sellgym_pdf_logo(pdf, x: float, y: float) -> None:
+    """Render the sellGym dual-node S emblem in crisp vector graphics."""
+    # Navy node-ring backdrop + lime S-curve accents matching BrandLogo.jsx
+    pdf.set_draw_color(226, 236, 255)
+    pdf.set_line_width(1.8)
+    # Upper S arc & lower S arc
+    pdf.line(x + 2, y + 4, x + 11, y + 4)
+    pdf.line(x + 2, y + 4, x + 2, y + 8)
+    pdf.line(x + 2, y + 8, x + 10, y + 8)
+    pdf.line(x + 10, y + 8, x + 10, y + 12)
+    pdf.line(x + 2, y + 12, x + 10, y + 12)
+    # Signature #84F500 nodes
+    pdf.set_fill_color(132, 245, 0)
+    pdf.set_draw_color(6, 24, 61)
+    pdf.set_line_width(0.5)
+    for cx, cy in ((x + 11, y + 4), (x + 2, y + 8), (x + 2, y + 12)):
+        pdf.ellipse(cx - 1.6, cy - 1.6, 3.2, 3.2, "DF")
+
+
+def generate_receipt_pdf_bytes(
+    receipt: PaymentReceipt,
+    payment: Payment,
+    user: User,
+    *,
+    raw_token: str | None = None,
+    include_customer_email: bool = False,
+) -> bytes:
     """Build a branded sellGym PDF receipt containing customer, plan, USD total, and QR code."""
     plan = PLAN_CONFIG.get(payment.plan_tier, {})
     plan_name = get_plan_display_name(payment.plan_tier)
-    verify_url = _verify_receipt_url(receipt.verification_token)
-    qr_png = generate_qr_png_bytes(verify_url)
+    resolved_token = raw_token or get_receipt_raw_token(receipt)
+    verify_url = _verify_receipt_url(resolved_token) if resolved_token else _verify_receipt_url("unavailable")
+    qr_png = generate_qr_png_bytes(verify_url) if resolved_token else b""
+    status_upper = str(payment.status or "captured").upper()
+    is_refunded = status_upper == "REFUNDED"
+    customer_display = (
+        f"{user.username} ({user.email})" if include_customer_email else f"{mask_email(user.email)}"
+    )
 
     try:
         from fpdf import FPDF
@@ -453,62 +696,103 @@ def generate_receipt_pdf_bytes(receipt: PaymentReceipt, payment: Payment, user: 
 
         # Header banner
         pdf.set_fill_color(6, 32, 86)  # #062056
-        pdf.rect(0, 0, 210, 34, "F")
-        pdf.set_text_color(255, 255, 255)
-        pdf.set_font("Helvetica", "B", 20)
-        pdf.set_xy(15, 10)
-        pdf.cell(100, 10, "sellGym", ln=False)
-        pdf.set_font("Helvetica", "", 10)
-        pdf.set_xy(15, 20)
-        pdf.cell(100, 6, "Sales, on autopilot. | Official Payment Receipt", ln=False)
+        pdf.rect(0, 0, 210, 36, "F")
+        _draw_sellgym_pdf_logo(pdf, 15, 9)
 
-        pdf.set_xy(135, 12)
+        # Wordmark "sellGym"
+        pdf.set_font("Helvetica", "B", 20)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_xy(31, 10)
+        pdf.cell(15, 10, "sell", ln=False)
+        pdf.set_text_color(132, 245, 0)  # #84F500
+        pdf.cell(6, 10, "G", ln=False)
+        pdf.set_text_color(255, 255, 255)
+        pdf.cell(40, 10, "ym", ln=False)
+
+        pdf.set_font("Helvetica", "", 9.5)
+        pdf.set_text_color(203, 213, 225)
+        pdf.set_xy(31, 20)
+        pdf.cell(105, 6, "Sales, on autopilot. | Official Payment Receipt", ln=False)
+
+        pdf.set_xy(135, 11)
         pdf.set_font("Helvetica", "B", 11)
-        pdf.cell(60, 8, receipt.receipt_number, align="R")
+        pdf.set_text_color(132, 245, 0)
+        pdf.cell(60, 7, receipt.receipt_number, align="R")
+        pdf.set_xy(135, 19)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_text_color(255, 255, 255)
+        pdf.cell(60, 6, "REFUNDED / REVERSED" if is_refunded else "VERIFIED RECEIPT", align="R")
+
+        y_cursor = 44
+        if is_refunded:
+            pdf.set_fill_color(254, 226, 226)
+            pdf.set_draw_color(220, 38, 38)
+            pdf.set_xy(15, y_cursor)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_text_color(153, 27, 27)
+            pdf.cell(180, 10, "  NOTICE: THIS PAYMENT WAS REFUNDED / REVERSED AND IS NO LONGER ACTIVE", border=1, fill=True, ln=True)
+            y_cursor += 14
 
         pdf.set_text_color(25, 35, 55)
-        pdf.set_xy(15, 44)
+        pdf.set_xy(15, y_cursor)
         pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 8, "Payment Receipt (USD)", ln=True)
+        pdf.cell(0, 8, "Official Payment Receipt (USD)", ln=True)
 
         pdf.set_font("Helvetica", "", 10)
         pdf.set_text_color(80, 95, 115)
-        issued_str = receipt.issued_at.strftime("%Y-%m-%d %H:%M UTC") if receipt.issued_at else ""
-        pdf.cell(0, 6, f"Issued: {issued_str}", ln=True)
-        pdf.ln(6)
+        pay_dt = getattr(payment, "captured_at", None) or receipt.issued_at
+        paid_str = pay_dt.strftime("%Y-%m-%d %H:%M UTC") if pay_dt else "—"
+        issued_str = receipt.issued_at.strftime("%Y-%m-%d %H:%M UTC") if receipt.issued_at else "—"
+        pdf.cell(0, 6, f"Payment Date: {paid_str}  |  Receipt Issued: {issued_str}", ln=True)
+        pdf.ln(5)
 
         period_start = payment.billing_period_start.strftime("%Y-%m-%d") if payment.billing_period_start else "—"
         period_end = payment.billing_period_end.strftime("%Y-%m-%d") if payment.billing_period_end else "—"
+        max_inb = plan.get("max_inboxes", 5)
         rows = [
-            ("Customer", f"{user.username} ({user.email})"),
-            ("Plan", f"{plan_name} (Up to {plan.get('max_inboxes', 5)} inboxes)"),
+            ("Receipt Number", receipt.receipt_number),
+            ("Customer", customer_display),
+            ("Purchased Plan", f"{plan_name} (Up to {max_inb} inboxes)"),
             ("Billing Period", f"{period_start} to {period_end}"),
-            ("Amount Paid", format_usd_cents(payment.amount_usd_cents)),
-            ("Status", str(payment.status or "captured").upper()),
-            ("Transaction Ref", payment.razorpay_payment_id or payment.razorpay_order_id),
-            ("Order Ref", payment.razorpay_order_id),
+            ("Amount & Currency", format_usd_cents(payment.amount_usd_cents)),
+            ("Payment Status", "REFUNDED / REVERSED" if is_refunded else status_upper),
+            ("Payment Provider", "Razorpay"),
+            ("Payment Reference", payment.razorpay_payment_id or payment.razorpay_order_id),
+            ("Order Reference", payment.razorpay_order_id),
         ]
+        if is_refunded and getattr(payment, "refunded_at", None):
+            rows.append(("Refunded Date", payment.refunded_at.strftime("%Y-%m-%d %H:%M UTC")))
+
+        pdf.set_draw_color(226, 232, 240)
         for label, val in rows:
             pdf.set_font("Helvetica", "B", 10)
             pdf.set_text_color(6, 32, 86)
-            pdf.cell(48, 8, f"{label}:", border="B")
+            pdf.cell(50, 8, f"{label}:", border="B")
             pdf.set_font("Helvetica", "", 10)
-            pdf.set_text_color(30, 41, 59)
+            if label == "Payment Status" and is_refunded:
+                pdf.set_text_color(185, 28, 28)
+            else:
+                pdf.set_text_color(30, 41, 59)
             pdf.cell(0, 8, str(val), border="B", ln=True)
 
-        pdf.ln(10)
+        pdf.ln(9)
         if qr_png:
             qr_stream = io.BytesIO(qr_png)
             y_pos = pdf.get_y()
             pdf.image(qr_stream, x=15, y=y_pos, w=34, h=34)
-            pdf.set_xy(54, y_pos + 4)
+            pdf.set_xy(54, y_pos + 3)
             pdf.set_font("Helvetica", "B", 10)
             pdf.set_text_color(6, 32, 86)
             pdf.cell(0, 6, "Cryptographic QR Receipt Verification", ln=True)
             pdf.set_x(54)
             pdf.set_font("Helvetica", "", 9)
             pdf.set_text_color(71, 85, 105)
-            pdf.multi_cell(140, 5, f"Scan this QR code or visit:\n{verify_url}\nto verify authenticity against sellGym billing records.")
+            pdf.multi_cell(
+                140,
+                4.8,
+                f"Scan this QR code or open the official sellGym verification URL:\n{verify_url}\n"
+                "Verification status is validated live against sellGym payment records.",
+            )
             pdf.set_y(max(pdf.get_y(), y_pos + 38))
 
         pdf.ln(8)
@@ -522,8 +806,8 @@ def generate_receipt_pdf_bytes(receipt: PaymentReceipt, payment: Payment, user: 
         log.warning("fpdf2 receipt PDF fallback triggered: %s", exc)
         # Minimal valid single-page PDF fallback so download always succeeds even without optional deps.
         text_line = (
-            f"sellGym Receipt {receipt.receipt_number} | {user.email} | "
-            f"{plan_name} | {format_usd_cents(payment.amount_usd_cents)} | Verify: {verify_url}"
+            f"sellGym Receipt {receipt.receipt_number} | {customer_display} | "
+            f"{plan_name} | {format_usd_cents(payment.amount_usd_cents)} | {status_upper} | Verify: {verify_url}"
         ).replace("(", "[").replace(")", "]")
         stream = f"BT /F1 11 Tf 36 740 Td ({text_line[:180]}) Tj ET".encode("latin1", errors="replace")
         objs = [
@@ -573,19 +857,35 @@ async def send_payment_receipt_email(
     payment: Payment,
     user: User,
 ) -> bool:
+    if str(payment.status or "").lower() != "captured":
+        return False
+
     plan_name = get_plan_display_name(payment.plan_tier)
-    verify_url = _verify_receipt_url(receipt.verification_token)
+    raw_token = get_receipt_raw_token(receipt)
+    base = (settings.base_url or "https://app.sellgym.in").strip().rstrip("/")
+    verify_url = _verify_receipt_url(raw_token) if raw_token else f"{base}/billing"
+    pdf_download_url = (
+        f"{base}/api/billing/receipts/{raw_token}/pdf"
+        if raw_token
+        else f"{base}/api/billing/payments/{payment.id}/pdf"
+    )
+    qr_image_url = f"{base}/api/billing/receipts/{raw_token}/qr.png" if raw_token else ""
     period_start = payment.billing_period_start.strftime("%Y-%m-%d") if payment.billing_period_start else "—"
     period_end = payment.billing_period_end.strftime("%Y-%m-%d") if payment.billing_period_end else "—"
     amount_str = format_usd_cents(payment.amount_usd_cents)
     tx_ref = payment.razorpay_payment_id or payment.razorpay_order_id
 
-    qr_png = generate_qr_png_bytes(verify_url)
-    pdf_bytes = generate_receipt_pdf_bytes(receipt, payment, user)
+    pdf_bytes = generate_receipt_pdf_bytes(
+        receipt,
+        payment,
+        user,
+        raw_token=raw_token,
+        include_customer_email=True,
+    )
 
     qr_html = (
-        '<img src="cid:receipt_qr" alt="Receipt Verification QR Code" style="width:140px;height:140px;border:1px solid #e2e8f0;border-radius:10px;padding:6px;background:#fff;" />'
-        if qr_png
+        f'<img src="{qr_image_url}" alt="Receipt Verification QR Code" style="width:140px;height:140px;border:1px solid #e2e8f0;border-radius:10px;padding:6px;background:#fff;" />'
+        if qr_image_url
         else ""
     )
 
@@ -594,11 +894,11 @@ async def send_payment_receipt_email(
       <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
         <div style="background:#062056;padding:24px 28px;color:#ffffff;">
           <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;">sell<span style="color:#84F500;">G</span>ym</div>
-          <div style="font-size:13px;color:#cbd5e1;margin-top:4px;">Payment Receipt · {receipt.receipt_number}</div>
+          <div style="font-size:13px;color:#cbd5e1;margin-top:4px;">Official Payment Receipt · {receipt.receipt_number}</div>
         </div>
         <div style="padding:28px;">
           <h2 style="margin:0 0 8px;color:#062056;font-size:20px;">Thank you for upgrading your sellGym plan</h2>
-          <p style="margin:0 0 20px;color:#475569;font-size:14px;">Your workspace is active with up to 5 connected inboxes and any paused campaigns have resumed automatically.</p>
+          <p style="margin:0 0 20px;color:#475569;font-size:14px;">Your workspace is active with up to 5 connected inboxes and any paused campaigns have resumed automatically. Your PDF receipt is attached.</p>
           <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:24px;">
             <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Receipt Number</td><td style="padding:8px 0;font-weight:700;text-align:right;border-bottom:1px solid #f1f5f9;">{receipt.receipt_number}</td></tr>
             <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Customer</td><td style="padding:8px 0;font-weight:600;text-align:right;border-bottom:1px solid #f1f5f9;">{user.email}</td></tr>
@@ -607,6 +907,10 @@ async def send_payment_receipt_email(
             <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Amount Paid</td><td style="padding:8px 0;font-weight:800;color:#062056;text-align:right;border-bottom:1px solid #f1f5f9;">{amount_str}</td></tr>
             <tr><td style="padding:8px 0;color:#64748b;">Transaction Ref</td><td style="padding:8px 0;font-family:monospace;font-size:12px;text-align:right;">{tx_ref}</td></tr>
           </table>
+          <div style="text-align:center;margin-bottom:20px;">
+            <a href="{verify_url}" style="display:inline-block;background:#84F500;color:#062056;font-weight:800;text-decoration:none;padding:11px 20px;border-radius:10px;font-size:13px;margin-right:8px;">Verify QR Receipt</a>
+            <a href="{pdf_download_url}" style="display:inline-block;background:#062056;color:#ffffff;font-weight:700;text-decoration:none;padding:11px 20px;border-radius:10px;font-size:13px;">Download PDF Receipt</a>
+          </div>
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px;text-align:center;">
             {qr_html}
             <div style="font-size:12px;color:#475569;margin-top:10px;">
@@ -623,7 +927,7 @@ async def send_payment_receipt_email(
         f"sellGym Official Receipt {receipt.receipt_number}\n"
         f"Customer: {user.email}\nPlan: {plan_name}\n"
         f"Period: {period_start} - {period_end}\nAmount Paid: {amount_str}\n"
-        f"Transaction Ref: {tx_ref}\nVerify online: {verify_url}\nSupport: {SUPPORT_EMAIL}\n"
+        f"Transaction Ref: {tx_ref}\nVerify online: {verify_url}\nDownload PDF: {pdf_download_url}\nSupport: {SUPPORT_EMAIL}\n"
     )
     return await asyncio.to_thread(
         _send_smtp_html_email_sync,
@@ -631,7 +935,7 @@ async def send_payment_receipt_email(
         subject=f"sellGym Payment Receipt {receipt.receipt_number} ({amount_str})",
         html_body=html,
         text_body=text_body,
-        inline_images=[("receipt_qr", qr_png, "png")] if qr_png else None,
+        inline_images=None,
         attachments=[(f"sellGym-Receipt-{receipt.receipt_number}.pdf", pdf_bytes, "application/pdf")],
     )
 

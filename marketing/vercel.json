@@ -3,6 +3,18 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/verify/receipt/:token",
+      "destination": "https://app.sellgym.in/verify/receipt/:token",
+      "permanent": false
+    },
+    {
+      "source": "/verify-receipt/:token",
+      "destination": "https://app.sellgym.in/verify/receipt/:token",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",

@@ -225,40 +225,60 @@ export default function Billing() {
       )}
 
       {lastReceipt && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-          <div className="flex items-start gap-3">
-            <div className="h-9 w-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <RiShieldCheckLine className="text-xl" />
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <RiShieldCheckLine className="text-xl" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-emerald-950">
+                  Payment Verified — Receipt #{lastReceipt.receipt_number}
+                </p>
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  {lastReceipt.plan_name || 'Pro Plan'} ({lastReceipt.amount_display || ''}) is now active. Your branded PDF receipt and QR code are ready.
+                </p>
+                {lastReceipt.transaction_ref && (
+                  <p className="text-[11px] font-mono text-emerald-900/80 mt-1">
+                    Ref: {lastReceipt.transaction_ref} · Paid {formatDateUtc(lastReceipt.payment_date)}
+                  </p>
+                )}
+              </div>
             </div>
-            <div>
-              <p className="text-sm font-bold text-emerald-950">
-                Payment Verified — Receipt #{lastReceipt.receipt_number}
-              </p>
-              <p className="text-xs text-emerald-800 mt-0.5">
-                Your plan is active and a branded PDF + QR receipt was sent to your email.
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {lastReceipt.verification_token && (
+                <Link
+                  to={`/verify/receipt/${lastReceipt.verification_token}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 no-underline hover:no-underline"
+                >
+                  <RiQrCodeLine />
+                  <span>Verify QR Receipt</span>
+                </Link>
+              )}
+              {lastReceipt.pdf_url && (
+                <a
+                  href={lastReceipt.pdf_url}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 no-underline hover:no-underline"
+                >
+                  <RiFilePdfLine />
+                  <span>Download PDF</span>
+                </a>
+              )}
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {lastReceipt.verification_token && (
-              <Link
-                to={`/verify-receipt/${lastReceipt.verification_token}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 no-underline hover:no-underline"
-              >
-                <RiQrCodeLine />
-                <span>Verify QR Receipt</span>
-              </Link>
-            )}
-            {lastReceipt.pdf_url && (
-              <a
-                href={lastReceipt.pdf_url}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 no-underline hover:no-underline"
-              >
-                <RiFilePdfLine />
-                <span>Download PDF</span>
-              </a>
-            )}
-          </div>
+          {lastReceipt.qr_data_uri && (
+            <div className="flex items-center justify-between gap-4 rounded-xl bg-white/90 border border-emerald-200 px-4 py-3">
+              <div className="text-xs text-emerald-950">
+                Scan this QR code anytime to verify receipt <span className="font-mono font-bold">{lastReceipt.receipt_number}</span> on{' '}
+                <span className="font-semibold">app.sellgym.in</span>.
+              </div>
+              <img
+                src={lastReceipt.qr_data_uri}
+                alt={`QR ${lastReceipt.receipt_number}`}
+                className="h-16 w-16 rounded-lg border border-emerald-200 shrink-0 bg-white"
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -434,67 +454,131 @@ export default function Billing() {
             No payments recorded yet. You start with a 30-day free trial for 1 inbox.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-3 font-semibold">Receipt #</th>
-                  <th className="px-6 py-3 font-semibold">Plan</th>
-                  <th className="px-6 py-3 font-semibold">Amount</th>
-                  <th className="px-6 py-3 font-semibold">Billing Period</th>
-                  <th className="px-6 py-3 font-semibold">Status</th>
-                  <th className="px-6 py-3 font-semibold text-right">Receipts</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {history.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/70">
-                    <td className="px-6 py-3.5 font-mono font-semibold text-[#062056]">
-                      {item.receipt_number || 'Pending'}
-                    </td>
-                    <td className="px-6 py-3.5 font-medium text-slate-800">{item.plan_name}</td>
-                    <td className="px-6 py-3.5 font-semibold text-slate-900">{item.amount_display}</td>
-                    <td className="px-6 py-3.5 text-slate-600">
-                      {item.billing_period_start
-                        ? `${formatDateUtc(item.billing_period_start)} – ${formatDateUtc(item.billing_period_end)}`
-                        : formatDateUtc(item.created_at)}
-                    </td>
-                    <td className="px-6 py-3.5">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase ${
-                          item.status === 'captured'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
+          <>
+            {/* Mobile card layout */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {history.map((item) => (
+                <div key={item.id} className="p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-[#062056]">{item.receipt_number || 'Pending'}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase ${
+                        item.status === 'captured'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : item.status === 'refunded'
+                            ? 'bg-amber-100 text-amber-800'
+                            : item.status === 'failed'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {item.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-700">
+                    <span className="font-semibold">{item.plan_name}</span>
+                    <span className="font-bold text-[#062056]">{item.amount_display}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {item.billing_period_start
+                      ? `${formatDateUtc(item.billing_period_start)} – ${formatDateUtc(item.billing_period_end)}`
+                      : formatDateUtc(item.created_at)}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {(item.verify_url || item.verification_token) && (
+                      <Link
+                        to={item.verify_url || `/verify/receipt/${item.verification_token}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056] hover:bg-slate-100 no-underline hover:no-underline"
                       >
-                        {item.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3.5 text-right space-x-2 whitespace-nowrap">
-                      {item.verification_token && (
-                        <Link
-                          to={`/verify-receipt/${item.verification_token}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056] hover:bg-slate-100 no-underline hover:no-underline"
-                        >
-                          <RiQrCodeLine />
-                          Verify
-                        </Link>
-                      )}
-                      {item.pdf_url && (
-                        <a
-                          href={item.pdf_url}
-                          className="inline-flex items-center gap-1 rounded-md bg-[#062056] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0B2F70] no-underline hover:no-underline"
-                        >
-                          <RiFilePdfLine />
-                          PDF
-                        </a>
-                      )}
-                    </td>
+                        <RiQrCodeLine />
+                        Verify QR
+                      </Link>
+                    )}
+                    {item.pdf_url && (
+                      <a
+                        href={item.pdf_url}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#062056] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0B2F70] no-underline hover:no-underline"
+                      >
+                        <RiFilePdfLine />
+                        Download PDF
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop table layout */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-6 py-3 font-semibold">Receipt #</th>
+                    <th className="px-6 py-3 font-semibold">Plan</th>
+                    <th className="px-6 py-3 font-semibold">Amount</th>
+                    <th className="px-6 py-3 font-semibold">Payment Ref</th>
+                    <th className="px-6 py-3 font-semibold">Billing Period</th>
+                    <th className="px-6 py-3 font-semibold">Status</th>
+                    <th className="px-6 py-3 font-semibold text-right">Receipts</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {history.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/70">
+                      <td className="px-6 py-3.5 font-mono font-semibold text-[#062056]">
+                        {item.receipt_number || 'Pending'}
+                      </td>
+                      <td className="px-6 py-3.5 font-medium text-slate-800">{item.plan_name}</td>
+                      <td className="px-6 py-3.5 font-semibold text-slate-900">{item.amount_display}</td>
+                      <td className="px-6 py-3.5 font-mono text-[11px] text-slate-500">
+                        {item.razorpay_payment_id || item.razorpay_order_id}
+                      </td>
+                      <td className="px-6 py-3.5 text-slate-600">
+                        {item.billing_period_start
+                          ? `${formatDateUtc(item.billing_period_start)} – ${formatDateUtc(item.billing_period_end)}`
+                          : formatDateUtc(item.created_at)}
+                      </td>
+                      <td className="px-6 py-3.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase ${
+                            item.status === 'captured'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : item.status === 'refunded'
+                                ? 'bg-amber-100 text-amber-800'
+                                : item.status === 'failed'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+                      <td className="px-6 py-3.5 text-right space-x-2 whitespace-nowrap">
+                        {(item.verify_url || item.verification_token) && (
+                          <Link
+                            to={item.verify_url || `/verify/receipt/${item.verification_token}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056] hover:bg-slate-100 no-underline hover:no-underline"
+                          >
+                            <RiQrCodeLine />
+                            Verify
+                          </Link>
+                        )}
+                        {item.pdf_url && (
+                          <a
+                            href={item.pdf_url}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#062056] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0B2F70] no-underline hover:no-underline"
+                          >
+                            <RiFilePdfLine />
+                            PDF
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

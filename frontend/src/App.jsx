@@ -83,6 +83,7 @@ function AppRoutes() {
         } />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/verify/receipt/:token" element={<VerifyReceipt />} />
         <Route path="/verify-receipt/:token" element={<VerifyReceipt />} />
         <Route path="/*" element={
           <ProtectedRoute>

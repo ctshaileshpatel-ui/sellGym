@@ -372,16 +372,11 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # Rate limiting – 200 req/min per IP by default on all routes
 # ---------------------------------------------------------------------------
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from app.rate_limit import limiter
 
-def _get_real_ip(request: Request) -> str:
-    """Rate-limit key: client IP via common proxy/CDN headers, else the socket."""
-    return client_ip_from_request(request) or "unknown"
-
-
-limiter = Limiter(key_func=_get_real_ip, default_limits=["200/minute"])
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 

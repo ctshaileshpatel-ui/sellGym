@@ -256,42 +256,70 @@ export default function AdminBilling() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider">
               <tr>
-                <th className="px-6 py-3 font-semibold">Date</th>
-                <th className="px-6 py-3 font-semibold">Customer</th>
-                <th className="px-6 py-3 font-semibold">Plan</th>
-                <th className="px-6 py-3 font-semibold">USD Amount</th>
-                <th className="px-6 py-3 font-semibold">Receipt #</th>
-                <th className="px-6 py-3 font-semibold">Status</th>
-                <th className="px-6 py-3 font-semibold text-right">Actions</th>
+                <th className="px-5 py-3 font-semibold">Receipt #</th>
+                <th className="px-5 py-3 font-semibold">Customer</th>
+                <th className="px-5 py-3 font-semibold">Plan</th>
+                <th className="px-5 py-3 font-semibold">Amount</th>
+                <th className="px-5 py-3 font-semibold">Razorpay Payment ID</th>
+                <th className="px-5 py-3 font-semibold">Payment</th>
+                <th className="px-5 py-3 font-semibold">Verification</th>
+                <th className="px-5 py-3 font-semibold">Receipt Date</th>
+                <th className="px-5 py-3 font-semibold text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {ledger.map((item) => (
                 <tr key={item.id} className="hover:bg-slate-50/70">
-                  <td className="px-6 py-3.5 text-slate-600">{formatDate(item.created_at)}</td>
-                  <td className="px-6 py-3.5 font-medium text-slate-900">{item.user_email}</td>
-                  <td className="px-6 py-3.5 text-slate-700">{item.plan_name}</td>
-                  <td className="px-6 py-3.5 font-bold text-[#062056]">{item.amount_display}</td>
-                  <td className="px-6 py-3.5 font-mono text-slate-700">{item.receipt_number || '—'}</td>
-                  <td className="px-6 py-3.5">
+                  <td className="px-5 py-3.5 font-mono font-semibold text-[#062056]">
+                    {item.receipt_number || '—'}
+                  </td>
+                  <td className="px-5 py-3.5 font-medium text-slate-900">{item.user_email}</td>
+                  <td className="px-5 py-3.5 text-slate-700">{item.plan_name}</td>
+                  <td className="px-5 py-3.5 font-bold text-[#062056]">
+                    {item.amount_display}
+                  </td>
+                  <td className="px-5 py-3.5 font-mono text-[11px] text-slate-600">
+                    {item.razorpay_payment_id || item.razorpay_order_id}
+                  </td>
+                  <td className="px-5 py-3.5">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase ${
                         item.status === 'captured'
                           ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-slate-100 text-slate-600'
+                          : item.status === 'refunded'
+                            ? 'bg-amber-100 text-amber-800'
+                            : item.status === 'failed'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-slate-100 text-slate-600'
                       }`}
                     >
                       {item.status}
                     </span>
                   </td>
-                  <td className="px-6 py-3.5 text-right space-x-2 whitespace-nowrap">
-                    {item.verification_token && (
+                  <td className="px-5 py-3.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                        item.verification_status === 'VALID'
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : item.verification_status === 'REFUNDED'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                            : 'bg-slate-50 text-slate-500 border border-slate-200'
+                      }`}
+                    >
+                      {item.verification_status || (item.receipt_number ? 'VALID' : 'UNVERIFIED')}
+                    </span>
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-600 whitespace-nowrap">
+                    {formatDate(item.receipt_created_at || item.created_at)}
+                  </td>
+                  <td className="px-5 py-3.5 text-right space-x-2 whitespace-nowrap">
+                    {(item.verify_url || item.verification_token) && (
                       <Link
-                        to={`/verify-receipt/${item.verification_token}`}
+                        to={item.verify_url || `/verify/receipt/${item.verification_token}`}
                         className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#062056] hover:bg-slate-100 no-underline hover:no-underline"
                       >
                         <RiQrCodeLine />
-                        QR
+                        View
                       </Link>
                     )}
                     {item.pdf_url && (
@@ -308,7 +336,7 @@ export default function AdminBilling() {
               ))}
               {!loading && ledger.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-8 text-center text-slate-500">
+                  <td colSpan={9} className="px-6 py-8 text-center text-slate-500">
                     No payment records yet.
                   </td>
                 </tr>

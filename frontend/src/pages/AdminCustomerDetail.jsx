@@ -327,7 +327,7 @@ export default function AdminCustomerDetail() {
       )}
 
       {tab === 'payments' && (
-        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
@@ -336,22 +336,43 @@ export default function AdminCustomerDetail() {
                 <th className="px-4 py-3">Amount</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Receipt #</th>
+                <th className="px-4 py-3">Verification</th>
                 <th className="px-4 py-3">Razorpay Payment ID</th>
+                <th className="px-4 py-3 text-right">Receipts</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {payments.map((p) => (
                 <tr key={p.id}>
-                  <td className="px-4 py-3 text-slate-600">{fmt(p.created_at)}</td>
+                  <td className="px-4 py-3 text-slate-600">{fmt(p.receipt_created_at || p.created_at)}</td>
                   <td className="px-4 py-3 font-semibold">{p.plan_name}</td>
                   <td className="px-4 py-3 font-bold text-[#062056]">{p.amount_display}</td>
                   <td className="px-4 py-3 capitalize">{p.status}</td>
                   <td className="px-4 py-3 font-mono">{p.receipt_number || '—'}</td>
+                  <td className="px-4 py-3 font-bold text-[11px]">{p.verification_status || '—'}</td>
                   <td className="px-4 py-3 font-mono text-slate-500">{p.razorpay_payment_id || p.razorpay_order_id}</td>
+                  <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                    {(p.verify_url || p.verification_token) && (
+                      <Link
+                        to={p.verify_url || `/verify/receipt/${p.verification_token}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-[#062056] hover:bg-slate-100 no-underline"
+                      >
+                        View
+                      </Link>
+                    )}
+                    {p.pdf_url && (
+                      <a
+                        href={p.pdf_url}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#062056] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#0B2F70] no-underline"
+                      >
+                        PDF
+                      </a>
+                    )}
+                  </td>
                 </tr>
               ))}
               {payments.length === 0 && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">No payments recorded.</td></tr>
+                <tr><td colSpan={8} className="px-4 py-6 text-center text-slate-400">No payments recorded.</td></tr>
               )}
             </tbody>
           </table>
