@@ -480,7 +480,15 @@ async def test_full_13_step_gmail_lifecycle_e2e(session, monkeypatch):
     await session.flush()
 
     # Campaign with Step 1 and Step 2 follow-up + stop_on_reply=True
-    camp = Campaign(owner_id=owner.id, name="E2E Outreach", stop_on_reply=True, paused=False)
+    camp = Campaign(
+        owner_id=owner.id,
+        name="E2E Outreach",
+        stop_on_reply=True,
+        paused=False,
+        sending_hours_start="00:00",
+        sending_hours_end="23:59",
+        sending_days=[0, 1, 2, 3, 4, 5, 6],
+    )
     session.add(camp)
     await session.flush()
     seq1 = Sequence(campaign_id=camp.id, position=0, subject="Quick question", body="Hi {{name}}, step 1", wait_days_after_previous=0, is_html=False)
