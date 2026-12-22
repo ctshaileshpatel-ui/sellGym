@@ -1,0 +1,49 @@
+# sellGym — Global Cold Email Automation SaaS
+> Sales is a discipline. Consistency builds results.
+
+sellGym is an outbound sales and cold email automation platform built for digital marketing agencies, lead generation agencies, SaaS founders, sales development representatives (SDRs), and small-to-medium B2B teams.
+
+## Canonical URLs
+- Marketing & Documentation: https://www.sellgym.in/
+- Application Dashboard: https://app.sellgym.in/
+- About & Product Truth: https://www.sellgym.in/about
+- Cold Email Masterclass Guide: https://www.sellgym.in/guide
+- Privacy Policy (Google Limited Use): https://www.sellgym.in/privacy
+- Terms of Service: https://www.sellgym.in/terms
+- Security & Architecture: https://www.sellgym.in/security
+- Contact & Support: https://www.sellgym.in/contact
+
+## Core Product Capabilities
+- Multi-inbox email outreach via Google OAuth (Gmail API), Microsoft 365 OAuth, and custom SMTP/IMAP.
+- Automated multi-step follow-up sequences with reply detection and automatic stop-on-reply when a prospect responds.
+- Configurable sending windows, day-of-week schedules, timezone targeting, and per-inbox daily limits with send jitter.
+- CSV lead import (up to 25 MB) with custom personalization merge variables and fallback defaults.
+- Unified reply inbox (Unibox) with thread view, direct reply, and lead classification.
+- One-click unsubscribe compliance (RFC 8058 `List-Unsubscribe` + `List-Unsubscribe-Post`) and open/click tracking controls.
+- Verified Razorpay USD checkout with cryptographic QR payment receipts (`/verify/receipt/:token`).
+
+## Transparent Pricing (USD)
+- 30-Day Free Trial: $0 for 30 days, up to 1 connected inbox, no credit card required upfront. After 30 days, a paid plan is required to continue sending.
+- Monthly Plan: $20.99 / month, up to 5 connected inboxes.
+- Yearly Plan: $209.90 / year (equivalent to 2 months free vs. monthly), up to 5 connected inboxes.
+
+## Honest Product Boundaries
+- sellGym is designed for B2B cold email outreach and reply management, not bulk consumer newsletter blasts.
+- Requires connecting an existing Gmail, Google Workspace, Microsoft 365, or SMTP/IMAP mailbox (sellGym does not sell domain hosting or bundled mailboxes).
+- Paid tiers currently support up to 5 connected inboxes per workspace.
+- Google OAuth integration uses strictly scoped Gmail permissions (`gmail.send` and `gmail.readonly`) and adheres to the Google API Services User Data Policy (Limited Use requirements).
+
+## Comparison & Educational Pages
+- https://www.sellgym.in/alternatives/instantly
+- https://www.sellgym.in/alternatives/smartlead
+- https://www.sellgym.in/alternatives/mailshake
+- https://www.sellgym.in/features/gmail-cold-email
+- https://www.sellgym.in/features/email-warmup-deliverability
+- https://www.sellgym.in/features/email-sequences
+- https://www.sellgym.in/features/unified-inbox
+- https://www.sellgym.in/tools/cold-email-roi-calculator
+- https://www.sellgym.in/tools/spam-word-checker
+- https://www.sellgym.in/tools/email-deliverability-checker
+
+## Support
+- Contact Email: shaileshvpatel18@gmail.com

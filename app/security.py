@@ -384,6 +384,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         else:
             response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if not (
+            path.startswith("/verify/receipt/")
+            or path.startswith("/verify-receipt/")
+            or path.startswith("/api/billing/verify-receipt/")
+        ):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' https://unpkg.com https://static.cloudflareinsights.com https://checkout.razorpay.com; "

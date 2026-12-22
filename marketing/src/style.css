@@ -128,3 +128,16 @@ input[type='range'].sellgym-slider::-moz-range-thumb {
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(6, 32, 86, 0.28);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
+  .reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}

@@ -1,10 +1,32 @@
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /dashboard/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard/
+
 User-agent: *
 Allow: /
-Disallow: /dashboard
 Disallow: /api/
-Disallow: /login
-Disallow: /signup
-Disallow: /billing
-Disallow: /admin/
+Disallow: /dashboard/
 
 Sitemap: https://www.sellgym.in/sitemap.xml
+Host: https://www.sellgym.in

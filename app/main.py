@@ -42,7 +42,7 @@ class _HealthzAccessFilter(logging.Filter):
 
 
 logging.getLogger("uvicorn.access").addFilter(_HealthzAccessFilter())
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -453,6 +453,19 @@ async def healthz():
         status_code=200,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+@limiter.exempt
+async def app_robots_txt():
+    """Disallow search engine indexing of the authenticated SaaS application."""
+    body = (
+        "User-agent: *\n"
+        "Disallow: /\n"
+        "Allow: /verify/receipt/\n"
+        "Allow: /verify-receipt/\n"
+    )
+    return PlainTextResponse(content=body, status_code=200)
 
 
 @app.get("/healthz/deep")

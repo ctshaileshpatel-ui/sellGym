@@ -54,27 +54,36 @@
       "@graph": [
         {
           "@type": "Organization",
+          "@id": "https://www.sellgym.in/#organization",
           "name": "sellGym",
           "url": "https://www.sellgym.in/",
+          "logo": "https://www.sellgym.in/favicon.svg",
+          "email": "shaileshvpatel18@gmail.com",
           "slogan": "Sales, on autopilot.",
           "description": "Automated B2B cold email outreach, personalized follow-up sequencing, and deliverability management platform."
         },
         {
           "@type": "SoftwareApplication",
           "name": "sellGym",
+          "url": "https://www.sellgym.in/",
           "applicationCategory": "BusinessApplication",
           "operatingSystem": "Web",
+          "provider": {
+            "@id": "https://www.sellgym.in/#organization"
+          },
           "description": "Cold email automation platform with personalized merge tags, automatic follow-ups that stop on reply, smart send jitter, and real-time analytics.",
+          "featureList": [
+            "Gmail OAuth, Microsoft 365 OAuth, and SMTP/IMAP inbox connections",
+            "Multi-step cold email sequences with automatic stop-on-reply",
+            "Human-like send jitter and configurable timezone sending windows",
+            "CSV lead import up to 25 MB with custom merge variables",
+            "Unified reply inbox (Unibox) and RFC 8058 one-click unsubscribe"
+          ],
           "offers": {
             "@type": "AggregateOffer",
             "lowPrice": "0",
             "highPrice": "209.90",
             "priceCurrency": "USD"
-          },
-          "aggregateRating": {
-            "@type": "AggregateRating",
-            "ratingValue": "4.9",
-            "ratingCount": "142"
           }
         },
         {
@@ -296,6 +305,13 @@
 
         <!-- Right Glassmorphic Live Bento Preview Column -->
         <div class="lg:col-span-6 min-w-0 relative">
+          <!-- Subtle Gym Discipline Sticker (desktop corner accent, non-interactive) -->
+          <div class="hidden lg:flex items-center gap-1.5 rounded-full bg-[#062056] text-white px-3 py-1.5 text-[11px] font-bold shadow-lg border border-white/15 pointer-events-none select-none absolute -top-3 -right-2 z-20 animate-float-slow" aria-hidden="true">
+            <svg class="w-4 h-4 text-[#84F500]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.5 7v10M17.5 7v10M3 9v6M21 9v6M6.5 12h11" />
+            </svg>
+            <span>Daily Reps</span>
+          </div>
           <div class="glass-panel rounded-3xl p-5 sm:p-6 shadow-navy relative z-10">
             <!-- Window Header -->
             <div class="flex items-center justify-between pb-4 border-b border-slate-200/80">
@@ -548,7 +564,13 @@
     <section id="features" class="py-20 bg-white border-y border-slate-200/80">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="text-center max-w-2xl mx-auto mb-14 reveal">
-          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Built for Growth Teams</span>
+          <span class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">
+            <svg class="w-3.5 h-3.5 text-[#69C700]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            Built for Growth Teams
+          </span>
           <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
             Everything You Need to Scale Cold Outreach
           </h2>
@@ -705,11 +727,17 @@
     <section id="tour" class="py-20 bg-white border-t border-slate-200/80">
       <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="text-center max-w-2xl mx-auto mb-10 reveal">
-          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Step-by-Step Visual Walkthrough</span>
+          <span class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">
+            <svg class="w-3.5 h-3.5 text-[#69C700]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="13" r="8" />
+              <path d="M12 9v4l2.5 1.5M9 2h6" />
+            </svg>
+            Step-by-Step Visual Walkthrough
+          </span>
           <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
             Launch Your Outbound Engine in 4 Guided Screens
           </h2>
-          <p class="text-sm text-slate-600 mt-2">Click each step below to preview the exact screen workflow inside sellGym before you log in.</p>
+          <p class="text-sm text-slate-600 mt-2">Click each step below to preview the exact screen workflow inside sellGym before you log in. Sales is a discipline—consistency builds results.</p>
         </div>
 
         <div class="glass-panel rounded-3xl p-6 sm:p-8 shadow-navy border border-slate-200 reveal">
@@ -1076,7 +1104,12 @@
         <div class="text-2xl font-extrabold text-white tracking-tight">
           sell<span class="text-[#84F500]">G</span>ym
         </div>
-        <p class="text-xs font-semibold text-[#84F500]">Sales, on autopilot.</p>
+        <p class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#84F500]">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M6.5 7v10M17.5 7v10M3 9v6M21 9v6M6.5 12h11" />
+          </svg>
+          Sales, on autopilot. · Consistency builds results.
+        </p>
         <p class="text-xs text-slate-400 leading-relaxed">
           Automated B2B cold email sequences, smart deliverability pacing, and live Unibox analytics.
         </p>
@@ -1100,6 +1133,7 @@
           <li><a href="/alternatives/instantly" class="hover:text-[#84F500] transition-colors">Instantly.ai Alternative</a></li>
           <li><a href="/alternatives/lemlist" class="hover:text-[#84F500] transition-colors">Lemlist Alternative</a></li>
           <li><a href="/alternatives/smartlead" class="hover:text-[#84F500] transition-colors">Smartlead Alternative</a></li>
+          <li><a href="/alternatives/mailshake" class="hover:text-[#84F500] transition-colors">Mailshake Alternative</a></li>
         </ul>
       </div>
 
@@ -1126,6 +1160,7 @@
       <div>
         <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Legal &amp; Trust</h4>
         <ul class="space-y-2 text-xs sm:text-sm">
+          <li><a href="/about" class="hover:text-[#84F500] transition-colors">About sellGym</a></li>
           <li><a href="/privacy" class="hover:text-[#84F500] transition-colors">Privacy Policy</a></li>
           <li><a href="/terms" class="hover:text-[#84F500] transition-colors">Terms of Service</a></li>
           <li><a href="/acceptable-use" class="hover:text-[#84F500] transition-colors">Acceptable Use</a></li>

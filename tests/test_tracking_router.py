@@ -532,3 +532,27 @@ async def test_tracking_probe_returns_ok():
     result = await tracking_probe()
 
     assert result == {"ok": True}
+
+
+def test_unsubscribe_supports_post_rfc8058_and_app_robots_txt():
+    from app.routers.tracking import router as tracking_router
+    from app.main import app as fastapi_app
+    from fastapi.testclient import TestClient
+
+    unsub_methods = set()
+    for r in tracking_router.routes:
+        if getattr(r, "path", None) == "/u/{token}":
+            unsub_methods.update(getattr(r, "methods", set()))
+    assert "GET" in unsub_methods
+    assert "POST" in unsub_methods
+
+    client = TestClient(fastapi_app)
+    resp = client.get("/robots.txt")
+    assert resp.status_code == 200
+    assert "Disallow: /" in resp.text
+    assert "Allow: /verify/receipt/" in resp.text
+    assert resp.headers.get("X-Robots-Tag") == "noindex, nofollow"
+
+    receipt_resp = client.get("/verify/receipt/sample-token")
+    assert "X-Robots-Tag" not in receipt_resp.headers
+
