@@ -2,8 +2,13 @@ name = "sellgym-inbound-reply"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
+# Wrangler v4.113.0+ manages the Email Routing address rule automatically.
+# With Cloudflare Subaddressing enabled on sellgym.in / reply.sellgym.in,
+# dynamic addresses r+<TOKEN>@reply.sellgym.in match base rule r@reply.sellgym.in.
+addresses = ["r@reply.sellgym.in"]
+
 [vars]
 SELLGYM_INBOUND_URL = "https://app.sellgym.in/api/inbound/reply"
 
-# Set secret via:
-# npx wrangler secret put SELLGYM_INBOUND_SECRET
+# Set encrypted secret via:
+# npx wrangler@latest secret put SELLGYM_INBOUND_SECRET

@@ -1,8 +1,9 @@
 /**
  * Cloudflare Email Routing Worker -> SellGym Inbound Reply Webhook
  *
- * Deploy via Wrangler under zone `sellgym.in` with Email Routing catch-all
- * or address prefix rule for `@reply.sellgym.in` pointing to this Worker.
+ * Deploy via Wrangler under zone `sellgym.in` with Email Routing base rule
+ * `r@reply.sellgym.in` (and Subaddressing enabled so `r+TOKEN@reply.sellgym.in`
+ * matches cleanly) pointing to this Worker (`sellgym-inbound-reply`).
  *
  * Required Cloudflare Worker Secrets / Vars:
  *   SELLGYM_INBOUND_URL    - e.g. "https://app.sellgym.in/api/inbound/reply"

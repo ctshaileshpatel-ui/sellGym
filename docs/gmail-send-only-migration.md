@@ -51,8 +51,9 @@ All webhook logic is isolated behind `InboundEmailAdapter` (`app/inbound_provide
      npx wrangler secret put SELLGYM_INBOUND_SECRET
      npx wrangler deploy
      ```
-3. **Create Catch-All Email Routing Rule for `@reply.sellgym.in`:**
-   - Route catch-all (or `r+*@reply.sellgym.in` via catch-all check) on `reply.sellgym.in` -> **Send to Worker: `sellgym-inbound-reply`**.
+3. **Create Base Custom Address Rule `r@reply.sellgym.in` + Enable Subaddressing:**
+   - Ensure **Subaddressing** (`user+tag` matching) is **enabled** under Cloudflare Email Routing Settings (subdomain catch-all rules are unsupported on Cloudflare, whereas subaddressing routes `r+<TOKEN>@reply.sellgym.in` to base rule `r@reply.sellgym.in` while preserving full `message.to` for the Worker).
+   - Create custom address rule: `r@reply.sellgym.in` -> **Send to Worker: `sellgym-inbound-reply`** (automatically managed by top-level `addresses = ["r@reply.sellgym.in"]` in Wrangler v4.113.0+).
 
 ---
 
