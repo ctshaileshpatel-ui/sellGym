@@ -276,11 +276,11 @@ export default function Notifications() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="shrink-0 px-6 lg:px-8 pt-6 lg:pt-8 pb-0 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-transparent">
-        <div className="flex items-center justify-between">
+      <header className="shrink-0 px-4 sm:px-6 lg:px-8 pt-6 pb-0 border-b border-slate-200/80 dark:border-gray-700 bg-white/80 backdrop-blur-sm dark:bg-transparent">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold">Notifications</h1>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#062056] dark:text-slate-100">Notifications</h1>
+            <p className="text-sm text-slate-500 dark:text-gray-400 mt-0.5">
               Stay updated on campaign activity, lead replies, and system events.
             </p>
           </div>
@@ -302,10 +302,10 @@ export default function Notifications() {
               type="button"
               onClick={() => { setSearchQuery(''); setFilterCategory(null); setActiveTab(t.id); }}
               className={
-                'px-3 py-2 text-sm font-medium leading-none transition-colors border-b-2 -mb-px ' +
+                'px-3.5 py-2.5 text-sm font-semibold leading-none transition-colors border-b-2 -mb-px ' +
                 (activeTab === t.id
-                  ? 'border-teal-500 text-teal-600 dark:text-teal-400'
-                  : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600')
+                  ? 'border-[#84F500] text-[#062056] dark:text-lime-300'
+                  : 'border-transparent text-slate-500 dark:text-gray-400 hover:text-[#062056] dark:hover:text-gray-200 hover:border-slate-300 dark:hover:border-gray-600')
               }
             >
               {t.label}
@@ -314,7 +314,7 @@ export default function Notifications() {
         </nav>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-8">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20">
         {activeTab !== 'preferences' && (
           <>
             {/* Search and filter bar */}
@@ -322,11 +322,13 @@ export default function Notifications() {
               <div className="relative">
                 <RiSearchLine className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                 <input
+                  id="notifications-search"
+                  name="notificationsSearch"
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder="Search notifications..."
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none placeholder:text-gray-400 dark:placeholder:text-gray-500"
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-[#0B2F70]/20 focus:border-[#0B2F70] outline-none placeholder:text-slate-400 dark:placeholder:text-gray-500"
                 />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -335,9 +337,9 @@ export default function Notifications() {
                     key={cat.key ?? 'all'}
                     type="button"
                     onClick={() => setFilterCategory(cat.key)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-full border transition-colors ${
+                    className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${
                       filterCategory === cat.key
-                        ? 'bg-teal-500 text-white border-teal-500'
+                        ? 'bg-[#062056] text-white border-[#062056]'
                         : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 border-gray-300 dark:border-gray-600 hover:border-teal-300 dark:hover:border-teal-500'
                     }`}
                   >

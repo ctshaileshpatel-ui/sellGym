@@ -4,21 +4,23 @@ import { cn } from '../../utils/cn';
 
 const buttonVariants = cva(
   // ensure anchor buttons don't show text decoration (underline) on hover or by default
-  'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none ring-offset-background no-underline hover:no-underline',
+  'inline-flex items-center justify-center rounded-xl text-sm font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B2F70] focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none active:scale-[0.99] no-underline hover:no-underline',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-white hover:bg-primary/90',
-        destructive: 'bg-red-500 text-white hover:bg-red-600',
-        outline: 'border border-primary text-primary hover:bg-primary/10',
-        secondary: 'bg-gray-100 text-gray-800 hover:bg-gray-200',
-        ghost: 'bg-transparent hover:bg-primary/10 text-primary',
-        link: 'underline-offset-4 hover:underline text-primary',
+        default: 'bg-[#062056] text-white shadow-sm hover:bg-[#0B2F70] hover:shadow',
+        lime: 'bg-[#84F500] text-[#062056] font-bold shadow-sm hover:bg-[#95FF1A]',
+        destructive: 'bg-rose-600 text-white shadow-sm hover:bg-rose-700',
+        danger: 'border border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-600 hover:text-white hover:border-rose-600',
+        outline: 'border border-slate-200 bg-white text-[#062056] shadow-sm hover:bg-slate-50 hover:border-slate-300',
+        secondary: 'bg-slate-100 text-slate-700 hover:bg-slate-200/80',
+        ghost: 'bg-transparent hover:bg-slate-100 text-[#062056]',
+        link: 'underline-offset-4 hover:underline text-[#0B2F70]',
       },
       size: {
         default: 'h-10 px-4',
-        sm: 'h-8 px-3',
-        lg: 'h-11 px-8',
+        sm: 'h-8 px-3 text-xs rounded-lg',
+        lg: 'h-11 px-6',
       },
     },
     defaultVariants: {

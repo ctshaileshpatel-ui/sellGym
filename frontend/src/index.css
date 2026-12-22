@@ -80,16 +80,42 @@ a { @apply text-primary hover:underline; }
 .stagger-4 { animation-delay: 190ms; }
 
 .glass-card {
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(226, 232, 240, 0.85);
+  border: 1px solid rgba(226, 232, 240, 0.9);
 }
 
 .glass-header {
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.84);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+}
+
+.sellgym-app-canvas {
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(132, 245, 0, 0.08) 0%, transparent 42%),
+    radial-gradient(circle at 92% 4%, rgba(11, 47, 112, 0.06) 0%, transparent 44%);
+}
+
+/* Slim light scrollbar inside dark navy sidebar */
+.custom-dark-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+.custom-dark-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.custom-dark-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-dark-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 99px;
+}
+.custom-dark-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(132, 245, 0, 0.55);
 }
 
 .hover-lift {
@@ -112,10 +138,24 @@ select:focus-visible, textarea:focus-visible {
   @apply ring-primary border-primary;
 }
 
-/* make table cells easier to scan */
+/* Clean borderless table rows matching commercial SaaS clarity */
 table { @apply w-full border-collapse; }
-table th, table td { @apply px-2 py-1 border border-gray-200 text-left; }
-table tr:nth-child(even){ @apply bg-gray-50; }
+table th, table td { @apply px-3 py-2.5 text-left border-b border-slate-100; }
+table th { @apply border-slate-200/80; }
+table tbody tr:last-child td { @apply border-b-0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-in,
+  .chart-reveal-up,
+  .animate-ping,
+  .animate-spin {
+    animation: none !important;
+  }
+  .hover-lift:hover {
+    transform: none !important;
+  }
+}
 
 /* prevent page-level horizontal scroll; tables scroll inside their container */
 html, body { overflow-x: hidden; }
@@ -130,38 +170,38 @@ html, body { overflow-x: hidden; }
 tr.dragging { opacity: 0.35; }
 tr.drag-over td { border-top: 2px solid rgba(34, 211, 238, 0.8); }
 
-/* schedule styles copied from legacy CSS */
-.stats-row { @apply flex flex-wrap gap-6 mb-4; }
-.stat-card { @apply bg-white border border-gray-300 rounded p-3 min-w-[140px]; }
-.stat-card .num { @apply text-xl font-bold text-primary; }
-.stat-card .lbl { @apply text-xs text-gray-500; }
+/* schedule styles aligned to sellGym design tokens */
+.stats-row { @apply flex flex-wrap gap-4 mb-4; }
+.stat-card { @apply bg-white/90 border border-slate-200/90 rounded-2xl shadow-sm px-4 py-3 min-w-[140px]; }
+.stat-card .num { @apply text-2xl font-extrabold text-[#062056] tabular-nums; }
+.stat-card .lbl { @apply text-xs font-semibold text-slate-500 mt-0.5; }
 .cal-toolbar { @apply flex flex-wrap items-center gap-3 mb-4; }
-.section-hdr { @apply cursor-pointer select-none text-gray-500 text-sm font-semibold flex items-center gap-1; }
-.section-hdr:hover { @apply text-gray-900; }
+.section-hdr { @apply cursor-pointer select-none text-[#062056] text-sm font-bold flex items-center gap-1.5; }
+.section-hdr:hover { @apply text-[#0B2F70]; }
 .section-hdr .arrow { @apply transition-transform duration-150 inline-block; }
 .section-hdr .arrow.open { @apply rotate-90; }
-.date-hdr { @apply text-primary font-semibold text-sm py-1 border-b border-gray-300 mt-3; }
-.email-row { @apply py-2 border-b border-gray-300 flex items-center gap-4 text-sm cursor-pointer transition-colors; }
-.email-row.header { @apply cursor-default font-semibold bg-gray-100; }
-.email-row.header:hover { @apply bg-gray-100; }
-.email-row:hover { @apply bg-slate-100; }
-.email-row.expanded { @apply bg-blue-50; }
-.email-row .time-col { @apply w-14 text-gray-500 font-mono; }
-.email-row .status-col { @apply w-20; }
-.email-row .lead-col { @apply w-44 overflow-hidden truncate font-mono text-xs; }
-.email-row .subj-col { @apply flex-1 overflow-hidden truncate; }
-.email-row .camp-col { @apply w-36 text-gray-500 overflow-hidden truncate; }
-.email-row .inbox-col { @apply w-40 text-gray-500 overflow-hidden truncate font-mono text-xs; }
-.badge-status { @apply inline-block px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wide; }
-.badge-status.sent { @apply bg-green-100 text-green-600; }
+.date-hdr { @apply text-[#062056] font-bold text-xs uppercase tracking-wider py-2 border-b border-slate-200 mt-4; }
+.email-row { @apply py-2.5 px-2 border-b border-slate-100 flex items-center gap-4 text-sm cursor-pointer transition-colors min-w-[680px]; }
+.email-row.header { @apply cursor-default text-xs font-semibold uppercase tracking-wider text-slate-500 bg-slate-50/90 rounded-t-xl; }
+.email-row.header:hover { @apply bg-slate-50/90; }
+.email-row:hover { @apply bg-slate-50; }
+.email-row.expanded { @apply bg-lime-50/60; }
+.email-row .time-col { @apply w-14 text-slate-500 font-mono text-xs; }
+.email-row .status-col { @apply w-24; }
+.email-row .lead-col { @apply w-60 overflow-hidden truncate font-mono text-xs flex items-center gap-1.5; }
+.email-row .subj-col { @apply flex-1 overflow-hidden truncate font-medium text-slate-800; }
+.email-row .camp-col { @apply w-36 text-slate-500 overflow-hidden truncate text-xs; }
+.email-row .inbox-col { @apply w-40 text-slate-500 overflow-hidden truncate font-mono text-xs; }
+.badge-status { @apply inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide; }
+.badge-status.sent { @apply bg-emerald-100 text-emerald-700; }
 
 /* lead status badges in schedule rows */
-.badge.active { @apply bg-green-100 text-green-600; }
-.badge.unsubscribed { @apply bg-gray-200 text-gray-500; }
-.badge.bounced { @apply bg-red-100 text-red-600; }
-.badge.replied { @apply bg-teal-100 text-teal-600; }
-.badge-status.scheduled { @apply bg-teal-100 text-teal-600; }
-.badge-status.failed { @apply bg-red-100 text-red-600; }
+.badge.active { @apply bg-lime-100 text-[#062056]; }
+.badge.unsubscribed { @apply bg-slate-200 text-slate-600; }
+.badge.bounced { @apply bg-rose-100 text-rose-700; }
+.badge.replied { @apply bg-emerald-100 text-emerald-700; }
+.badge-status.scheduled { @apply bg-sky-100 text-[#0B2F70]; }
+.badge-status.failed { @apply bg-rose-100 text-rose-700; }
 .detail-panel { @apply hidden bg-gray-900 border border-gray-300 rounded mt-1 p-4 text-xs leading-relaxed; }
 .detail-panel.open { @apply block; }
 .detail-panel .dp-grid { @apply grid grid-cols-2 gap-x-8 gap-y-1; }

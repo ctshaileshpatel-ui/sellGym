@@ -500,51 +500,57 @@ export default function Unibox() {
   const { count: unreadCount } = useUniboxNotifications();
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-8">
-      <div className="flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-semibold">Unibox</h1>
-          {unreadCount > 0 && (
-            <span className="inline-flex items-center justify-center h-6 min-w-6 px-1.5 rounded-full bg-red-500 text-white text-xs font-bold">
-              {unreadCount > 99 ? '99+' : unreadCount}
-            </span>
-          )}
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-4 sm:px-6 lg:px-8 pt-6 pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#062056]">Unibox</h1>
+            {unreadCount > 0 && (
+              <span className="inline-flex items-center justify-center h-6 min-w-6 px-2 rounded-full bg-rose-500 text-white text-xs font-bold">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-slate-500 mt-0.5">Unified prospect inbox, reply threads, and auto-stop controls.</p>
         </div>
-          <span className="text-sm text-gray-500">Email inbox and replies</span>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 flex-1 min-h-0">
-        <Card className="xl:col-span-1 flex flex-col min-h-0 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-3">
-            <h2 className="font-semibold">Conversations</h2>
+        <Card variant="elevated" className="xl:col-span-1 flex flex-col min-h-0 overflow-hidden p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3 mb-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-gray-500">{total} total</span>
+              <h2 className="font-bold text-[#062056]">Conversations</h2>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                {total} total
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
               {/* Leads-only filter toggle */}
               <button
                 type="button"
                 onClick={() => setLeadsOnly(v => !v)}
                 title={leadsOnly ? 'Showing lead conversations only — click to show all' : 'Show lead conversations only'}
-                className={`flex items-center gap-1 text-xs rounded-full px-2.5 py-1 border transition-colors ${
+                className={`flex items-center gap-1 text-xs font-semibold rounded-full px-2.5 py-1 border transition-colors whitespace-nowrap ${
                   leadsOnly
-                    ? 'bg-teal-600 text-white border-teal-600 hover:bg-teal-700'
-                    : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'
+                    ? 'bg-[#062056] text-white border-[#062056] hover:bg-[#0B2F70]'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}
               >
                 <span>{leadsOnly ? 'Leads' : 'All'}</span>
               </button>
               {/* Lead status filter */}
+              <label htmlFor="unibox-lead-status-filter" className="sr-only">Filter conversations by lead status</label>
               <select
+                id="unibox-lead-status-filter"
+                name="leadStatusFilter"
                 value={leadStatusFilter}
                 onChange={e => setLeadStatusFilter(e.target.value)}
-                className="text-xs border rounded-full px-2 py-1 bg-white text-gray-600 focus:outline-none focus:ring-1 focus:ring-teal-300"
+                className="text-xs border border-slate-200 rounded-full px-2.5 py-1 bg-white text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/20"
               >
                 {LEAD_STATUSES.map(s => (
                   <option key={s.value} value={s.value}>{s.label}</option>
                 ))}
               </select>
-              {/* <Button variant="outline" size="sm" onClick={triggerSync} disabled={syncing}>
-                {syncing ? 'Syncing...' : 'Sync now'}
-              </Button> */}
             </div>
           </div>
 
@@ -572,12 +578,12 @@ export default function Unibox() {
                 <Link
                   key={`${item.inbox_id}-${item.thread_id}`}
                   to={toUrl}
-                  className={`w-full block text-left p-3 rounded border no-underline hover:no-underline ${
+                  className={`w-full block text-left p-3 rounded-xl border transition-colors no-underline hover:no-underline ${
                     isActive
-                      ? 'border-teal-400 bg-teal-50'
+                      ? 'border-[#062056] bg-lime-50/70'
                       : isUnread
-                      ? 'border-red-300 bg-red-50 hover:bg-red-100/60'
-                      : 'border-gray-200 hover:bg-teal-50/30'
+                      ? 'border-rose-300 bg-rose-50 hover:bg-rose-100/60'
+                      : 'border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">

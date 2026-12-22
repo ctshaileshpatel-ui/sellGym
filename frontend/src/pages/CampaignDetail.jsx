@@ -394,10 +394,10 @@ export default function CampaignDetail() {
                 if (tabScrollRef.current) tabScrollRef.current.scrollTop = 0;
               }}
               className={
-                'px-5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors border-b-2 ' +
+                'px-5 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ' +
                 (activeTab === tab
-                  ? 'border-teal-500 text-teal-600'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300')
+                  ? 'border-[#84F500] text-[#062056]'
+                  : 'border-transparent text-slate-500 hover:text-[#062056] hover:border-slate-300')
               }
             >
               {TAB_LABELS[tab]}
@@ -407,7 +407,7 @@ export default function CampaignDetail() {
       </div>
 
       {/* Scrollable tab body */}
-      <div ref={tabScrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
+      <div ref={tabScrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 sm:px-6 pt-5 pb-20">
 
       {/* Sequences tab */}
       {activeTab === 'sequences' && (
@@ -3785,16 +3785,16 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   };
 
   return (
-    <div className="flex gap-0 min-h-[520px] rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm">
+    <div className="flex flex-col lg:flex-row gap-0 min-h-[520px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
       {/* ── Left: Step timeline ── */}
-      <div className="w-72 shrink-0 border-r border-gray-200 bg-gray-50 flex flex-col">
-        <div className="px-4 py-3 border-b border-gray-200">
-          <h3 className="text-sm font-semibold text-gray-700">Sequence Steps</h3>
-          <p className="text-xs text-gray-400 mt-0.5">{sequences.length} step{sequences.length !== 1 ? 's' : ''}</p>
+      <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/80 flex flex-col">
+        <div className="px-4 py-3 border-b border-slate-200">
+          <h3 className="text-sm font-bold text-[#062056]">Sequence Steps</h3>
+          <p className="text-xs text-slate-400 mt-0.5">{sequences.length} step{sequences.length !== 1 ? 's' : ''}</p>
         </div>
-        <div className="flex-1 overflow-y-auto px-3 py-3">
+        <div className="flex-1 overflow-y-auto px-3 py-3 max-h-72 lg:max-h-none">
           {sequences.length === 0 && (
-            <p className="text-xs text-gray-400 text-center py-4">No steps yet. Add one to get started.</p>
+            <p className="text-xs text-slate-400 text-center py-4">No steps yet. Add one to get started.</p>
           )}
           <div className="relative">
             {sequences.map((s, idx) => {
@@ -3806,27 +3806,27 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                   <div className="flex gap-3">
                     <div className="w-8 shrink-0 flex items-center justify-center">
                       <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-all z-10 ${
-                        isActive ? 'bg-teal-500 border-teal-500 text-white shadow-md' : 'bg-white border-gray-300 text-gray-500'
+                        isActive ? 'bg-[#062056] border-[#062056] text-[#84F500] shadow-md' : 'bg-white border-slate-300 text-slate-500'
                       }`}>{idx + 1}</div>
                     </div>
                     <button
                       type="button"
                       onClick={() => { setSelectedIdx(idx); setEditing(null); setShowAddForm(false); }}
-                      className={`flex-1 min-w-0 text-left rounded-lg px-3 py-2.5 transition-all border cursor-pointer ${
-                        isActive ? 'bg-teal-50 border-teal-300 shadow-sm' : 'bg-white border-gray-200 hover:border-teal-200 hover:bg-teal-50/30'
+                      className={`flex-1 min-w-0 text-left rounded-xl px-3 py-2.5 transition-all border cursor-pointer flex flex-col items-start gap-1 ${
+                        isActive ? 'bg-white border-[#062056] ring-1 ring-[#062056]/15 shadow-sm' : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70'
                       }`}
                     >
-                      <div className="flex items-center gap-1 min-w-0">
-                        <span className={`text-sm font-medium truncate min-w-0 flex-1 ${isActive ? 'text-teal-700' : 'text-gray-800'}`}>
+                      <div className="flex items-center gap-1.5 min-w-0 w-full">
+                        <span className={`text-sm font-semibold truncate min-w-0 flex-1 ${isActive ? 'text-[#062056]' : 'text-slate-800'}`}>
                           {s.sequence_type === 'personalized'
-                            ? (s.fallback_subject || <em className="text-purple-400 font-normal text-xs">Custom per lead</em>)
-                            : (s.subject || <em className="text-gray-400 font-normal text-xs">Reply in thread</em>)
+                            ? (s.fallback_subject || <em className="text-purple-500 font-normal text-xs">Custom per lead</em>)
+                            : (s.subject || <em className="text-slate-400 font-normal text-xs">Reply in thread</em>)
                           }
                         </span>
-                        {s.is_html && <span className="text-[9px] bg-blue-100 text-blue-600 rounded px-1 py-0.5 font-medium shrink-0">HTML</span>}
-                        {s.sequence_type === 'personalized' && <span className="text-[9px] bg-purple-100 text-purple-600 rounded px-1 py-0.5 font-medium shrink-0">Personalized</span>}
+                        {s.is_html && <span className="text-[9px] bg-blue-100 text-blue-700 rounded px-1 py-0.5 font-semibold shrink-0">HTML</span>}
+                        {s.sequence_type === 'personalized' && <span className="text-[9px] bg-purple-100 text-purple-700 rounded px-1 py-0.5 font-semibold shrink-0">Personalized</span>}
                       </div>
-                      <div className="text-[11px] text-gray-400 mt-0.5">Day {cumulDay}{idx === 0 ? ' (start)' : ''}</div>
+                      <div className="text-[11px] font-medium text-slate-400">Day {cumulDay}{idx === 0 ? ' · Start' : ''}</div>
                     </button>
                   </div>
                   {/* Connector between steps — rendered as its own row so it never affects card width */}

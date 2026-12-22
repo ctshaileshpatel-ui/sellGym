@@ -246,12 +246,12 @@ export default function DeliverabilityTips() {
   });
 
   return (
-    <div className="mx-auto min-h-0 max-w-5xl flex-1 space-y-8 overflow-y-auto p-8">
+    <div className="mx-auto min-h-0 max-w-5xl flex-1 space-y-6 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 w-full">
 
       {/* Page header */}
       <div>
-        <h1 className="text-2xl font-semibold text-gray-800 mb-1">Deliverability Tips</h1>
-        <p className="text-sm text-gray-500">
+        <h1 className="text-2xl font-extrabold tracking-tight text-[#062056] mb-1">Deliverability Tips</h1>
+        <p className="text-sm text-slate-500">
           Best practices for landing in the inbox, getting read, and protecting your sender reputation.
         </p>
       </div>
@@ -265,13 +265,13 @@ export default function DeliverabilityTips() {
             <button
               key={s.id}
               onClick={() => setActiveSection(s.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium border transition-colors duration-150 ${
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold border transition-colors duration-150 ${
                 active
-                  ? 'bg-primary/10 text-primary border-primary/30'
-                  : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50 hover:text-gray-800'
+                  ? 'bg-[#062056] text-white border-[#062056] shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-[#062056]'
               }`}
             >
-              <Icon size={15} />
+              <Icon size={15} className={active ? 'text-[#84F500]' : ''} />
               {s.label}
             </button>
           );
