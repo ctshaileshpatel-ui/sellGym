@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" fill="none">
+    <defs>
+    <!-- Studio 3D Skin & Shading -->
+    <linearGradient id="sgSkin" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFD8BA"/>
+      <stop offset="55%" stop-color="#F2B58D"/>
+      <stop offset="100%" stop-color="#D48458"/>
+    </linearGradient>
+    <linearGradient id="sgSkinShadow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E59C72"/>
+      <stop offset="100%" stop-color="#B96A42"/>
+    </linearGradient>
+
+    <!-- Brand Hair & Navy Jersey -->
+    <linearGradient id="sgHair" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#1E3A7A"/>
+      <stop offset="50%" stop-color="#0B2356"/>
+      <stop offset="100%" stop-color="#04102E"/>
+    </linearGradient>
+    <linearGradient id="sgNavyShirt" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#194294"/>
+      <stop offset="48%" stop-color="#062056"/>
+      <stop offset="100%" stop-color="#031130"/>
+    </linearGradient>
+    <linearGradient id="sgJoggers" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#1E366D"/>
+      <stop offset="55%" stop-color="#0B2354"/>
+      <stop offset="100%" stop-color="#051332"/>
+    </linearGradient>
+
+    <!-- Electric Lime Glow & Metallic -->
+    <linearGradient id="sgLime" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#B6FF4D"/>
+      <stop offset="50%" stop-color="#84F500"/>
+      <stop offset="100%" stop-color="#5BB300"/>
+    </linearGradient>
+    <linearGradient id="sgMetal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="45%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="sgPlateDark" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="50%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#090F1E"/>
+    </linearGradient>
+    <radialGradient id="sgGroundShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#062056" stop-opacity="0.24"/>
+      <stop offset="65%" stop-color="#062056" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#062056" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sgAura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#84F500" stop-opacity="0.24"/>
+      <stop offset="70%" stop-color="#0B2F70" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#84F500" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sgSoftDrop" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#062056" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <ellipse cx="90" cy="152" rx="56" ry="11" fill="url(#sgGroundShadow)"/>
+  <g transform="translate(90,94) rotate(-14)" filter="url(#sgSoftDrop)">
+    <rect x="-46" y="-8" width="92" height="16" rx="6" fill="url(#sgMetal)"/>
+    <rect x="-64" y="-30" width="22" height="60" rx="8" fill="url(#sgPlateDark)"/>
+    <rect x="-44" y="-24" width="10" height="48" rx="4" fill="url(#sgLime)"/>
+    <rect x="42" y="-30" width="22" height="60" rx="8" fill="url(#sgPlateDark)"/>
+    <rect x="34" y="-24" width="10" height="48" rx="4" fill="url(#sgLime)"/>
+  </g>
+    <g transform="translate(128,52) scale(0.85)" filter="url(#sgSoftDrop)">
+    <rect x="-28" y="-20" width="56" height="40" rx="10" fill="#FFFFFF" stroke="#062056" stroke-width="3.2"/>
+    <path d="M-24 -15 L0 4 L24 -15" fill="none" stroke="#0B2F70" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="22" cy="-16" r="10" fill="url(#sgLime)" stroke="#062056" stroke-width="2.5"/>
+    <path d="M18 -16 L21 -13 L26 -19" fill="none" stroke="#062056" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

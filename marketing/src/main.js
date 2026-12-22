@@ -419,3 +419,17 @@ if ('IntersectionObserver' in window && revealEls.length > 0) {
 } else {
   revealEls.forEach(el => el.classList.add('is-visible'));
 }
+
+// 9. Pause off-screen decorative mascot/sticker animations to save CPU/GPU
+const animatedBrandEls = document.querySelectorAll('[data-sg-animate]');
+if ('IntersectionObserver' in window && animatedBrandEls.length > 0) {
+  const animObserver = new IntersectionObserver(
+    entries => {
+      entries.forEach(entry => {
+        entry.target.classList.toggle('sg-paused', !entry.isIntersecting);
+      });
+    },
+    { rootMargin: '80px 0px' }
+  );
+  animatedBrandEls.forEach(el => animObserver.observe(el));
+}

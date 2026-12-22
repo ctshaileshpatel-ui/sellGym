@@ -60,8 +60,56 @@
   50% { transform: translateY(-6px); }
 }
 
+@keyframes sg-mascot-breathe {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(-0.8deg); }
+}
+
+@keyframes sg-sticker-float {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(2deg); }
+}
+
+@keyframes sg-plate-sway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
 .animate-float-slow {
   animation: float-slow 5.5s ease-in-out infinite;
+}
+
+.sg-mascot-breathe {
+  animation: sg-mascot-breathe 5.2s ease-in-out infinite;
+  transform-origin: center bottom;
+  will-change: transform;
+}
+
+.sg-sticker-float {
+  animation: sg-sticker-float 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sg-sticker-sway {
+  animation: sg-plate-sway 6s ease-in-out infinite;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.sg-sticker-interactive {
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:hover .sg-sticker-interactive,
+.sg-sticker-interactive:hover {
+  transform: translateY(-3px) scale(1.06);
+}
+
+.sg-paused,
+.sg-paused .sg-mascot-breathe,
+.sg-paused .sg-sticker-float,
+.sg-paused .sg-sticker-sway {
+  animation-play-state: paused !important;
 }
 
 .reveal {
@@ -132,7 +180,10 @@ input[type='range'].sellgym-slider::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .animate-float-slow,
   .animate-pulse,
-  .animate-ping {
+  .animate-ping,
+  .sg-sticker-float,
+  .sg-sticker-sway,
+  .sg-mascot-breathe {
     animation: none !important;
   }
   .reveal {
