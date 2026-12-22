@@ -9,7 +9,19 @@
  *   SELLGYM_INBOUND_SECRET - must match SELLGYM_INBOUND_WEBHOOK_SECRET on Render
  */
 
-const MAX_FORWARD_BYTES = 10 * 1024 * 1024; // 10 MiB
+const MAX_RAW_EMAIL_BYTES = 10 * 1024 * 1024; // 10 MiB raw RFC-822 limit (~14 MiB base64 JSON)
+const WEBHOOK_TIMEOUT_MS = 25000;
+
+function toHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function sha256Hex(buffer) {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return toHex(digest);
+}
 
 async function hmacSha256Hex(secret, message) {
   const enc = new TextEncoder();
@@ -21,9 +33,7 @@ async function hmacSha256Hex(secret, message) {
     ["sign"]
   );
   const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(message));
-  return Array.from(new Uint8Array(sigBuf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return toHex(sigBuf);
 }
 
 function arrayBufferToBase64(buffer) {
@@ -38,35 +48,38 @@ function arrayBufferToBase64(buffer) {
 
 export default {
   async email(message, env, ctx) {
-    const endpoint = env.SELLGYM_INBOUND_URL;
-    const secret = env.SELLGYM_INBOUND_SECRET;
+    const endpoint = (env.SELLGYM_INBOUND_URL || "").trim();
+    const secret = (env.SELLGYM_INBOUND_SECRET || "").trim();
     if (!endpoint || !secret) {
-      message.setReject("Inbound webhook misconfigured");
-      return;
+      // Missing Worker configuration — throw for retry rather than permanently bouncing valid replies
+      throw new Error("SellGym inbound worker misconfigured: missing URL or secret");
     }
 
-    if (message.rawSize && message.rawSize > MAX_FORWARD_BYTES) {
+    if (message.rawSize && message.rawSize > MAX_RAW_EMAIL_BYTES) {
       message.setReject("Message exceeds 10 MiB limit");
       return;
     }
 
     const rawBuf = await new Response(message.raw).arrayBuffer();
-    if (rawBuf.byteLength > MAX_FORWARD_BYTES) {
+    if (rawBuf.byteLength > MAX_RAW_EMAIL_BYTES) {
       message.setReject("Message exceeds 10 MiB limit");
       return;
     }
 
-    const msgId = message.headers.get("message-id") || "";
+    const msgId = (message.headers.get("message-id") || "").trim();
     const subject = message.headers.get("subject") || "";
     const dateHdr = message.headers.get("date") || "";
     const inReplyTo = message.headers.get("in-reply-to") || "";
     const references = message.headers.get("references") || "";
+    const deliveredTo = message.headers.get("delivered-to") || "";
+    const eventId = msgId || `sha256-${await sha256Hex(rawBuf)}`;
 
     const payload = JSON.stringify({
-      event_id: msgId || crypto.randomUUID(),
+      event_id: eventId,
       from: message.from,
       to: message.to,
       envelope_to: message.to,
+      delivered_to: deliveredTo,
       subject,
       date: dateHdr,
       message_id: msgId,
@@ -78,20 +91,38 @@ export default {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const sigHex = await hmacSha256Hex(secret, `${timestamp}.${payload}`);
 
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-SellGym-Provider": "cloudflare",
-        "X-SellGym-Timestamp": timestamp,
-        "X-SellGym-Signature": `sha256=${sigHex}`,
-      },
-      body: payload,
-    });
-
-    if (!resp.ok && resp.status >= 500) {
-      // Throwing triggers Cloudflare Email Routing retry backoff
-      throw new Error(`SellGym inbound webhook returned ${resp.status}`);
+    let resp;
+    try {
+      resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-SellGym-Provider": "cloudflare",
+          "X-SellGym-Timestamp": timestamp,
+          "X-SellGym-Signature": `sha256=${sigHex}`,
+        },
+        body: payload,
+        signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+      });
+    } catch (err) {
+      // Transient network / timeout failure -> throw so Cloudflare retries with backoff
+      throw new Error(`SellGym inbound webhook transport error: ${err?.name || "fetch_failed"}`);
     }
+
+    if (resp.ok) {
+      return;
+    }
+
+    // Genuine permanent payload rejections only (do NOT bounce prospect on transient/config errors)
+    if (resp.status === 400 || resp.status === 413) {
+      console.error(`SellGym inbound permanent payload rejection HTTP ${resp.status}`);
+      message.setReject(`Message rejected by inbound processor (${resp.status})`);
+      return;
+    }
+
+    // Transient failures (408, 429, 5xx) or rollout/auth mismatch (401, 403, 404, 405):
+    // throw without calling setReject() so Cloudflare retries without sending false prospect DSN bounces.
+    console.error(`SellGym inbound temporary/non-2xx failure HTTP ${resp.status}`);
+    throw new Error(`SellGym inbound webhook returned HTTP ${resp.status}`);
   },
 };

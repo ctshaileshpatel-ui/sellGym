@@ -27,7 +27,8 @@ from urllib.parse import urlparse
 
 log = logging.getLogger("quickly.inbound_providers")
 
-DEFAULT_MAX_INBOUND_BYTES = 10 * 1024 * 1024  # 10 MiB hard ceiling
+DEFAULT_MAX_RAW_EMAIL_BYTES = 10 * 1024 * 1024  # 10 MiB raw RFC-822 ceiling
+DEFAULT_MAX_INBOUND_BYTES = 15 * 1024 * 1024  # 15 MiB HTTP body ceiling (~14 MiB base64 JSON for 10 MiB raw MIME)
 DEFAULT_MAX_TIMESTAMP_SKEW_SECONDS = 300  # 5 minutes replay window
 
 _ALLOWED_HTML_TAGS = frozenset({
@@ -67,10 +68,18 @@ _FINAL_RECIPIENT_RE = re.compile(
 )
 
 
+def get_max_raw_email_bytes() -> int:
+    raw = os.getenv("SELLGYM_INBOUND_MAX_RAW_BYTES", str(DEFAULT_MAX_RAW_EMAIL_BYTES)).strip()
+    try:
+        return max(1024, min(int(raw), 25 * 1024 * 1024))
+    except ValueError:
+        return DEFAULT_MAX_RAW_EMAIL_BYTES
+
+
 def get_max_inbound_bytes() -> int:
     raw = os.getenv("SELLGYM_INBOUND_MAX_BYTES", str(DEFAULT_MAX_INBOUND_BYTES)).strip()
     try:
-        return max(1024, min(int(raw), 25 * 1024 * 1024))
+        return max(1024, min(int(raw), 35 * 1024 * 1024))
     except ValueError:
         return DEFAULT_MAX_INBOUND_BYTES
 
@@ -360,6 +369,10 @@ class InboundPayloadError(Exception):
     """Raised when an inbound webhook payload cannot be parsed cleanly."""
 
 
+class InboundPayloadTooLargeError(InboundPayloadError):
+    """Raised when decoded MIME content exceeds the raw email size ceiling."""
+
+
 class InboundEmailAdapter(ABC):
     """Abstract adapter interface isolating webhook provider wire format."""
 
@@ -496,6 +509,9 @@ class CloudflareInboundAdapter(InboundEmailAdapter):
                 raise InboundPayloadError("Invalid base64 MIME content") from exc
         elif isinstance(payload.get("raw_mime"), str) and payload["raw_mime"].strip():
             raw_mime_bytes = payload["raw_mime"].encode("utf-8", errors="replace")
+
+        if raw_mime_bytes is not None and len(raw_mime_bytes) > get_max_raw_email_bytes():
+            raise InboundPayloadTooLargeError("Decoded raw email exceeds 10 MiB limit")
 
         parsed_mime: dict[str, Any] = parse_raw_mime_email(raw_mime_bytes) if raw_mime_bytes else {}
         rcpt_candidates: list[str] = []

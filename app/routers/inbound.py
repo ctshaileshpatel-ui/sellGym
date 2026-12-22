@@ -22,6 +22,7 @@ from app.database import get_db
 from app.inbound_providers import (
     InboundAuthError,
     InboundPayloadError,
+    InboundPayloadTooLargeError,
     NormalizedInboundEmail,
     classify_deterministic_reply,
     get_inbound_adapter,
@@ -144,6 +145,9 @@ async def receive_inbound_reply(
     # 2. Parse provider payload cleanly
     try:
         inbound = adapter.parse_payload(headers=headers_dict, raw_body=raw_body)
+    except InboundPayloadTooLargeError as exc:
+        log.warning("Inbound reply webhook raw MIME exceeded limit: %s", exc)
+        raise HTTPException(status_code=413, detail="Inbound email exceeds raw MIME size limit")
     except InboundPayloadError as exc:
         log.warning("Inbound reply webhook malformed payload: %s", exc)
         raise HTTPException(status_code=400, detail="Malformed inbound payload")
@@ -194,7 +198,7 @@ async def receive_inbound_reply(
 
     event_row.inbox_id = inbox.id
 
-    # Secondary deduplication on (inbox_id, rfc_message_id_hash) if message already processed
+    # Secondary deduplication on (inbox_id, rfc_message_id_hash) or payload_hash
     if rfc_msg_hash:
         prior_msg_res = await db.execute(
             select(InboundWebhookEvent.id).where(
@@ -205,6 +209,20 @@ async def receive_inbound_reply(
             ).limit(1)
         )
         if prior_msg_res.scalar_one_or_none() is not None:
+            event_row.status = "duplicate"
+            event_row.processed_at = utcnow()
+            await db.commit()
+            return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
+    else:
+        prior_payload_res = await db.execute(
+            select(InboundWebhookEvent.id).where(
+                InboundWebhookEvent.id != event_row.id,
+                InboundWebhookEvent.inbox_id == inbox.id,
+                InboundWebhookEvent.payload_hash == payload_hash,
+                InboundWebhookEvent.status == "processed",
+            ).limit(1)
+        )
+        if prior_payload_res.scalar_one_or_none() is not None:
             event_row.status = "duplicate"
             event_row.processed_at = utcnow()
             await db.commit()

@@ -333,7 +333,20 @@ async def test_campaign_send_to_reply_webhook_unibox_and_followup_stop(client, s
     big_bytes = json.dumps({"pad": "x" * 2048}).encode()
     big_resp = client.post("/api/inbound/reply", content=big_bytes, headers=_sign_webhook(big_bytes))
     assert big_resp.status_code == 413
-    monkeypatch.setenv("SELLGYM_INBOUND_MAX_BYTES", str(10 * 1024 * 1024))
+    monkeypatch.setenv("SELLGYM_INBOUND_MAX_BYTES", str(15 * 1024 * 1024))
+
+    # Reject decoded raw MIME exceeding raw-email cap even when JSON HTTP body is under 15 MiB
+    monkeypatch.setenv("SELLGYM_INBOUND_MAX_RAW_BYTES", "1024")
+    big_raw_mime = b"From: p@acme.io\r\nTo: " + reply_to_addr.encode() + b"\r\nSubject: Big\r\n\r\n" + (b"A" * 2048)
+    big_raw_body = json.dumps({
+        "event_id": "evt-big-raw",
+        "to": reply_to_addr,
+        "from": "prospect@acme.io",
+        "raw_mime_b64": base64.b64encode(big_raw_mime).decode("ascii"),
+    }).encode()
+    big_raw_resp = client.post("/api/inbound/reply", content=big_raw_body, headers={**_sign_webhook(big_raw_body), "Content-Type": "application/json"})
+    assert big_raw_resp.status_code == 413
+    monkeypatch.setenv("SELLGYM_INBOUND_MAX_RAW_BYTES", str(10 * 1024 * 1024))
 
     # Unknown token returns uniform ignored response without leaking tenant info
     unknown_addr = "r+NonExistentToken12345@reply.sellgym.in"

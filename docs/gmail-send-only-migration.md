@@ -23,7 +23,7 @@ All webhook logic is isolated behind `InboundEmailAdapter` (`app/inbound_provide
 
 | Provider | Role | Max Payload | Retries / Reliability | Free Tier & Estimated Paid Cost | Recommendation |
 |---|---|---|---|---|---|
-| **Cloudflare Email Routing + Workers** (`sellgym.in` already on Cloudflare DNS) | MX termination + Worker forwards raw MIME signed via HMAC-SHA256 | 25 MiB raw MIME (capped at 10 MiB in Worker + API) | Throwing on 5xx triggers Cloudflare automatic delivery retries; zero extra vendor lock-in | Email Routing is free; Workers Free = 100k req/day; Workers Paid = **$5/mo** (10M req/mo) | **Recommended Primary** |
+| **Cloudflare Email Routing + Workers** (`sellgym.in` already on Cloudflare DNS) | MX termination + Worker forwards raw MIME signed via HMAC-SHA256 | 25 MiB Cloudflare limit (capped at 10 MiB raw email in Worker; 15 MiB JSON body on backend for base64 headroom) | Throwing on `408`/`429`/`5xx`/transport errors triggers Cloudflare automatic delivery retries; `400`/`413` permanently reject | Email Routing is free; Workers Free = 100k req/day; Workers Paid = **$5/mo** (10M req/mo) | **Recommended Primary** |
 | **Postmark Inbound** | Managed inbound webhook JSON parser | 10 MB | Up to 10 retries | $15/mo for 10,000 emails | Easy secondary adapter |
 | **Mailgun Inbound Routes** | Managed MIME/parsed webhook | 25 MB | 8-hour exponential retry | $35/mo+ Foundation | Easy secondary adapter |
 | **Resend Inbound / AWS SES** | Enterprise/custom receipt | 40 MB (SES raw S3) | Custom SNS/SQS | ~$0.10 per 1,000 emails (SES) + Lambda/S3 | Good high-volume option |
@@ -64,7 +64,8 @@ All webhook logic is isolated behind `InboundEmailAdapter` (`app/inbound_provide
 | `SELLGYM_INBOUND_REPLY_ENABLED` | `true` | Attaches cryptographic `Reply-To` addresses on outbound emails |
 | `SELLGYM_INBOUND_REPLY_DOMAIN` | `reply.sellgym.in` | Reply-To domain |
 | `SELLGYM_INBOUND_WEBHOOK_SECRET` | `<32+ byte secret>` | Shared HMAC-SHA256 secret matching Cloudflare Worker `SELLGYM_INBOUND_SECRET` |
-| `SELLGYM_INBOUND_MAX_BYTES` | `10485760` (10 MiB) | Maximum inbound payload size before returning `413` |
+| `SELLGYM_INBOUND_MAX_BYTES` | `15728640` (15 MiB) | Maximum HTTP webhook JSON size (handles 10 MiB raw MIME + ~33% base64 expansion) before returning `413` |
+| `SELLGYM_INBOUND_MAX_RAW_BYTES` | `10485760` (10 MiB) | Maximum decoded raw RFC-822 email size before returning `413` |
 | `SELLGYM_INBOUND_MAX_SKEW_SECONDS` | `300` | HMAC timestamp replay protection window (seconds) |
 | `SELLGYM_REPLY_TOKEN_TTL_DAYS` | `365` | Expiration TTL for reply routing tokens |
 | `SELLGYM_INBOUND_REPLY_FOR_LEGACY_GMAIL` | `false` | Optional flag to route legacy `gmail.readonly` inboxes through `reply.sellgym.in` |
