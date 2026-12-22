@@ -305,14 +305,16 @@
 
         <!-- Right Glassmorphic Live Bento Preview Column -->
         <div class="lg:col-span-6 min-w-0 relative">
-          <!-- Subtle Gym Discipline Sticker (desktop corner accent, non-interactive) -->
-          <div class="hidden lg:flex items-center gap-1.5 rounded-full bg-[#062056] text-white px-3 py-1.5 text-[11px] font-bold shadow-lg border border-white/15 pointer-events-none select-none absolute -top-3 -right-2 z-20 animate-float-slow" aria-hidden="true">
-            <svg class="w-4 h-4 text-[#84F500]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6.5 7v10M17.5 7v10M3 9v6M21 9v6M6.5 12h11" />
-            </svg>
+          <!-- Floating 3D Dumbbell+Mail Sticker (desktop top-right corner accent) -->
+          <div data-sg-animate class="hidden sm:flex items-center gap-2 rounded-full bg-[#062056] text-white pl-2 pr-3 py-1 text-[11px] font-bold shadow-lg border border-white/15 pointer-events-none select-none absolute -top-4 right-2 xl:right-12 z-30 animate-float-slow" aria-hidden="true">
+            <img src="/assets/brand/stickers/sticker-dumbbell-mail.svg" alt="" width="24" height="24" class="w-6 h-6 shrink-0" />
             <span>Daily Reps</span>
           </div>
-          <div class="glass-panel rounded-3xl p-5 sm:p-6 shadow-navy relative z-10">
+          <!-- Original SellGym Mascot "Coach Rep" (Hero Pose — desktop anchored cleanly beside right edge of preview card) -->
+          <div data-sg-animate class="hidden xl:block pointer-events-none select-none absolute -right-10 -bottom-8 w-44 z-30 sg-mascot-breathe drop-shadow-2xl" aria-hidden="true">
+            <img src="/assets/brand/mascot/mascot-hero.svg" alt="SellGym Coach Rep Mascot lifting dumbbell with outbound email" width="176" height="212" fetchpriority="high" class="w-full h-auto" />
+          </div>
+          <div class="glass-panel rounded-3xl p-5 sm:p-6 shadow-navy relative z-10 xl:mr-20">
             <!-- Window Header -->
             <div class="flex items-center justify-between pb-4 border-b border-slate-200/80">
               <div class="flex items-center gap-2">
@@ -328,20 +330,20 @@
             </div>
 
             <!-- Live Bento Stats -->
-            <div class="grid grid-cols-3 gap-3 my-5">
-              <div class="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3.5">
+            <div class="grid grid-cols-3 gap-2.5 sm:gap-3 my-5">
+              <div class="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3 sm:p-3.5">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Sent</div>
-                <div class="text-2xl font-extrabold text-[#062056] mt-1">1,420</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#062056] mt-1">1,420</div>
                 <div class="text-[11px] font-semibold text-emerald-600 mt-0.5">+12% vs last wk</div>
               </div>
-              <div class="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3.5">
+              <div class="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3 sm:p-3.5">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Open Rate</div>
-                <div class="text-2xl font-extrabold text-[#062056] mt-1">52.4%</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#062056] mt-1">52.4%</div>
                 <div class="text-[11px] font-semibold text-[#0B2F70] mt-0.5">Jitter enabled</div>
               </div>
-              <div class="rounded-2xl bg-[#062056] text-white p-3.5 shadow-sm">
+              <div class="rounded-2xl bg-[#062056] text-white p-3 sm:p-3.5 shadow-sm">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Replies</div>
-                <div class="text-2xl font-extrabold text-[#84F500] mt-1">6.4%</div>
+                <div class="text-xl sm:text-2xl font-extrabold text-[#84F500] mt-1">6.4%</div>
                 <div class="text-[11px] font-medium text-slate-300 mt-0.5">Auto-paused seq</div>
               </div>
             </div>
@@ -392,6 +394,15 @@
             <div>
               <div class="text-xs font-extrabold text-[#062056]">Reply Detected — Mat @ CareLaunch</div>
               <div class="text-[11px] text-slate-500">Follow-ups stopped automatically · Moved to Unibox</div>
+            </div>
+          </div>
+
+          <!-- Responsive Mascot Badge for mobile & smaller laptops -->
+          <div data-sg-animate class="xl:hidden mt-6 flex items-center justify-center gap-3 rounded-2xl bg-white/90 border border-slate-200/90 px-4 py-3 shadow-sm max-w-sm mx-auto" aria-hidden="true">
+            <img src="/assets/brand/mascot/mascot-hero.svg" alt="SellGym Coach Rep Mascot" width="56" height="67" fetchpriority="high" class="w-14 h-auto shrink-0 sg-mascot-breathe" />
+            <div class="text-left leading-snug">
+              <div class="text-xs font-extrabold text-[#062056]">Coach Rep · Daily Outreach Discipline</div>
+              <div class="text-[11px] text-slate-600">Train consistently. Automate intelligently.</div>
             </div>
           </div>
         </div>
@@ -577,8 +588,11 @@
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
-            <div class="h-11 w-11 rounded-xl bg-[#062056] text-[#84F500] flex items-center justify-center font-extrabold text-lg mb-4">01</div>
+          <article class="group glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="flex items-start justify-between mb-4">
+              <div class="h-11 w-11 rounded-xl bg-[#062056] text-[#84F500] flex items-center justify-center font-extrabold text-lg">01</div>
+              <img src="/assets/brand/stickers/sticker-stopwatch.svg" alt="" width="44" height="44" loading="lazy" aria-hidden="true" data-sg-animate class="w-11 h-11 sg-sticker-interactive sg-sticker-float pointer-events-none select-none" />
+            </div>
             <h3 class="text-lg font-extrabold text-[#062056]">Human-Like Send Jitter</h3>
             <p class="text-sm text-slate-600 mt-2 leading-relaxed">
               Every queued email gets randomized minute and second offsets inside your configured send window so outreach looks natural to ESPs.
@@ -586,8 +600,11 @@
             <a href="/features/send-jitter" class="inline-block mt-3 text-xs font-bold text-[#0B2F70] hover:underline">Explore send jitter →</a>
           </article>
 
-          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
-            <div class="h-11 w-11 rounded-xl bg-lime-100 text-[#062056] flex items-center justify-center font-extrabold text-lg mb-4">02</div>
+          <article class="group glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="flex items-start justify-between mb-4">
+              <div class="h-11 w-11 rounded-xl bg-lime-100 text-[#062056] flex items-center justify-center font-extrabold text-lg">02</div>
+              <img src="/assets/brand/stickers/sticker-dumbbell-mail.svg" alt="" width="44" height="44" loading="lazy" aria-hidden="true" data-sg-animate class="w-11 h-11 sg-sticker-interactive sg-sticker-float pointer-events-none select-none" />
+            </div>
             <h3 class="text-lg font-extrabold text-[#062056]">Auto-Stop on Reply</h3>
             <p class="text-sm text-slate-600 mt-2 leading-relaxed">
               The second a prospect responds, pending follow-ups are automatically removed from the queue—protecting brand trust and conversions.
@@ -595,8 +612,11 @@
             <a href="/features/auto-stop-follow-ups" class="inline-block mt-3 text-xs font-bold text-[#0B2F70] hover:underline">Explore auto-stop sequences →</a>
           </article>
 
-          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
-            <div class="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-extrabold text-lg mb-4">03</div>
+          <article class="group glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="flex items-start justify-between mb-4">
+              <div class="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-extrabold text-lg">03</div>
+              <img src="/assets/brand/stickers/sticker-gym-bag.svg" alt="" width="44" height="44" loading="lazy" aria-hidden="true" data-sg-animate class="w-11 h-11 sg-sticker-interactive sg-sticker-sway pointer-events-none select-none" />
+            </div>
             <h3 class="text-lg font-extrabold text-[#062056]">Instant CSV &amp; Variable Engine</h3>
             <p class="text-sm text-slate-600 mt-2 leading-relaxed">
               Map any CSV header into dynamic merge fields like <code class="font-semibold">{FirstName}</code> and <code class="font-semibold">{CompanyName}</code> with one-click test-email previews.
@@ -604,8 +624,11 @@
             <a href="/tools/cold-email-templates" class="inline-block mt-3 text-xs font-bold text-[#0B2F70] hover:underline">Browse template library →</a>
           </article>
 
-          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
-            <div class="h-11 w-11 rounded-xl bg-sky-100 text-[#0B2F70] flex items-center justify-center font-extrabold text-lg mb-4">04</div>
+          <article class="group glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="flex items-start justify-between mb-4">
+              <div class="h-11 w-11 rounded-xl bg-sky-100 text-[#0B2F70] flex items-center justify-center font-extrabold text-lg">04</div>
+              <img src="/assets/brand/stickers/sticker-weight-plate.svg" alt="" width="44" height="44" loading="lazy" aria-hidden="true" data-sg-animate class="w-11 h-11 sg-sticker-interactive sg-sticker-sway pointer-events-none select-none" />
+            </div>
             <h3 class="text-lg font-extrabold text-[#062056]">Multi-Inbox Priority Queue</h3>
             <p class="text-sm text-slate-600 mt-2 leading-relaxed">
               Drag-and-drop campaign send priority and lock each lead to one inbox thread so follow-ups always stay in the exact same conversation.
@@ -613,8 +636,11 @@
             <a href="/use-cases/b2b-agencies" class="inline-block mt-3 text-xs font-bold text-[#0B2F70] hover:underline">Built for agencies →</a>
           </article>
 
-          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
-            <div class="h-11 w-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-extrabold text-lg mb-4">05</div>
+          <article class="group glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="flex items-start justify-between mb-4">
+              <div class="h-11 w-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-extrabold text-lg">05</div>
+              <img src="/assets/brand/stickers/sticker-kettlebell.svg" alt="" width="44" height="44" loading="lazy" aria-hidden="true" data-sg-animate class="w-11 h-11 sg-sticker-interactive sg-sticker-float pointer-events-none select-none" />
+            </div>
             <h3 class="text-lg font-extrabold text-[#062056]">Unified Unibox &amp; Alerts</h3>
             <p class="text-sm text-slate-600 mt-2 leading-relaxed">
               Sync replies cleanly, spot bounced addresses immediately, and protect sender health with SPF, DKIM, and DMARC checks.
@@ -622,8 +648,11 @@
             <a href="/tools/deliverability-checker" class="inline-block mt-3 text-xs font-bold text-[#0B2F70] hover:underline">Run free DNS health check →</a>
           </article>
 
-          <article class="glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
-            <div class="h-11 w-11 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-extrabold text-lg mb-4">06</div>
+          <article class="group glass-panel rounded-2xl p-6 hover:-translate-y-1 transition-all duration-200 reveal">
+            <div class="flex items-start justify-between mb-4">
+              <div class="h-11 w-11 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-extrabold text-lg">06</div>
+              <img src="/assets/brand/stickers/sticker-barbell-growth.svg" alt="" width="44" height="44" loading="lazy" aria-hidden="true" data-sg-animate class="w-11 h-11 sg-sticker-interactive sg-sticker-float pointer-events-none select-none" />
+            </div>
             <h3 class="text-lg font-extrabold text-[#062056]">Gmail OAuth &amp; Custom SMTP</h3>
             <p class="text-sm text-slate-600 mt-2 leading-relaxed">
               Connect Google Workspace inboxes or standard SMTP/IMAP credentials in seconds without restrictive per-seat markups.
@@ -685,16 +714,19 @@
           </div>
 
           <!-- Live Output Box -->
-          <div class="lg:col-span-5 min-w-0 rounded-3xl bg-[#062056] text-white p-7 space-y-6 shadow-xl">
+          <div class="lg:col-span-5 min-w-0 rounded-3xl bg-[#062056] text-white p-7 space-y-6 shadow-xl relative overflow-hidden">
             <div class="flex items-center justify-between text-xs font-bold uppercase tracking-widest text-[#84F500]">
               <span>Projected Monthly Impact</span>
               <a href="/tools/cold-email-roi-calculator" class="text-white/80 hover:text-white underline font-semibold normal-case tracking-normal">Shareable Tool ↗</a>
             </div>
-            <div>
-              <div class="text-sm text-slate-300">Estimated Monthly New Revenue</div>
-              <div id="out-pipeline" class="text-4xl sm:text-5xl font-extrabold text-[#84F500] mt-1 tracking-tight tabular-nums">
-                $10,000
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="text-sm text-slate-300">Estimated Monthly New Revenue</div>
+                <div id="out-pipeline" class="text-4xl sm:text-5xl font-extrabold text-[#84F500] mt-1 tracking-tight tabular-nums">
+                  $10,000
+                </div>
               </div>
+              <img src="/assets/brand/mascot/mascot-progress.svg" alt="" width="88" height="106" loading="lazy" aria-hidden="true" data-sg-animate class="w-20 sm:w-24 h-auto shrink-0 sg-sticker-float pointer-events-none select-none" />
             </div>
 
             <div class="grid grid-cols-3 gap-3 border-t border-white/15 pt-5">
@@ -738,6 +770,38 @@
             Launch Your Outbound Engine in 4 Guided Screens
           </h2>
           <p class="text-sm text-slate-600 mt-2">Click each step below to preview the exact screen workflow inside sellGym before you log in. Sales is a discipline—consistency builds results.</p>
+        </div>
+
+        <!-- Coach Rep 4-Stage Sales Discipline Storytelling Strip -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6 reveal">
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 flex items-center gap-3">
+            <img src="/assets/brand/mascot/mascot-welcome.svg" alt="" width="48" height="58" loading="lazy" aria-hidden="true" class="w-11 h-auto shrink-0" />
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold text-[#062056] uppercase tracking-wider">01 · Warm Up</div>
+              <div class="text-xs text-slate-600 truncate">Connect your inbox</div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 flex items-center gap-3">
+            <img src="/assets/brand/mascot/mascot-thinking.svg" alt="" width="48" height="58" loading="lazy" aria-hidden="true" class="w-11 h-auto shrink-0" />
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold text-[#062056] uppercase tracking-wider">02 · Plan Set</div>
+              <div class="text-xs text-slate-600 truncate">Map lead CSV fields</div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 flex items-center gap-3">
+            <img src="/assets/brand/mascot/mascot-training.svg" alt="" width="48" height="58" loading="lazy" aria-hidden="true" class="w-11 h-auto shrink-0" />
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold text-[#062056] uppercase tracking-wider">03 · Daily Reps</div>
+              <div class="text-xs text-slate-600 truncate">Automate follow-ups</div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 flex items-center gap-3">
+            <img src="/assets/brand/mascot/mascot-success.svg" alt="" width="48" height="58" loading="lazy" aria-hidden="true" class="w-11 h-auto shrink-0" />
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold text-[#062056] uppercase tracking-wider">04 · Win Calls</div>
+              <div class="text-xs text-slate-600 truncate">Stop on prospect reply</div>
+            </div>
+          </div>
         </div>
 
         <div class="glass-panel rounded-3xl p-6 sm:p-8 shadow-navy border border-slate-200 reveal">
@@ -846,7 +910,10 @@
     <section id="pricing" class="py-20 bg-slate-50 border-t border-slate-200/80">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="text-center max-w-2xl mx-auto mb-10 reveal">
-          <span class="text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">Simple USD Pricing</span>
+          <span class="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">
+            <img src="/assets/brand/stickers/sticker-weight-plate.svg" alt="" width="24" height="24" loading="lazy" aria-hidden="true" class="w-6 h-6" />
+            Simple USD Pricing
+          </span>
           <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
             30-Day Free Trial. Scale to 5 Inboxes From $20.99/mo.
           </h2>
@@ -1071,7 +1138,8 @@
     <section class="py-20 px-4 sm:px-6 lg:px-8 bg-slate-50">
       <div class="max-w-5xl mx-auto rounded-3xl bg-[#062056] text-white p-10 sm:p-14 text-center relative overflow-hidden shadow-navy reveal">
         <div class="absolute -top-20 -right-20 h-64 w-64 rounded-full bg-[#84F500]/20 blur-3xl pointer-events-none"></div>
-        <div class="relative z-10 max-w-2xl mx-auto space-y-5">
+        <img src="/assets/brand/mascot/mascot-pointing.svg" alt="" width="160" height="192" loading="lazy" aria-hidden="true" data-sg-animate class="hidden lg:block absolute left-6 bottom-0 w-40 h-auto pointer-events-none select-none sg-mascot-breathe opacity-95" />
+        <div class="relative z-10 max-w-2xl mx-auto lg:pl-20 space-y-5">
           <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight">
             Ready to Turn Cold Leads Into Booked Calls on Autopilot?
           </h2>
@@ -1098,17 +1166,20 @@
   </main>
 
   <!-- Footer -->
-  <footer class="bg-[#041438] text-slate-300 py-14 border-t border-white/10">
+  <footer class="bg-[#041438] text-slate-300 pt-14 pb-24 sm:pb-20 border-t border-white/10">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-8">
       <div class="lg:col-span-2 space-y-3">
-        <div class="text-2xl font-extrabold text-white tracking-tight">
-          sell<span class="text-[#84F500]">G</span>ym
+        <div class="flex items-center gap-2.5">
+          <div class="text-2xl font-extrabold text-white tracking-tight">
+            sell<span class="text-[#84F500]">G</span>ym
+          </div>
+          <img src="/assets/brand/mascot/mascot-welcome.svg" alt="" width="34" height="41" loading="lazy" aria-hidden="true" class="w-8 h-auto rounded-lg bg-white/10 p-0.5 border border-white/15" />
         </div>
-        <p class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#84F500]">
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+        <p class="inline-flex items-center gap-2 text-xs font-semibold text-[#84F500]">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
             <path d="M6.5 7v10M17.5 7v10M3 9v6M21 9v6M6.5 12h11" />
           </svg>
-          Sales, on autopilot. · Consistency builds results.
+          <span>Sales is a discipline. Train consistently. Automate intelligently.</span>
         </p>
         <p class="text-xs text-slate-400 leading-relaxed">
           Automated B2B cold email sequences, smart deliverability pacing, and live Unibox analytics.
