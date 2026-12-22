@@ -484,19 +484,19 @@ export default function SystemHealth() {
   }, [checks, muted, toggleMute]);
 
   return (
-    <div className="mx-auto min-h-0 max-w-5xl flex-1 space-y-6 overflow-y-auto p-6">
+    <div className="mx-auto min-h-0 max-w-5xl w-full flex-1 space-y-6 overflow-y-auto px-4 sm:px-6 pt-6 pb-20">
       {/* Page title */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">System Health</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#062056]">System Health</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
             Monitor connection status, OAuth tokens, and feature configuration.
           </p>
         </div>
         {mutedCount > 0 && (
           <button
             onClick={unmuteAll}
-            className="text-xs text-teal-600 hover:text-teal-700 border border-teal-200 rounded-lg px-3 py-1.5 transition-colors"
+            className="text-xs font-semibold text-[#0B2F70] hover:text-[#062056] border border-slate-200 bg-white rounded-xl px-3 py-1.5 transition-colors"
           >
             Unmute all ({mutedCount})
           </button>

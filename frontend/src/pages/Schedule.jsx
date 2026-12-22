@@ -585,11 +585,14 @@ export default function Schedule() {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-8">
-      <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-bold">Schedule</h1>
-        <span className="text-xs text-gray-400 bg-gray-100 rounded px-2 py-0.5" title="Times are stored in UTC and displayed in each campaign's timezone below">
-          🕐 Times in campaign timezone
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#062056]">Schedule</h1>
+          <p className="text-sm text-slate-500 mt-0.5">Live send queue, upcoming cadence slots, and delivery timeline.</p>
+        </div>
+        <span className="text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-full px-3 py-1 shadow-sm" title="Times are stored in UTC and displayed in each campaign's timezone below">
+          Times in campaign timezone
         </span>
       </div>
       {queue?.mode === 'legacy' && (
@@ -672,17 +675,40 @@ export default function Schedule() {
         <div className="stat-card"><div className="num" id="stat-sched">{stats.total_scheduled||0}</div><div className="lbl">Scheduled</div></div>
         <div className="stat-card"><div className="num" id="stat-camps">{stats.total_campaigns||0}</div><div className="lbl">Campaigns</div></div>
       </div>
-      <div className="cal-toolbar mb-4 flex flex-wrap gap-2 items-center">
-        <select value={campaignFilter} onChange={e=>setCampaignFilter(e.target.value)} className="border rounded p-1 text-sm">
+      <div className="cal-toolbar mb-4 flex flex-wrap gap-2.5 items-center rounded-2xl border border-slate-200/85 bg-white/90 px-4 py-3 shadow-sm">
+        <label htmlFor="schedule-campaign-filter" className="sr-only">Filter by campaign</label>
+        <select
+          id="schedule-campaign-filter"
+          name="campaignFilter"
+          value={campaignFilter}
+          onChange={e=>setCampaignFilter(e.target.value)}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm w-full sm:w-48 focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+        >
           <option value="">All campaigns</option>
           {campaignOptions.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="border rounded p-1 text-sm">
+        <label htmlFor="schedule-status-filter" className="sr-only">Filter by status</label>
+        <select
+          id="schedule-status-filter"
+          name="statusFilter"
+          value={statusFilter}
+          onChange={e=>setStatusFilter(e.target.value)}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm w-full sm:w-40 focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+        >
           <option value="">All statuses</option>
           <option value="sent">Sent</option>
           <option value="scheduled">Scheduled</option>
         </select>
-        <input type="text" value={searchFilter} onChange={e=>setSearchFilter(e.target.value)} placeholder="Search lead, subject…" className="border rounded p-1 text-sm" style={{maxWidth:'240px'}} />
+        <label htmlFor="schedule-search-filter" className="sr-only">Search lead or subject</label>
+        <input
+          id="schedule-search-filter"
+          name="searchFilter"
+          type="text"
+          value={searchFilter}
+          onChange={e=>setSearchFilter(e.target.value)}
+          placeholder="Search lead, subject…"
+          className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm w-full sm:w-60 focus:bg-white focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+        />
         <Button size="sm" variant="outline" onClick={clearFilters}>Clear</Button>
         {!isProduction && (
           <>

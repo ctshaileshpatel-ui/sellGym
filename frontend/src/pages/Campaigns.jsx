@@ -157,12 +157,12 @@ export default function Campaigns() {
   ) : null;
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-6 md:p-8 space-y-5">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between animate-fade-up">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#062056]">Campaigns</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#062056]">Campaigns</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Create sequences, manage priority order, and track live delivery progress.
+            Build outreach sequences, manage priority order, and monitor delivery progress.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -170,8 +170,8 @@ export default function Campaigns() {
             <RiBarChartBoxLine className="text-sm" />
             <span>Analytics</span>
           </Button>
-          <Button as={Link} to="/campaigns/add" variant="default" size="sm" className="no-underline hover:no-underline gap-1.5 bg-[#062056] hover:bg-[#0B2F70]">
-            <RiAddLine className="text-sm text-[#84F500]" />
+          <Button as={Link} to="/campaigns/add" variant="lime" size="sm" className="no-underline hover:no-underline gap-1.5">
+            <RiAddLine className="text-sm" />
             <span>Create campaign</span>
           </Button>
         </div>
@@ -179,54 +179,65 @@ export default function Campaigns() {
 
       {banner}
 
-      <Card className="p-4 animate-fade-up stagger-1">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-2xl border border-slate-200/85 bg-white/90 px-4 py-3 shadow-sm animate-fade-up stagger-1">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
+            <label htmlFor="campaigns-search" className="sr-only">Search campaigns</label>
             <input
+              id="campaigns-search"
+              name="campaignSearch"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search campaigns"
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm w-64 focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
-              aria-label="Search campaigns"
+              placeholder="Search campaigns…"
+              className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm w-full sm:w-64 focus:bg-white focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
             />
+            <label htmlFor="campaigns-sort" className="sr-only">Sort campaigns</label>
             <select
+              id="campaigns-sort"
+              name="campaignSort"
               value={sort}
               onChange={e => { setSort(e.target.value); setPage(1); }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
-              aria-label="Sort campaigns"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm w-full sm:w-44 focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
             >
-              <option value="priority">Priority</option>
-              <option value="name">Name</option>
-              <option value="created">Newest</option>
+              <option value="priority">Sort: Priority</option>
+              <option value="name">Sort: Name</option>
+              <option value="created">Sort: Newest</option>
             </select>
           </div>
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+          <span className="inline-flex items-center self-start sm:self-auto rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 whitespace-nowrap">
             {total === 0 ? '0 campaigns' : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)} of ${total}`}
           </span>
         </div>
-      </Card>
+      </div>
 
       {!loading && items.length === 0 && (
-        <Card className="text-center py-8 text-sm text-slate-500 animate-fade-up">
-          {query ? 'No campaigns match this search.' : <>No campaigns yet. <Link className="font-semibold text-[#0B2F70] hover:underline" to="/campaigns/add">Create campaign</Link>.</>}
+        <Card variant="subtle" className="text-center py-10 space-y-2 animate-fade-up">
+          <p className="text-sm font-semibold text-[#062056]">
+            {query ? 'No campaigns match this search.' : 'No campaigns yet'}
+          </p>
+          {!query && (
+            <div className="pt-1">
+              <Button as={Link} to="/campaigns/add" variant="default" size="sm">Create your first campaign</Button>
+            </div>
+          )}
         </Card>
       )}
 
       {items.length > 0 && (
         <>
-          <Card className="overflow-auto p-0 animate-fade-up stagger-2">
-            <table className="w-full table-auto border-collapse">
+          <Card variant="elevated" className="overflow-x-auto p-0 animate-fade-up stagger-2">
+            <table className="w-full table-auto border-collapse min-w-[720px]">
             <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                {isPriority && <><th className="py-3 pl-4 w-8"></th><th className="py-3 px-2 w-10 text-left">#</th></>}
-                <th className="py-3 px-4 text-left">Name</th>
-                <th className="py-3 px-3 text-left">Status</th>
-                <th className="py-3 px-3 text-center">Progress</th>
-                <th className="py-3 px-3 text-center">Replies</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+              <tr className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                {isPriority && <><th className="py-3.5 pl-4 w-8"></th><th className="py-3.5 px-2 w-10 text-left">#</th></>}
+                <th className="py-3.5 px-4 text-left">Campaign</th>
+                <th className="py-3.5 px-3 text-left">Status</th>
+                <th className="py-3.5 px-3 text-center">Progress</th>
+                <th className="py-3.5 px-3 text-center">Replies</th>
+                <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="text-sm">
               {items.map((c, idx) => {
                 // compute simple progress metrics using the stats object supplied by
                 // the backend.  we assume stats always exists because the schema
@@ -307,22 +318,13 @@ export default function Campaigns() {
                         <td className="py-3 px-2 text-slate-500 text-xs font-mono">{c.priority}</td>
                       </>
                     )}
-                    <td className="py-3 px-4 font-semibold">
-                      {isPaused ? (
-                        <span className="text-slate-500">
-                          {c.name}{' '}
-                          <span className="inline-block text-amber-700 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold rounded-full">PAUSED</span>
-                        </span>
-                      ) : isCompleted ? (
-                        <span>
-                          <Link to={`/campaigns/${c.id}`} className="text-emerald-700 hover:underline">{c.name}</Link>{' '}
-                          <span className="inline-block text-emerald-700 bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold rounded-full">DONE</span>
-                        </span>
-                      ) : (
-                        <Link to={`/campaigns/${c.id}`} className="text-[#0B2F70] hover:text-[#062056]">
-                          {c.name}
-                        </Link>
-                      )}
+                    <td className="py-3.5 px-4 font-semibold">
+                      <Link
+                        to={`/campaigns/${c.id}`}
+                        className={isPaused ? 'text-slate-600 hover:text-[#062056]' : 'text-[#062056] hover:text-[#0B2F70]'}
+                      >
+                        {c.name}
+                      </Link>
                     </td>
                     <td className="py-3 px-3">
                       <span className={statusClass}>{statusLabel}</span>
@@ -387,16 +389,12 @@ export default function Campaigns() {
           <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
             Previous
           </Button>
-          <span className="text-sm text-gray-600">Page {page} of {lastPage}</span>
+          <span className="text-sm text-slate-600">Page {page} of {lastPage}</span>
           <Button variant="outline" size="sm" disabled={page >= lastPage} onClick={() => setPage(p => p + 1)}>
             Next
           </Button>
         </div>
       )}
-
-      <div className="mt-4">
-        <Button as={Link} to="/campaigns/add" variant="default" className="no-underline hover:no-underline">Create campaign</Button>
-      </div>
     </div>
   );
 }

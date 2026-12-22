@@ -76,7 +76,7 @@ export default function DatePicker({ value, onChange, className = '' }) {
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-2 border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white hover:border-teal-400 transition-colors min-w-[140px] text-left"
+        className="flex items-center gap-2 border border-slate-200 rounded-xl px-3 py-1.5 text-sm bg-white hover:border-[#0B2F70]/50 transition-colors min-w-[140px] text-left shadow-sm"
       >
         <svg className="w-4 h-4 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
@@ -129,10 +129,10 @@ export default function DatePicker({ value, onChange, className = '' }) {
                   className={`
                     w-9 h-9 rounded-lg text-sm transition-colors flex items-center justify-center mx-auto
                     ${isSelected
-                      ? 'bg-teal-500 text-white font-semibold'
+                      ? 'bg-[#062056] text-white font-semibold shadow-sm'
                       : isToday
-                        ? 'bg-teal-50 text-teal-700 font-medium'
-                        : 'text-gray-700 hover:bg-gray-100'
+                        ? 'bg-lime-100 text-[#062056] font-semibold'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }
                   `}
                 >
@@ -147,7 +147,7 @@ export default function DatePicker({ value, onChange, className = '' }) {
             <button
               type="button"
               onClick={() => selectDate(new Date().getDate())}
-              className="text-xs text-teal-600 hover:text-teal-800 font-medium"
+              className="text-xs text-[#0B2F70] hover:text-[#062056] font-semibold"
             >
               Today
             </button>

@@ -1679,21 +1679,26 @@ export default function Inboxes() {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-8">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
       {/* header with add button */}
-      <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-bold">Inboxes</h1>
-          {user && (() => {
-            const activeCount = inboxes.filter((item) => !deletingIds.has(item.id)).length;
-            return (
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                {isSuperAdmin
-                  ? `${activeCount} / Unlimited (Admin)`
-                  : `${activeCount} / ${user.max_inboxes || 1} inboxes used`}
-              </span>
-            );
-          })()}
+      <div className="flex flex-wrap justify-between items-start gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#062056]">Inboxes</h1>
+            {user && (() => {
+              const activeCount = inboxes.filter((item) => !deletingIds.has(item.id)).length;
+              return (
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-lime-100 text-[#062056] border border-[#84F500]/50">
+                  {isSuperAdmin
+                    ? `${activeCount} / Unlimited (Admin)`
+                    : `${activeCount} / ${user.max_inboxes || 1} inboxes used`}
+                </span>
+              );
+            })()}
+          </div>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Connect Gmail OAuth, Microsoft 365, SMTP/IMAP, or HTTP Email APIs and monitor daily warm-up capacity.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           {!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1)) && (
@@ -1771,26 +1776,31 @@ export default function Inboxes() {
                   key={inbox.id}
                   disabled={isDeleting}
                   onClick={() => { if (isSelected) { tryCloseSidebar(); } else { setSelectedInbox(inbox); } }}
-                  className={`w-full text-left rounded-xl border px-5 py-4 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-blue-400 ${
+                  className={`w-full text-left rounded-2xl border px-5 py-4 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/30 ${
                     isDeleting
-                      ? 'border-red-200 bg-red-50/40 opacity-60 pointer-events-none'
+                      ? 'border-rose-200 bg-rose-50/40 opacity-60 pointer-events-none'
                       : isSelected
-                        ? 'border-blue-400 bg-blue-50 shadow-sm'
-                        : 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-sm'
+                        ? 'border-[#062056] bg-white ring-2 ring-[#062056]/10 shadow-md'
+                        : 'border-slate-200/90 bg-white/95 hover:border-slate-300 hover:shadow-sm'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-4">
+                  <div className="flex flex-wrap w-full items-center justify-between gap-4">
                     {/* Left: avatar + email */}
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-sm font-semibold shrink-0">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#062056] to-[#0B2F70] flex items-center justify-center text-[#84F500] text-sm font-extrabold shrink-0 shadow-sm">
                         {avatarLetter}
                       </div>
                       <div className="min-w-0">
-                        <p className="font-medium text-gray-900 text-sm leading-tight truncate">
-                          {inbox.email || '(Connected account)'}
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-semibold text-[#062056] text-sm leading-tight truncate">
+                            {inbox.email || '(Connected account)'}
+                          </p>
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600 shrink-0">
+                            {(inbox.provider || 'gmail').toUpperCase()}
+                          </span>
+                        </div>
                         {inbox.display_name && (
-                          <p className="text-xs text-gray-500 leading-tight mt-0.5 truncate">{inbox.display_name}</p>
+                          <p className="text-xs text-slate-500 leading-tight mt-0.5 truncate">{inbox.display_name}</p>
                         )}
                       </div>
                     </div>

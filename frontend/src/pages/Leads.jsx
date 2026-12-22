@@ -12,13 +12,13 @@ import { cn } from '../utils/cn';
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All statuses' },
-  { value: 'active', label: 'Enrollment: active' },
-  { value: 'contacted', label: 'Enrollment: contacted' },
-  { value: 'completed', label: 'Enrollment: completed' },
-  { value: 'bounced', label: 'Enrollment: bounced' },
-  { value: 'unsubscribed', label: 'Enrollment: unsubscribed' },
-  { value: 'wrong_person', label: 'Enrollment: wrong_person' },
-  { value: 'invalid', label: 'Verify: invalid' },
+  { value: 'active', label: 'Active' },
+  { value: 'contacted', label: 'Contacted' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'bounced', label: 'Bounced' },
+  { value: 'unsubscribed', label: 'Unsubscribed' },
+  { value: 'wrong_person', label: 'Wrong person' },
+  { value: 'invalid', label: 'Verify: Invalid' },
   { value: 'replied', label: 'Has reply' },
 ];
 
@@ -417,14 +417,14 @@ export default function Leads() {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-8 space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4 animate-fade-up">
         <div>
-          <h1 className="text-2xl font-semibold mb-1">Leads</h1>
-          <p className="text-sm text-gray-500 max-w-2xl">
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#062056]">Leads</h1>
+          <p className="text-sm text-slate-500 max-w-2xl mt-0.5">
             Search and manage contacts across campaigns. Use{' '}
-            <strong className="font-medium text-gray-700">Bounced &amp; Invalid</strong>{' '}
-            to fix addresses and put people back into the send flow (with verification when enabled).
+            <strong className="font-semibold text-[#062056]">Bounced &amp; Invalid</strong>{' '}
+            to repair addresses and re-enroll prospects cleanly.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -450,10 +450,10 @@ export default function Leads() {
           type="button"
           onClick={() => setTab(TAB_ALL)}
           className={cn(
-            'rounded-full border text-xs font-medium px-3 py-1.5 transition-colors',
+            'rounded-xl border text-xs font-semibold px-3.5 py-2 transition-all',
             tab === TAB_ALL
-              ? 'bg-teal-500 text-white border-teal-500'
-              : 'bg-white text-gray-600 border-gray-300 hover:border-teal-300 hover:bg-teal-50',
+              ? 'bg-[#062056] text-white border-[#062056] shadow-sm'
+              : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-[#062056]',
           )}
         >
           All leads
@@ -462,54 +462,70 @@ export default function Leads() {
           type="button"
           onClick={() => setTab(TAB_BOUNCED)}
           className={cn(
-            'rounded-full border text-xs font-medium px-3 py-1.5 transition-colors',
+            'rounded-xl border text-xs font-semibold px-3.5 py-2 transition-all',
             tab === TAB_BOUNCED
-              ? 'bg-teal-500 text-white border-teal-500'
-              : 'bg-white text-gray-600 border-gray-300 hover:border-teal-300 hover:bg-teal-50',
+              ? 'bg-[#062056] text-white border-[#062056] shadow-sm'
+              : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-[#062056]',
           )}
         >
           Bounced &amp; Invalid
         </button>
       </div>
 
-      {tab === TAB_ALL && (
-        <div className="flex flex-wrap gap-2 items-center">
-          <span className="text-sm text-gray-500">Status:</span>
-          {STATUS_OPTIONS.map((o) => (
+      <div className="rounded-2xl border border-slate-200/85 bg-white/90 p-4 shadow-sm space-y-3 animate-fade-up stagger-1">
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <div className="flex-1 max-w-md">
+            <label htmlFor="leads-search-input" className="sr-only">Search leads by email or name</label>
+            <input
+              id="leads-search-input"
+              name="leadSearch"
+              type="text"
+              placeholder="Search leads by email or name…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm focus:bg-white focus:border-[#0B2F70] focus:outline-none focus:ring-2 focus:ring-[#0B2F70]/15"
+            />
+          </div>
+          {tab === TAB_ALL && (
+            <div className="flex flex-wrap gap-1.5 items-center">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Status</span>
+              {STATUS_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => setStatusFilter(o.value)}
+                  className={cn(
+                    'rounded-full border text-xs font-semibold px-2.5 py-1 transition-colors whitespace-nowrap',
+                    statusFilter === o.value
+                      ? 'bg-[#062056] text-white border-[#062056]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-[#0B2F70]/40 hover:text-[#062056]',
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 items-center pt-2 border-t border-slate-100">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Interest</span>
+          {INTEREST_FILTER_OPTIONS.map((o) => (
             <button
               key={o.value}
               type="button"
-              onClick={() => setStatusFilter(o.value)}
+              onClick={() => setInterestFilter(o.value)}
               className={cn(
-                'rounded-full border text-xs font-medium px-3 py-1',
-                statusFilter === o.value
-                  ? 'bg-teal-500 text-white border-teal-500'
-                  : 'bg-white text-gray-600 border-gray-300 hover:border-teal-300 hover:bg-teal-50',
+                'rounded-full border text-xs font-semibold px-2.5 py-1 transition-colors whitespace-nowrap',
+                interestFilter === o.value
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/60',
               )}
             >
               {o.label}
             </button>
           ))}
         </div>
-      )}
-
-      <div className="flex flex-wrap gap-2 items-center">
-        <span className="text-sm text-gray-500">Interest:</span>
-        {INTEREST_FILTER_OPTIONS.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            onClick={() => setInterestFilter(o.value)}
-            className={cn(
-              'rounded-full border text-xs font-medium px-3 py-1',
-              interestFilter === o.value
-                ? 'bg-emerald-600 text-white border-emerald-600'
-                : 'bg-white text-gray-600 border-gray-300 hover:border-emerald-400 hover:bg-emerald-50',
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
       </div>
 
       {tab === TAB_BOUNCED && (
@@ -522,17 +538,6 @@ export default function Leads() {
         </Card>
       )}
 
-      <div className="flex flex-wrap gap-4 items-end">
-        <div className="flex-1 min-w-[200px] max-w-md">
-          <Input
-            label="Search"
-            placeholder="Email or name…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-      </div>
-
       {selectedCount > 0 && (
         <Card className="p-4 flex flex-wrap gap-3 items-center">
           <span className="text-sm font-medium text-gray-700">{selectedCount} selected</span>
@@ -540,8 +545,11 @@ export default function Leads() {
             Delete
           </Button>
           <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="leads-bulk-enrollment" className="sr-only">Bulk enrollment status</label>
             <select
-              className="rounded-md border-gray-300 text-sm shadow-sm focus:ring-2 focus:ring-teal-300"
+              id="leads-bulk-enrollment"
+              name="bulkEnrollmentStatus"
+              className="rounded-xl border-slate-200 text-sm shadow-sm focus:ring-2 focus:ring-[#0B2F70]/20"
               value={bulkEnrollmentStatus}
               onChange={(e) => setBulkEnrollmentStatus(e.target.value)}
             >
@@ -550,7 +558,7 @@ export default function Leads() {
               <option value="completed">completed</option>
               <option value="bounced">bounced</option>
               <option value="unsubscribed">unsubscribed</option>
-              <option value="wrong_person">wrong_person</option>
+              <option value="wrong_person">wrong person</option>
             </select>
             <Button type="button" variant="outline" size="sm" onClick={handleBulkStatus}>
               Apply enrollment
@@ -564,17 +572,19 @@ export default function Leads() {
         </Card>
       )}
 
-      <Card className="overflow-x-auto max-w-full min-w-0">
-        <div className="px-4 py-2 text-sm text-gray-500 border-b border-gray-100">
-          {leads.length} lead{leads.length !== 1 ? 's' : ''}
-          {tab === TAB_BOUNCED ? ' (bounced or invalid)' : ''}
+      <Card variant="elevated" className="overflow-x-auto max-w-full min-w-0 p-0">
+        <div className="px-4 py-3 text-xs font-semibold text-slate-500 border-b border-slate-100 flex items-center justify-between">
+          <span>
+            {leads.length} lead{leads.length !== 1 ? 's' : ''}
+            {tab === TAB_BOUNCED ? ' (bounced or invalid)' : ''}
+          </span>
         </div>
         {pageFullySelected && !allSelected && (
-          <div className="mx-4 mt-3 flex items-center justify-between rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm">
+          <div className="mx-4 mt-3 flex items-center justify-between rounded-xl border border-[#062056]/20 bg-[#062056]/5 px-4 py-2.5 text-xs font-medium text-[#062056]">
             <span>All {pageSelectedCount} leads on this page are selected.</span>
             <button
               type="button"
-              className="font-medium text-teal-700 hover:underline"
+              className="font-bold text-[#0B2F70] hover:underline"
               onClick={selectAllLeads}
             >
               Select all {leadsTotal.toLocaleString()} leads
@@ -583,11 +593,11 @@ export default function Leads() {
         )}
 
         {allSelected && (
-          <div className="mx-4 mt-3 flex items-center justify-between rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm">
+          <div className="mx-4 mt-3 flex items-center justify-between rounded-xl border border-[#062056]/20 bg-[#062056]/5 px-4 py-2.5 text-xs font-medium text-[#062056]">
             <span>{(leadsTotal - excludedIds.size).toLocaleString()} of {leadsTotal.toLocaleString()} leads selected.</span>
             <button
               type="button"
-              className="font-medium text-gray-600 hover:underline"
+              className="font-bold text-slate-600 hover:underline"
               onClick={clearLeadSelection}
             >
               Clear selection
@@ -597,47 +607,51 @@ export default function Leads() {
 
         <table className="min-w-max w-full table-auto border-collapse text-sm">
           <thead>
-            <tr className="text-left text-gray-600 border-b">
-              <th className="p-2 w-10">
+            <tr className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <th className="py-3.5 px-4 w-10">
                 <input
+                  id="leads-select-all-page"
+                  name="selectAllPage"
                   type="checkbox"
-                  className="rounded"
+                  className="rounded border-slate-300 text-[#062056] focus:ring-[#0B2F70]"
                   checked={pageFullySelected}
                   onChange={(e) => togglePageSelection(e.target.checked)}
                   aria-label="Select all"
                 />
               </th>
-              <th className="p-2">Email</th>
-              <th className="p-2">Name</th>
-              <th className="p-2">Verify / enrollments</th>
-              <th className="p-2">Campaigns</th>
-              <th className="p-2">Sending inbox</th>
-              <th className="p-2">Enrolled</th>
-              {tab === TAB_BOUNCED && <th className="p-2 min-w-[200px]">New email</th>}
-              {tab === TAB_BOUNCED && <th className="p-2 w-44">Actions</th>}
+              <th className="py-3.5 px-3">Email</th>
+              <th className="py-3.5 px-3">Name</th>
+              <th className="py-3.5 px-3">Status &amp; Verification</th>
+              <th className="py-3.5 px-3">Campaigns</th>
+              <th className="py-3.5 px-3">Sending Inbox</th>
+              <th className="py-3.5 px-4">Enrolled</th>
+              {tab === TAB_BOUNCED && <th className="py-3.5 px-3 min-w-[200px]">New email</th>}
+              {tab === TAB_BOUNCED && <th className="py-3.5 px-4 w-44">Actions</th>}
             </tr>
           </thead>
           <tbody>
             {leads.length === 0 ? (
               <tr>
-                <td colSpan={tab === TAB_BOUNCED ? 9 : 7} className="p-8 text-center text-gray-500">
+                <td colSpan={tab === TAB_BOUNCED ? 9 : 7} className="p-8 text-center text-slate-500">
                   No leads match this view.
                 </td>
               </tr>
             ) : (
               leads.map((l) => (
-                <tr key={l.id} className="even:bg-gray-50 dark:even:bg-gray-800/40 border-b border-gray-100">
-                  <td className="p-2 align-top">
+                <tr key={l.id} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="py-3 px-4 align-top">
                     <input
+                      id={`lead-select-${l.id}`}
+                      name={`lead-${l.id}`}
                       type="checkbox"
-                      className="rounded"
+                      className="rounded border-slate-300 text-[#062056] focus:ring-[#0B2F70]"
                       checked={allSelected ? !excludedIds.has(l.id) : selectedIds.has(l.id)}
                       onChange={() => toggleOne(l.id)}
                       aria-label={`Select ${l.email}`}
                     />
                   </td>
-                  <td className="p-2 align-top font-mono text-xs">
-                    <Link to={`/leads/${l.id}`} className="text-teal-600 hover:underline">
+                  <td className="py-3 px-3 align-top font-mono text-xs">
+                    <Link to={`/leads/${l.id}`} className="font-semibold text-[#0B2F70] hover:text-[#062056]">
                       {l.email}
                     </Link>
                   </td>
