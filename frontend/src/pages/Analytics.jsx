@@ -23,7 +23,6 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  Legend,
   CartesianGrid,
 } from 'recharts';
 
@@ -100,13 +99,10 @@ export default function Analytics() {
 
   const [hideSeries, setHideSeries] = useState({
     sent: false,
-    totalOpens: false,
     uniqueOpens: false,
     totalReplies: false,
-    totalClicks: false,
-    uniqueClicks: false,
+    totalClicks: true,
   });
-  const initializedRef = useRef(false);
   const [zoomRange, setZoomRange] = useState({ start: 0, end: 0 });
   const activeChartIdxRef = useRef(null);
   const chartContainerRef = useRef(null);
@@ -196,37 +192,23 @@ export default function Analytics() {
     summary.forEach(row => {
       const d = row.date;
       if (!dailyMap[d]) {
-        dailyMap[d] = { date: d, sent: 0, totalOpens: 0, uniqueOpens: 0, totalReplies: 0, totalClicks: 0, uniqueClicks: 0 };
+        dailyMap[d] = { date: d, sent: 0, totalOpens: 0, uniqueOpens: 0, totalReplies: 0, totalClicks: 0 };
       }
       dailyMap[d].sent += row.sent;
       dailyMap[d].totalOpens += row.total_opens;
-      dailyMap[d].uniqueOpens += row.unique_opens;
+      dailyMap[d].uniqueOpens += row.unique_opens || row.total_opens || 0;
       dailyMap[d].totalReplies += row.total_replies;
       dailyMap[d].totalClicks += row.total_clicks;
-      dailyMap[d].uniqueClicks += row.unique_clicks;
     });
     return fillDateRange(dailyMap, startDate, endDate);
   }, [summary, startDate, endDate]);
 
   const seriesList = [
     { key: 'sent', name: 'Sent', stroke: '#062056', fillId: 'gradSent' },
-    { key: 'uniqueOpens', name: 'Unique Opens', stroke: '#65a30d', fillId: 'gradUniqueOpens' },
-    { key: 'totalOpens', name: 'Total Opens', stroke: '#f59e0b', fillId: 'gradTotalOpens' },
+    { key: 'uniqueOpens', name: 'Opens', stroke: '#65a30d', fillId: 'gradUniqueOpens' },
     { key: 'totalReplies', name: 'Replies', stroke: '#10b981', fillId: 'gradReplies' },
-    { key: 'totalClicks', name: 'Total Clicks', stroke: '#0ea5e9', fillId: 'gradTotalClicks' },
-    { key: 'uniqueClicks', name: 'Unique Clicks', stroke: '#8b5cf6', fillId: 'gradUniqueClicks' },
+    { key: 'totalClicks', name: 'Clicks', stroke: '#0ea5e9', fillId: 'gradTotalClicks' },
   ];
-
-  useEffect(() => {
-    if (!initializedRef.current && chartData.length > 0 && chartData.some(d => seriesList.some(s => d[s.key] > 0))) {
-      const newHide = {};
-      seriesList.forEach(s => {
-        newHide[s.key] = chartData.every(d => d[s.key] === 0);
-      });
-      setHideSeries(prev => ({ ...prev, ...newHide }));
-      initializedRef.current = true;
-    }
-  }, [chartData]);
 
   useEffect(() => {
     setZoomRange({ start: 0, end: Math.max(0, chartData.length - 1) });
@@ -279,8 +261,16 @@ export default function Analytics() {
 
   const formatXDate = (d) => {
     if (!d) return '';
-    const parts = d.split('-');
-    return `${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
+    const dt = new Date(d + 'T00:00:00');
+    if (Number.isNaN(dt.getTime())) return d;
+    return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+
+  const seriesTotals = {
+    sent: rangeSent,
+    uniqueOpens: rangeUniqueOpens || rangeTotalOpens,
+    totalReplies: rangeReplies,
+    totalClicks: rangeClicks,
   };
 
   const boardLastPage = Math.max(1, Math.ceil(board.total / BOARD_PAGE_SIZE));
@@ -485,59 +475,87 @@ export default function Analytics() {
         </div>
       )}
 
-      {/* Interactive Outreach Performance Chart */}
+      {/* Simple, High-Clarity Outreach Performance Chart */}
       <Card variant="elevated" className="p-5 sm:p-6 animate-fade-up stagger-2">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#062056]/10 text-[#062056]">
               <RiPulseLine className="text-lg" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-[#062056]">Outreach Performance</h2>
-              <p className="text-[11px] text-slate-500">Click legend pills to isolate metrics · Scroll chart to zoom</p>
+              <h2 className="text-sm font-bold text-[#062056]">Daily Outreach Trend</h2>
+              <p className="text-[11px] text-slate-500">Sent emails vs. opens and replies · Click a badge to show/hide</p>
             </div>
           </div>
-          {!hasChartActivity && (
-            <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-700">
-              No activity in selected dates
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {seriesList.map(s => {
+              const active = !hideSeries[s.key];
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => toggleSeries(s.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-all ${
+                    active
+                      ? 'border-slate-200 bg-white text-[#062056] shadow-sm hover:border-slate-300'
+                      : 'border-slate-200/80 bg-slate-50 text-slate-400 hover:text-slate-600'
+                  }`}
+                >
+                  <span
+                    className="inline-block w-2.5 h-2.5 rounded-full transition-opacity"
+                    style={{ background: s.stroke, opacity: active ? 1 : 0.35 }}
+                  />
+                  <span>{s.name}</span>
+                  <span className="font-mono text-[11px] opacity-75">({(seriesTotals[s.key] || 0).toLocaleString()})</span>
+                </button>
+              );
+            })}
+            {!hasChartActivity && (
+              <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-700">
+                No activity in range
+              </span>
+            )}
+          </div>
         </div>
-        <div ref={chartContainerRef} className="w-full" style={{ height: 290, minWidth: 0 }}>
-          <ResponsiveContainer width="100%" height={290} minWidth={0}>
-            <ReAreaChart data={displayData} onMouseMove={handleChartMouseMove} margin={{ top: 12, right: 16, left: -12, bottom: 8 }}>
+        <div ref={chartContainerRef} className="w-full" style={{ height: 260, minWidth: 0 }}>
+          <ResponsiveContainer width="100%" height={260} minWidth={0}>
+            <ReAreaChart data={displayData} onMouseMove={handleChartMouseMove} margin={{ top: 10, right: 12, left: -16, bottom: 4 }}>
               <defs>
                 <linearGradient id="gradSent" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#062056" stopOpacity={0.28} />
-                  <stop offset="95%" stopColor="#062056" stopOpacity={0.02} />
+                  <stop offset="5%" stopColor="#062056" stopOpacity={0.18} />
+                  <stop offset="95%" stopColor="#062056" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="gradUniqueOpens" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#84F500" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#84F500" stopOpacity={0.02} />
-                </linearGradient>
-                <linearGradient id="gradTotalOpens" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.28} />
-                  <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
+                  <stop offset="5%" stopColor="#84F500" stopOpacity={0.24} />
+                  <stop offset="95%" stopColor="#84F500" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="gradReplies" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.22} />
+                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="gradTotalClicks" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.28} />
-                  <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.02} />
-                </linearGradient>
-                <linearGradient id="gradUniqueClicks" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.02} />
+                  <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.18} />
+                  <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatXDate} />
-              <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+              <XAxis
+                dataKey="date"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickFormatter={formatXDate}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                allowDecimals={false}
+                axisLine={false}
+                tickLine={false}
+              />
               <Tooltip
                 wrapperStyle={{ zIndex: 40 }}
+                labelFormatter={formatXDate}
                 contentStyle={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                  backgroundColor: 'rgba(255, 255, 255, 0.98)',
                   backdropFilter: 'blur(10px)',
                   borderRadius: '12px',
                   border: '1px solid #e2e8f0',
@@ -545,7 +563,7 @@ export default function Analytics() {
                   fontSize: '12px',
                 }}
               />
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
               {seriesList.map(s => (
                 <Area
                   key={s.key}
@@ -553,37 +571,14 @@ export default function Analytics() {
                   type="monotone"
                   dataKey={s.key}
                   stroke={s.stroke}
-                  strokeWidth={2.2}
+                  strokeWidth={2.5}
                   fill={`url(#${s.fillId})`}
-                  dot={{ r: 3, strokeWidth: 1.5, fill: '#fff' }}
-                  activeDot={{ r: 5 }}
+                  dot={false}
+                  activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }}
                   isAnimationActive={false}
                   hide={hideSeries[s.key]}
                 />
               ))}
-              <Legend
-                verticalAlign="bottom"
-                align="center"
-                content={() => (
-                  <div className="flex flex-wrap justify-center gap-2 pt-3">
-                    {seriesList.map(s => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        onClick={() => toggleSeries(s.key)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all ${
-                          hideSeries[s.key]
-                            ? 'border-slate-200 bg-slate-50 text-slate-400 opacity-60'
-                            : 'border-slate-200 bg-white text-slate-700 shadow-sm hover:border-slate-300'
-                        }`}
-                      >
-                        <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: s.stroke }} />
-                        <span>{s.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              />
             </ReAreaChart>
           </ResponsiveContainer>
         </div>
