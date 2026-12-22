@@ -647,9 +647,16 @@ export default function Unibox() {
                       }`}
                     >
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                          <span className="text-xs uppercase tracking-wide font-semibold text-gray-600">
-                            {msg.direction === 'sent' ? 'Sent' : 'Received'}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs uppercase tracking-wide font-semibold text-gray-600">
+                              {msg.direction === 'sent' ? 'Sent' : 'Received'}
+                            </span>
+                            {msg.source === 'inbound_reply' && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
+                                Campaign Reply
+                              </span>
+                            )}
+                          </div>
                           <span className="text-xs text-gray-500">{formatDateTime(msg.timestamp)}</span>
                         </div>
                         <div className="text-xs text-gray-500 mb-2">

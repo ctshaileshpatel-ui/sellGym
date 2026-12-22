@@ -517,6 +517,7 @@ def _build_email_message(
     message_id: Optional[str] = None,
     list_unsubscribe_url: Optional[str] = None,
     list_unsubscribe_one_click: bool = True,
+    reply_to_email: Optional[str] = None,
 ) -> EmailMessage:
     """Build an EmailMessage using Python's stdlib email module (policy.SMTP)."""
     msg = EmailMessage(policy=email.policy.SMTP)
@@ -548,6 +549,8 @@ def _build_email_message(
     msg["From"] = f"{from_name} <{from_email}>" if from_name else from_email
     msg["To"] = to_email
     msg["Subject"] = subject
+    if reply_to_email:
+        msg["Reply-To"] = reply_to_email
     if message_id:
         msg["Message-ID"] = message_id
 
@@ -625,6 +628,7 @@ def _send_via_gmail(
     google_client_id: str = "",
     google_client_secret: str = "",
     retry_on_auth_fail: bool = True,
+    reply_to_email: Optional[str] = None,
 ) -> Optional[SendResult]:
     """
     Send one email via Gmail API using an OAuth access token or ``GmailAccount``
@@ -708,7 +712,8 @@ def _send_via_gmail(
         return None
 
     # compose the MIME message using Python stdlib (no external deps)
-    message_id = make_msgid()
+    sender_domain = from_email.split("@")[-1] if "@" in (from_email or "") else None
+    message_id = make_msgid(domain=sender_domain) if sender_domain else make_msgid()
     msg = _build_email_message(
         to_email=to_email,
         subject=subject,
@@ -721,6 +726,7 @@ def _send_via_gmail(
         message_id=message_id,
         list_unsubscribe_url=list_unsubscribe_url,
         list_unsubscribe_one_click=list_unsubscribe_one_click,
+        reply_to_email=reply_to_email,
     )
 
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
@@ -749,24 +755,32 @@ def _send_via_gmail(
                 gmail_account.token_expiry = creds.expiry
             gmail_account.updated_at = datetime.utcnow()
 
-        # second call to get the real Message-ID header
+        # Send-only accounts (https://www.googleapis.com/auth/gmail.send) cannot call
+        # messages.get(); reuse our RFC-2822 Message-ID directly instead of triggering
+        # a 403 insufficientPermissions read call. Only probe messages.get() when the
+        # legacy account explicitly carries a Gmail read scope.
         real_message_id = message_id
-        if gmail_msg_id:
-            get_resp = (
-                service.users()
-                .messages()
-                .get(
-                    userId="me",
-                    id=gmail_msg_id,
-                    format="metadata",
-                    metadataHeaders=["Message-Id"],
+        from app.reply_routing import has_gmail_read_scope
+
+        if gmail_msg_id and has_gmail_read_scope(getattr(gmail_account, "scopes", None)):
+            try:
+                get_resp = (
+                    service.users()
+                    .messages()
+                    .get(
+                        userId="me",
+                        id=gmail_msg_id,
+                        format="metadata",
+                        metadataHeaders=["Message-Id"],
+                    )
+                    .execute(num_retries=3)
                 )
-                .execute(num_retries=3)
-            )
-            for header in get_resp.get("payload", {}).get("headers", []):
-                if header.get("name", "").lower() == "message-id":
-                    real_message_id = header["value"]
-                    break
+                for header in get_resp.get("payload", {}).get("headers", []):
+                    if header.get("name", "").lower() == "message-id":
+                        real_message_id = header["value"]
+                        break
+            except Exception as get_exc:
+                log.debug("Optional messages.get metadata lookup skipped: %s", get_exc)
 
         _log_gmail_call(
             to_email,
@@ -870,6 +884,7 @@ def _send_via_gmail(
                         google_client_id=google_client_id,
                         google_client_secret=google_client_secret,
                         retry_on_auth_fail=False,
+                        reply_to_email=reply_to_email,
                     )
                 if not outcome.permanent:
                     return None
@@ -931,6 +946,7 @@ def send_email(
     reply_graph_message_id: Optional[str] = None,
     smtp_account: Optional[SmtpAccount] = None,
     http_email_account: Optional[HttpEmailAccount] = None,
+    reply_to_email: Optional[str] = None,
 ) -> Optional[SendResult | SendFailure]:
     """Send one email via Gmail API or Microsoft Graph API.
 
@@ -981,6 +997,7 @@ def send_email(
             http_email_account=http_email_account,
             list_unsubscribe_url=list_unsubscribe_url,
             list_unsubscribe_one_click=list_unsubscribe_one_click,
+            reply_to_email=reply_to_email,
         )
 
     if provider == "smtp":
@@ -999,6 +1016,7 @@ def send_email(
             smtp_account=smtp_account,
             list_unsubscribe_url=list_unsubscribe_url,
             list_unsubscribe_one_click=list_unsubscribe_one_click,
+            reply_to_email=reply_to_email,
         )
 
     if provider == "office365":
@@ -1022,6 +1040,7 @@ def send_email(
             office365_client_secret=office365_client_secret,
             office365_tenant_id=office365_tenant_id,
             reply_graph_message_id=reply_graph_message_id,
+            reply_to_email=reply_to_email,
         )
 
     # Default: Gmail
@@ -1045,6 +1064,7 @@ def send_email(
         list_unsubscribe_one_click=list_unsubscribe_one_click,
         google_client_id=google_client_id,
         google_client_secret=google_client_secret,
+        reply_to_email=reply_to_email,
     )
 
 
@@ -1103,6 +1123,7 @@ def _send_via_office365(
     office365_tenant_id: str = "",
     reply_graph_message_id: Optional[str] = None,
     retry_on_auth_fail: bool = True,
+    reply_to_email: Optional[str] = None,
 ) -> Optional[SendResult | SendFailure]:
     """Send one email via Microsoft Graph API using raw MIME format.
 
@@ -1120,21 +1141,11 @@ def _send_via_office365(
         log.error("Office 365 send: no access token for %s", _mask_email(from_email))
         return None
 
-    # ── choose send strategy ────────────────────────────────────────────────
-    # When we have a real Graph message ID (not a local surrogate), we use the
-    # Graph Reply API.  This is the ONLY reliable way to keep replies in the
-    # same Outlook thread: Exchange threads by its proprietary conversationIndex
-    # header (a binary blob), which Graph sets automatically on the reply draft.
-    # sendMail cannot set conversationIndex, so it always creates a new thread
-    # from Outlook's perspective even if In-Reply-To / References are correct.
     use_reply_api = (
         reply_graph_message_id
         and not reply_graph_message_id.startswith("local-")
     )
 
-    # Build the MIME message once — same path as Gmail, so List-Unsubscribe,
-    # List-Unsubscribe-Post, In-Reply-To, References etc. are all set as
-    # normal RFC 2822 headers without any provider-specific workaround.
     message_id = make_msgid()
     mime_msg = _build_email_message(
         to_email=to_email,
@@ -1148,6 +1159,7 @@ def _send_via_office365(
         message_id=message_id,
         list_unsubscribe_url=list_unsubscribe_url,
         list_unsubscribe_one_click=list_unsubscribe_one_click,
+        reply_to_email=reply_to_email,
     )
     raw_mime: bytes = mime_msg.as_bytes()
 
@@ -1294,6 +1306,7 @@ def _send_via_office365(
                         office365_tenant_id=office365_tenant_id,
                         reply_graph_message_id=reply_graph_message_id,
                         retry_on_auth_fail=False,
+                        reply_to_email=reply_to_email,
                     )
             err_type = "auth_failed" if status_code == 401 else "permission_denied"
             return SendFailure(
@@ -1367,6 +1380,7 @@ def _send_via_smtp(
     smtp_account: SmtpAccount | None = None,
     list_unsubscribe_url: Optional[str] = None,
     list_unsubscribe_one_click: bool = True,
+    reply_to_email: Optional[str] = None,
 ) -> Optional[SendResult | SendFailure]:
     """Send one email via a generic SMTP relay (stdlib ``smtplib``).
 
@@ -1397,6 +1411,7 @@ def _send_via_smtp(
         message_id=message_id,
         list_unsubscribe_url=list_unsubscribe_url,
         list_unsubscribe_one_click=list_unsubscribe_one_click,
+        reply_to_email=reply_to_email,
     )
     raw_bytes: bytes = mime_msg.as_bytes()
     # Thread key: the root message of the chain (first References entry) or
@@ -1574,6 +1589,7 @@ def _send_via_http_api(
     http_email_account: HttpEmailAccount | None = None,
     list_unsubscribe_url: Optional[str] = None,
     list_unsubscribe_one_click: bool = True,
+    reply_to_email: Optional[str] = None,
 ) -> Optional[SendResult | SendFailure]:
     """Send one email via HTTPS API (Resend, Brevo, or SendGrid)."""
     import httpx
@@ -1614,6 +1630,8 @@ def _send_via_http_api(
                 payload["htmlContent"] = body
             else:
                 payload["textContent"] = body
+            if reply_to_email:
+                payload["replyTo"] = {"email": reply_to_email}
         elif provider_type == "sendgrid":
             url = "https://api.sendgrid.com/v3/mail/send"
             req_headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
@@ -1624,6 +1642,8 @@ def _send_via_http_api(
                 "content": [{"type": "text/html" if is_html else "text/plain", "value": body}],
                 "headers": headers_dict,
             }
+            if reply_to_email:
+                payload["reply_to"] = {"email": reply_to_email}
         else:
             # Default: Resend
             url = "https://api.resend.com/emails"
@@ -1638,6 +1658,8 @@ def _send_via_http_api(
                 payload["html"] = body
             else:
                 payload["text"] = body
+            if reply_to_email:
+                payload["reply_to"] = reply_to_email
 
         with httpx.Client(timeout=20.0) as client:
             resp = client.post(url, json=payload, headers=req_headers)

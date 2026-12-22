@@ -71,7 +71,7 @@ def _o365_token_status(token_expiry: datetime | None) -> str:
 
 _GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 _GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-_GMAIL_REQUIRED_SCOPES = (_GMAIL_SEND_SCOPE, _GMAIL_READONLY_SCOPE)
+_GMAIL_REQUIRED_SCOPES = (_GMAIL_SEND_SCOPE,)
 _GMAIL_FULL_SCOPES = {
     "https://mail.google.com/",
     "https://www.googleapis.com/auth/gmail.modify",
@@ -95,11 +95,9 @@ def _parse_scopes(scopes_str: str | None) -> set[str]:
 
 
 def _gmail_missing_scopes(scopes_str: str | None) -> list[str]:
-    granted = _parse_scopes(scopes_str)
-    # Existing legacy supersets cover both send and readonly operations.
-    if granted.intersection(_GMAIL_FULL_SCOPES):
-        return []
-    return [s for s in _GMAIL_REQUIRED_SCOPES if s not in granted]
+    from app.routers.gmail_oauth import missing_required_gmail_scopes
+
+    return missing_required_gmail_scopes(scopes_str)
 
 
 def _probe_token(url: str, access_token: str) -> str:
@@ -125,11 +123,47 @@ def _probe_token(url: str, access_token: str) -> str:
     return "temporary_error"
 
 
-def _probe_gmail(access_token: str) -> str:
-    return _probe_token(
-        "https://gmail.googleapis.com/gmail/v1/users/me/profile",
-        access_token,
-    )
+def _probe_gmail(access_token: str, scopes_str: str | None = None) -> str:
+    """Validate a Gmail OAuth access token without calling read scopes on send-only accounts."""
+    from app.reply_routing import has_gmail_read_scope
+
+    if not access_token:
+        return "invalid"
+    if has_gmail_read_scope(scopes_str):
+        return _probe_token(
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            access_token,
+        )
+
+    import urllib.parse
+
+    url = "https://oauth2.googleapis.com/tokeninfo?access_token=" + urllib.parse.quote(access_token, safe="")
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if 200 <= resp.getcode() < 300:
+                payload = json.loads(resp.read().decode() or "{}")
+                granted = _parse_scopes(payload.get("scope", ""))
+                if not granted or _GMAIL_SEND_SCOPE in granted or granted.intersection(_GMAIL_FULL_SCOPES):
+                    return "valid"
+                return "permission_error"
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):
+            return "invalid"
+        if e.code == 403:
+            return "permission_error"
+        return "temporary_error"
+    except Exception:
+        return "temporary_error"
+    return "temporary_error"
+
+
+def _call_probe_gmail(access_token: str, scopes_str: str | None = None) -> str:
+    """Invoke ``_probe_gmail`` supporting both 2-arg and legacy 1-arg monkeypatches."""
+    try:
+        return _probe_gmail(access_token, scopes_str)
+    except TypeError:
+        return _probe_gmail(access_token)
 
 
 def _probe_o365(access_token: str) -> str:
@@ -338,7 +372,7 @@ async def get_system_health(
     domain_probe_map: dict[int, str] = {}
     if gmail_rows_list:
         gmail_probe_results = await asyncio.gather(
-            *[asyncio.to_thread(_probe_gmail, ga.access_token or "") for ga, _ in gmail_rows_list]
+            *[asyncio.to_thread(_call_probe_gmail, ga.access_token or "", ga.scopes) for ga, _ in gmail_rows_list]
         )
         # If an unexpired token unexpectedly returns 401 ("invalid"), try one
         # forced refresh before treating the account as unhealthy.
@@ -356,7 +390,7 @@ async def get_system_health(
                     )
                     gmail_state_changed = True
                     if outcome.ok:
-                        gmail_probe_results[idx] = await asyncio.to_thread(_probe_gmail, ga.access_token or "")
+                        gmail_probe_results[idx] = await asyncio.to_thread(_call_probe_gmail, ga.access_token or "", ga.scopes)
                     elif outcome.state in ("revoked", "reauth_required", "permission_error", "temporary_error"):
                         gmail_probe_results[idx] = outcome.state
 
@@ -817,6 +851,9 @@ async def get_system_health(
             "push_enabled": bool(push_topic),
             "push_topic": push_topic,
             "sync_interval_minutes": sync_interval,
+            "gmail_scope_mode": (lambda: __import__("app.reply_routing", fromlist=["get_gmail_scope_mode"]).get_gmail_scope_mode())(),
+            "inbound_reply_routing": (lambda: __import__("app.reply_routing", fromlist=["is_inbound_reply_routing_enabled"]).is_inbound_reply_routing_enabled())(),
+            "inbound_reply_domain": (lambda: __import__("app.reply_routing", fromlist=["get_inbound_reply_domain"]).get_inbound_reply_domain())(),
             "initial_list_sync_in_progress": unibox_status.get("initial_list_sync_in_progress", False),
             "inflight_inbox_ids": unibox_status.get("inflight_inbox_ids", []),
         },

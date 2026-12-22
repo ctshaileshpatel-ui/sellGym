@@ -476,7 +476,7 @@ def mark_gmail_api_permission_error(gmail_account: GmailAccount, message: str = 
     gmail_account.last_error = (
         message[:300]
         if message
-        else "Missing required Gmail permissions. Reconnect and approve Gmail Send & Read-Only access."
+        else "Missing required Gmail Send permission. Reconnect and approve Gmail Send access."
     )
     gmail_account.last_error_at = now
     gmail_account.updated_at = now
@@ -525,7 +525,7 @@ def derive_gmail_connection_state(
         severity = "error"
         reason = (
             ga.last_error
-            or "Missing required Gmail permissions (Send and Read-Only). Reconnect and approve all requested scopes."
+            or "Missing required Gmail Send permission. Reconnect and approve the requested permission."
         )
         reconnect_required = True
         token_status = "expired"

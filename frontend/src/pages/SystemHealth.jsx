@@ -342,13 +342,22 @@ function CheckMeta({ check }) {
   if (check.id === 'unibox_sync') {
     return (
       <div className="mt-1 border-t border-gray-100 pt-2 space-y-1.5">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Push notifications</span>
-          {check.meta.pushEnabled
-            ? <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full font-medium">Enabled</span>
-            : <span className="text-xs bg-gray-100  text-gray-600  px-1.5 py-0.5 rounded-full font-medium">Polling</span>
-          }
-        </div>
+        {check.meta.sendOnlyInboundActive ? (
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-gray-500">Reply capture</span>
+            <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full font-medium">
+              {check.meta.inboundReplyDomain || 'reply.sellgym.in'} (Send-Only)
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-gray-500">Push notifications</span>
+            {check.meta.pushEnabled
+              ? <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full font-medium">Enabled</span>
+              : <span className="text-xs bg-gray-100  text-gray-600  px-1.5 py-0.5 rounded-full font-medium">Polling</span>
+            }
+          </div>
+        )}
         {check.meta.syncInProgress && (
           <div className="flex items-center gap-1.5 text-xs text-blue-600">
             <RiRefreshLine size={13} className="animate-spin" />

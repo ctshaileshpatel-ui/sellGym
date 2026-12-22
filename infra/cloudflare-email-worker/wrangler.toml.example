@@ -1,0 +1,9 @@
+name = "sellgym-inbound-reply"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+SELLGYM_INBOUND_URL = "https://app.sellgym.in/api/inbound/reply"
+
+# Set secret via:
+# npx wrangler secret put SELLGYM_INBOUND_SECRET

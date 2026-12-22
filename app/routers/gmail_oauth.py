@@ -31,15 +31,18 @@ callback_router = APIRouter(tags=["gmail-oauth"])
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 GMAIL_PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-GMAIL_REQUIRED_SCOPES = (GMAIL_SEND_SCOPE, GMAIL_READONLY_SCOPE)
+GMAIL_OPENID_SCOPES = ("openid", "email")
+GMAIL_REQUIRED_SCOPES = (GMAIL_SEND_SCOPE,)
+GMAIL_AUTH_SCOPES = (GMAIL_SEND_SCOPE, *GMAIL_OPENID_SCOPES)
 GMAIL_LEGACY_FULL_SCOPES = {
     "https://mail.google.com/",
     "https://www.googleapis.com/auth/gmail.modify",
 }
-GMAIL_SCOPE = " ".join(GMAIL_REQUIRED_SCOPES)
+GMAIL_SCOPE = " ".join(GMAIL_AUTH_SCOPES)
 
 
 def _parse_scopes(scopes_str: str | None) -> list[str]:
@@ -62,14 +65,31 @@ def _parse_scopes(scopes_str: str | None) -> list[str]:
 def missing_required_gmail_scopes(scopes_str: str | None) -> list[str]:
     """Return required Gmail scopes missing from *scopes_str*.
 
-    Existing legacy tokens carrying ``mail.google.com`` or ``gmail.modify`` cover
-    both send and read-only operations and continue working without forced
-    reauthorization.
+    Send-only mode requires ``gmail.send`` (plus legacy supersets ``mail.google.com``
+    or ``gmail.modify`` when already present on existing connections). When
+    ``SELLGYM_GMAIL_SCOPE_MODE=legacy_read_send`` is explicitly enabled for
+    rollback, both ``gmail.send`` and ``gmail.readonly`` are required.
     """
+    from app.reply_routing import is_gmail_send_only_mode
+
     granted = set(_parse_scopes(scopes_str))
     if granted & GMAIL_LEGACY_FULL_SCOPES:
         return []
-    return [scope for scope in GMAIL_REQUIRED_SCOPES if scope not in granted]
+    required = (
+        (GMAIL_SEND_SCOPE,)
+        if is_gmail_send_only_mode()
+        else (GMAIL_SEND_SCOPE, GMAIL_READONLY_SCOPE)
+    )
+    return [scope for scope in required if scope not in granted]
+
+
+def active_gmail_auth_scope_string() -> str:
+    """Return the space-separated Google OAuth scope string for inbox connection."""
+    from app.reply_routing import is_gmail_send_only_mode
+
+    if is_gmail_send_only_mode():
+        return " ".join((GMAIL_SEND_SCOPE, *GMAIL_OPENID_SCOPES))
+    return " ".join((GMAIL_SEND_SCOPE, GMAIL_READONLY_SCOPE))
 
 
 @router.get("/api/gmail/status")
@@ -222,7 +242,12 @@ async def check_gmail_permissions(
             "token_expiry": ga.token_expiry.isoformat() if ga.token_expiry else None,
             "granted_scopes": granted_details,
             "missing_scopes": missing_scopes,
-            "reauth_recommended": bool(granted_set & GMAIL_LEGACY_FULL_SCOPES),
+            "reauth_recommended": bool(
+                granted_set & (GMAIL_LEGACY_FULL_SCOPES | {GMAIL_READONLY_SCOPE})
+            ),
+            "send_only": GMAIL_SEND_SCOPE in granted_set and not bool(
+                granted_set & (GMAIL_LEGACY_FULL_SCOPES | {GMAIL_READONLY_SCOPE})
+            ),
             "can_refresh": bool(ga.refresh_token),
             "connected_at": ga.created_at.isoformat() if ga.created_at else None,
         })
@@ -290,7 +315,7 @@ async def google_authorize(
         "client_id": client_id,
         "redirect_uri": settings.google_redirect_uri,
         "response_type": "code",
-        "scope": GMAIL_SCOPE,
+        "scope": active_gmail_auth_scope_string(),
         "access_type": "offline",
         "prompt": "consent",
         "state": state_data,
@@ -363,9 +388,10 @@ async def google_callback(
 
     access_token = (token_data.get("access_token") or "").strip()
     refresh_token = (token_data.get("refresh_token") or "").strip()
+    id_token = (token_data.get("id_token") or "").strip()
     expires_in = int(token_data.get("expires_in", 3600) or 3600)
     raw_returned_scope = (token_data.get("scope") or "").strip()
-    scopes_str = raw_returned_scope or GMAIL_SCOPE
+    scopes_str = raw_returned_scope or active_gmail_auth_scope_string()
     now_utc = _utcnow_fn()
     token_expiry = now_utc + timedelta(seconds=expires_in)
 
@@ -380,9 +406,8 @@ async def google_callback(
             if source == "connect_url":
                 return HTMLResponse(
                     "<h3>Insufficient Gmail permissions granted</h3>"
-                    "<p>sellGym requires both Gmail Send and Gmail Read-Only permissions "
-                    "to send campaigns and detect prospect replies. Please reopen your "
-                    "connection link and approve both permissions.</p>",
+                    "<p>sellGym requires Gmail Send permission to send your outreach "
+                    "campaigns. Please reopen your connection link and approve the permission.</p>",
                     status_code=403,
                 )
             missing_names = ",".join(s.rsplit("/", 1)[-1] for s in missing)
@@ -392,8 +417,15 @@ async def google_callback(
             )
             return RedirectResponse(target, status_code=303)
 
-    # Get user email from Google
-    email = (_get_user_email(access_token) or "").strip().lower()
+    # Get user email from Google without calling gmail.readonly endpoints in send-only mode
+    try:
+        email = (
+            _get_user_email(access_token, id_token=id_token or None, scopes_str=scopes_str)
+            or ""
+        ).strip().lower()
+    except TypeError:
+        # Backward-compat for tests monkeypatching _get_user_email(token)
+        email = (_get_user_email(access_token) or "").strip().lower()
     if not email:
         raise HTTPException(502, "Failed to get email address from Google")
 
@@ -549,8 +581,11 @@ async def google_callback(
 
     await db.flush()
     log.info("Gmail OAuth connected: %s (inbox_id=%s)", email, inbox.id)
+    from app.reply_routing import has_gmail_read_scope
     from app.unibox import queue_sync_for_inbox
-    background_tasks.add_task(queue_sync_for_inbox, inbox.id, "oauth-connect")
+
+    if has_gmail_read_scope(scopes_str):
+        background_tasks.add_task(queue_sync_for_inbox, inbox.id, "oauth-connect")
 
     # schedule a background synchronization of the new inbox and ensure any
     # existing push watches are registered.  use a separate session so the
@@ -640,7 +675,10 @@ async def disconnect_gmail(
     )
     has_shared_grant = shared_row.scalar_one_or_none() is not None
 
-    # Purge OAuth tokens and mirrored Gmail content immediately before commit.
+    # Purge OAuth tokens, reply routing tokens, and mirrored Gmail content immediately before commit.
+    from app.reply_routing import revoke_reply_tokens_for_inbox
+
+    await revoke_reply_tokens_for_inbox(db, inbox_id)
     await db.execute(sa_delete(GmailAccount).where(GmailAccount.id == ga.id))
     await db.execute(sa_delete(GmailSyncState).where(GmailSyncState.inbox_id == inbox_id))
     await db.execute(sa_delete(GmailAttachment).where(GmailAttachment.inbox_id == inbox_id))
@@ -690,24 +728,54 @@ def _exchange_code(code: str, client_id: str, client_secret: str, redirect_uri: 
         return None
 
 
-def _get_user_email(access_token: str) -> str | None:
-    """Fetch the connected mailbox's primary address via Gmail ``users.getProfile``.
+def _extract_email_from_id_token(id_token: str | None) -> str | None:
+    """Decode email claim from Google's direct TLS token-exchange ``id_token``."""
+    import base64
 
-    Using Gmail's profile endpoint removes the need for ``userinfo.email`` while
-    also confirming that Gmail is enabled for the authorized Google account.
+    if not id_token or id_token.count(".") < 2:
+        return None
+    try:
+        payload_b64 = id_token.split(".")[1]
+        padding = "=" * (-len(payload_b64) % 4)
+        claims = json.loads(base64.urlsafe_b64decode((payload_b64 + padding).encode("ascii")).decode("utf-8"))
+        email = (claims.get("email") or "").strip().lower()
+        if email and claims.get("email_verified") is not False:
+            return email
+    except Exception:
+        return None
+    return None
+
+
+def _get_user_email(
+    access_token: str,
+    *,
+    id_token: str | None = None,
+    scopes_str: str | None = None,
+) -> str | None:
+    """Resolve the connected mailbox email without requiring ``gmail.readonly``.
+
+    In Send-Only mode, uses Google's OpenID Connect UserInfo endpoint (or the
+    ``id_token`` returned alongside ``access_token`` during code exchange).
+    Falls back to Gmail ``users.getProfile`` ONLY when the token explicitly
+    carries a Gmail read scope.
     """
+    from app.reply_routing import has_gmail_read_scope
+
+    lookup_url = GMAIL_PROFILE_URL if has_gmail_read_scope(scopes_str) else GOOGLE_USERINFO_URL
     req = urllib.request.Request(
-        GMAIL_PROFILE_URL,
+        lookup_url,
         headers={"Authorization": f"Bearer {access_token}"},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode())
-            email = (data.get("emailAddress") or "").strip().lower()
-            return email or None
+            email = (data.get("email") or data.get("emailAddress") or "").strip().lower()
+            if email:
+                return email
     except Exception as e:
-        log.error("Gmail profile lookup error: %s", e)
-        return None
+        log.warning("Google user email lookup (%s) failed: %s", lookup_url, e)
+
+    return _extract_email_from_id_token(id_token)
 
 
 def refresh_access_token(
@@ -985,7 +1053,7 @@ async def oauth_connected(email: str = "", sig: str = ""):
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
     </div>
     <h1>Successfully Connected!</h1>
-    <p>Your inbox <span class="email">{email}</span> has been connected. You can close this tab and return to Quickly.</p>
+    <p>Your inbox <span class="email">{email}</span> has been connected. You can close this tab and return to sellGym.</p>
   </div>
 </body>
 </html>"""
