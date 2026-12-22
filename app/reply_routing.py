@@ -36,15 +36,26 @@ _TOKEN_PART_RE = re.compile(r"^r\+([A-Za-z0-9_-]{12,128})$")
 
 
 def get_gmail_scope_mode() -> str:
-    """Return active Gmail OAuth mode: ``send_only`` (default) or ``legacy_read_send``."""
-    raw = (
+    """Return active Gmail OAuth mode: ``send_only`` or ``legacy_read_send``.
+
+    If ``SELLGYM_GMAIL_SCOPE_MODE`` (or ``GMAIL_SCOPE_MODE``) is explicitly set,
+    that value always wins. When unset, ``send_only`` activates only once
+    ``SELLGYM_INBOUND_WEBHOOK_SECRET`` is configured so deploying code to Render
+    before setting the inbound webhook secret cannot drop prospect replies.
+    """
+    explicit = (
         os.getenv("SELLGYM_GMAIL_SCOPE_MODE")
         or os.getenv("GMAIL_SCOPE_MODE")
-        or "send_only"
+        or ""
     ).strip().lower()
-    if raw in ("legacy", "legacy_read_send", "read_send"):
+    if explicit in ("legacy", "legacy_read_send", "read_send"):
         return "legacy_read_send"
-    return "send_only"
+    if explicit in ("send_only", "sendonly", "send-only"):
+        return "send_only"
+    has_secret = bool(
+        (os.getenv("SELLGYM_INBOUND_WEBHOOK_SECRET") or os.getenv("INBOUND_WEBHOOK_SECRET") or "").strip()
+    )
+    return "send_only" if has_secret else "legacy_read_send"
 
 
 def is_gmail_send_only_mode() -> bool:
@@ -97,22 +108,27 @@ def is_inbound_reply_routing_enabled() -> bool:
 def should_use_inbound_reply_routing(provider: str | None, ga=None) -> bool:
     """Return True when an outbound send should attach ``Reply-To: r+<token>@reply.sellgym.in``.
 
-    Enabled for:
-    - Send-only Gmail accounts (lacking ``gmail.readonly`` / legacy full scopes)
-    - HTTP Email API inboxes (which have no native inbound IMAP/Graph polling)
-    - Legacy Gmail accounts when ``SELLGYM_INBOUND_REPLY_FOR_LEGACY_GMAIL=true``
+    Requires an active inbound webhook secret (unless a Gmail account is already
+    send-only or ``SELLGYM_FORCE_INBOUND_REPLY=true``) so deploying the backend
+    before Cloudflare/Render secret setup cannot emit unroutable Reply-To headers.
     """
     if not is_inbound_reply_routing_enabled():
         return False
+    has_secret = bool(
+        (os.getenv("SELLGYM_INBOUND_WEBHOOK_SECRET") or os.getenv("INBOUND_WEBHOOK_SECRET") or "").strip()
+    )
+    force_emit = os.getenv("SELLGYM_FORCE_INBOUND_REPLY", "false").strip().lower() in ("1", "true", "yes")
     prov = (provider or "gmail").strip().lower()
     if prov == "http_api":
-        return True
+        return has_secret or force_emit
     if prov in ("smtp", "office365"):
         return False
     # Default: Gmail
     scopes_str = getattr(ga, "scopes", None) if ga is not None else None
     if not has_gmail_read_scope(scopes_str):
-        return True
+        return has_secret or force_emit or is_gmail_send_only_mode()
+    if not (has_secret or force_emit):
+        return False
     return os.getenv("SELLGYM_INBOUND_REPLY_FOR_LEGACY_GMAIL", "false").strip().lower() in (
         "1", "true", "yes", "on",
     )

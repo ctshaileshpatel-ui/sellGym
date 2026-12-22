@@ -93,6 +93,7 @@ def _bootstrap_two_tenants(client: TestClient) -> tuple[dict, dict, dict]:
 
 def test_gmail_and_app_oauth_scopes_strictly_separated(client, monkeypatch):
     _adm_hdr, alice_hdr, _bob_hdr = _bootstrap_two_tenants(client)
+    monkeypatch.setenv("SELLGYM_GMAIL_SCOPE_MODE", "send_only")
     monkeypatch.setattr(settings, "google_client_id", "test-google-cid")
     monkeypatch.setattr(settings, "google_client_secret", "test-google-secret")
     monkeypatch.setattr(settings, "base_url", "https://app.sellgym.in")
@@ -138,6 +139,7 @@ def test_gmail_and_app_oauth_scopes_strictly_separated(client, monkeypatch):
 
 def test_gmail_callback_uses_profile_and_rejects_partial_scopes_without_loop(client, monkeypatch):
     _adm_hdr, alice_hdr, _bob_hdr = _bootstrap_two_tenants(client)
+    monkeypatch.setenv("SELLGYM_GMAIL_SCOPE_MODE", "send_only")
     monkeypatch.setattr(settings, "google_client_id", "cid")
     monkeypatch.setattr(settings, "google_client_secret", "csecret")
     monkeypatch.setattr(settings, "base_url", "https://app.sellgym.in")

@@ -138,6 +138,7 @@ async def test_gmail_oauth_initial_auth_and_refresh_token_preservation(engine, c
     assert adm_login.status_code == 200
     adm_token = adm_login.json()["access_token"]
 
+    monkeypatch.setenv("SELLGYM_GMAIL_SCOPE_MODE", "send_only")
     # Check authorization URL parameters
     auth_resp = client.get(
         "/oauth/google/authorize",

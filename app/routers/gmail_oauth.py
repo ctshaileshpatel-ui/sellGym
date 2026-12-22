@@ -65,22 +65,15 @@ def _parse_scopes(scopes_str: str | None) -> list[str]:
 def missing_required_gmail_scopes(scopes_str: str | None) -> list[str]:
     """Return required Gmail scopes missing from *scopes_str*.
 
-    Send-only mode requires ``gmail.send`` (plus legacy supersets ``mail.google.com``
-    or ``gmail.modify`` when already present on existing connections). When
-    ``SELLGYM_GMAIL_SCOPE_MODE=legacy_read_send`` is explicitly enabled for
-    rollback, both ``gmail.send`` and ``gmail.readonly`` are required.
+    Requires ``gmail.send`` (or legacy supersets ``mail.google.com`` /
+    ``gmail.modify``). Both existing ``gmail.send + gmail.readonly`` accounts
+    and newer ``gmail.send``-only accounts remain valid without forcing
+    disconnection or reauthorization.
     """
-    from app.reply_routing import is_gmail_send_only_mode
-
     granted = set(_parse_scopes(scopes_str))
     if granted & GMAIL_LEGACY_FULL_SCOPES:
         return []
-    required = (
-        (GMAIL_SEND_SCOPE,)
-        if is_gmail_send_only_mode()
-        else (GMAIL_SEND_SCOPE, GMAIL_READONLY_SCOPE)
-    )
-    return [scope for scope in required if scope not in granted]
+    return [scope for scope in GMAIL_REQUIRED_SCOPES if scope not in granted]
 
 
 def active_gmail_auth_scope_string() -> str:
