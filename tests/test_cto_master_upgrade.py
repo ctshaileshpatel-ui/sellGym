@@ -138,6 +138,7 @@ async def test_gmail_oauth_initial_auth_and_refresh_token_preservation(engine, c
     assert adm_login.status_code == 200
     adm_token = adm_login.json()["access_token"]
 
+    monkeypatch.setenv("SELLGYM_GMAIL_SCOPE_MODE", "send_only")
     # Check authorization URL parameters
     auth_resp = client.get(
         "/oauth/google/authorize",
@@ -151,7 +152,8 @@ async def test_gmail_oauth_initial_auth_and_refresh_token_preservation(engine, c
     assert qs["prompt"] == ["consent"]
     assert set(qs["scope"][0].split()) == {
         "https://www.googleapis.com/auth/gmail.send",
-        "https://www.googleapis.com/auth/gmail.readonly",
+        "openid",
+        "email",
     }
 
     # Initial callback persists refresh_token

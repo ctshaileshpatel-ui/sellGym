@@ -93,6 +93,7 @@ def _bootstrap_two_tenants(client: TestClient) -> tuple[dict, dict, dict]:
 
 def test_gmail_and_app_oauth_scopes_strictly_separated(client, monkeypatch):
     _adm_hdr, alice_hdr, _bob_hdr = _bootstrap_two_tenants(client)
+    monkeypatch.setenv("SELLGYM_GMAIL_SCOPE_MODE", "send_only")
     monkeypatch.setattr(settings, "google_client_id", "test-google-cid")
     monkeypatch.setattr(settings, "google_client_secret", "test-google-secret")
     monkeypatch.setattr(settings, "base_url", "https://app.sellgym.in")
@@ -106,18 +107,19 @@ def test_gmail_and_app_oauth_scopes_strictly_separated(client, monkeypatch):
     assert "gmail" not in login_q["scope"][0].lower()
     assert "mail.google.com" not in login_q["scope"][0].lower()
 
-    # 2. Gmail Inbox OAuth requests ONLY gmail.send + gmail.readonly
+    # 2. Gmail Inbox OAuth requests ONLY gmail.send + non-sensitive openid email (NO gmail.readonly!)
     r_inbox = client.get("/oauth/google/authorize", headers=alice_hdr, follow_redirects=False)
     assert r_inbox.status_code in (302, 307)
     inbox_q = parse_qs(urlparse(r_inbox.headers["location"]).query)
     inbox_scopes = set(inbox_q["scope"][0].split())
     assert inbox_scopes == {
         "https://www.googleapis.com/auth/gmail.send",
-        "https://www.googleapis.com/auth/gmail.readonly",
+        "openid",
+        "email",
     }
+    assert "https://www.googleapis.com/auth/gmail.readonly" not in inbox_scopes
     assert "https://mail.google.com/" not in inbox_scopes
     assert "https://www.googleapis.com/auth/gmail.modify" not in inbox_scopes
-    assert "https://www.googleapis.com/auth/userinfo.email" not in inbox_scopes
     assert "include_granted_scopes" not in inbox_q
     assert inbox_q["redirect_uri"] == ["https://app.sellgym.in/oauth/google/callback"]
 
@@ -137,11 +139,12 @@ def test_gmail_and_app_oauth_scopes_strictly_separated(client, monkeypatch):
 
 def test_gmail_callback_uses_profile_and_rejects_partial_scopes_without_loop(client, monkeypatch):
     _adm_hdr, alice_hdr, _bob_hdr = _bootstrap_two_tenants(client)
+    monkeypatch.setenv("SELLGYM_GMAIL_SCOPE_MODE", "send_only")
     monkeypatch.setattr(settings, "google_client_id", "cid")
     monkeypatch.setattr(settings, "google_client_secret", "csecret")
     monkeypatch.setattr(settings, "base_url", "https://app.sellgym.in")
 
-    # Partial consent: user unchecked gmail.readonly -> rejected cleanly without auth loop
+    # Partial consent: user unchecked gmail.send -> rejected cleanly without auth loop
     r_auth = client.get("/oauth/google/authorize", headers=alice_hdr, follow_redirects=False)
     state_val = parse_qs(urlparse(r_auth.headers["location"]).query)["state"][0]
     monkeypatch.setattr(
@@ -150,7 +153,7 @@ def test_gmail_callback_uses_profile_and_rejects_partial_scopes_without_loop(cli
             "access_token": "partial-acc",
             "refresh_token": "partial-ref",
             "expires_in": 3600,
-            "scope": "https://www.googleapis.com/auth/gmail.send",
+            "scope": "openid email",
         },
     )
     r_cb_partial = client.get(
@@ -164,7 +167,7 @@ def test_gmail_callback_uses_profile_and_rejects_partial_scopes_without_loop(cli
     assert "accounts.google.com" not in loc
     assert client.get("/api/gmail/accounts", headers=alice_hdr).json() == []
 
-    # Full consent -> resolves mailbox email via Gmail users.getProfile
+    # Full send-only consent -> resolves mailbox email via OpenID UserInfo (without gmail.readonly)
     r_auth2 = client.get("/oauth/google/authorize", headers=alice_hdr, follow_redirects=False)
     state_val2 = parse_qs(urlparse(r_auth2.headers["location"]).query)["state"][0]
     seen_urls = []
@@ -184,7 +187,7 @@ def test_gmail_callback_uses_profile_and_rejects_partial_scopes_without_loop(cli
 
     def _fake_urlopen(req, timeout=15):
         seen_urls.append(req.full_url)
-        return _FakeResp({"emailAddress": "Alice.Sender@Gmail.com", "historyId": "100"})
+        return _FakeResp({"email": "Alice.Sender@Gmail.com"})
 
     monkeypatch.setattr("app.routers.gmail_oauth.urllib.request.urlopen", _fake_urlopen)
     monkeypatch.setattr(
@@ -205,7 +208,7 @@ def test_gmail_callback_uses_profile_and_rejects_partial_scopes_without_loop(cli
     )
     assert r_cb_ok.status_code == 303
     assert "connected=alice.sender%40gmail.com" in r_cb_ok.headers["location"]
-    assert seen_urls == [gmail_oauth.GMAIL_PROFILE_URL]
+    assert seen_urls == [gmail_oauth.GOOGLE_USERINFO_URL]
 
     perms = client.get("/api/gmail/permissions", headers=alice_hdr).json()
     assert len(perms["accounts"]) == 1
@@ -466,20 +469,28 @@ async def test_full_13_step_gmail_lifecycle_e2e(session, monkeypatch):
         google_email="sender1@gmail.com",
         access_token="acc-1",
         refresh_token="ref-1",
-        scopes=gmail_oauth.GMAIL_SCOPE,
+        scopes="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
     )
     ga2 = GmailAccount(
         inbox_id=inb2.id,
         google_email="sender2@gmail.com",
         access_token="acc-2",
         refresh_token="ref-2",
-        scopes=gmail_oauth.GMAIL_SCOPE,
+        scopes="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
     )
     session.add_all([ga1, ga2])
     await session.flush()
 
     # Campaign with Step 1 and Step 2 follow-up + stop_on_reply=True
-    camp = Campaign(owner_id=owner.id, name="E2E Outreach", stop_on_reply=True, paused=False)
+    camp = Campaign(
+        owner_id=owner.id,
+        name="E2E Outreach",
+        stop_on_reply=True,
+        paused=False,
+        sending_hours_start="00:00",
+        sending_hours_end="23:59",
+        sending_days=[0, 1, 2, 3, 4, 5, 6],
+    )
     session.add(camp)
     await session.flush()
     seq1 = Sequence(campaign_id=camp.id, position=0, subject="Quick question", body="Hi {{name}}, step 1", wait_days_after_previous=0, is_html=False)

@@ -370,36 +370,95 @@ async def send_unibox_email(
                 if reply_to and not references:
                     references = reply_to
 
-    send_result = await asyncio.to_thread(
-        send_email,
-        to_email=data.to_email,
-        subject=data.subject,
-        body=data.body,
-        from_email=inbox.email,
-        from_name=inbox.display_name or "",
-        reply_to_msg_id=reply_to,
-        references=references,
-        is_html=data.is_html,
-        provider=provider,
-        gmail_account=gmail_account,
-        office365_account=o365_account,
-        office365_client_id=o365_client_id,
-        office365_client_secret=o365_client_secret,
-        office365_tenant_id=o365_tenant_id,
-        thread_id=data.thread_id,
-        conversation_id=data.thread_id if provider == "office365" else None,
-        reply_graph_message_id=reply_graph_message_id if provider == "office365" else None,
-        smtp_account=smtp_account,
+    reply_to_routing_addr: str | None = None
+    reply_token_row = None
+    from app.reply_routing import (
+        create_reply_routing_token,
+        should_use_inbound_reply_routing,
     )
-    if not send_result:
-        raise HTTPException(status_code=502, detail="Send failed; message was not stored")
 
-    if not isinstance(send_result, SendResult):
+    if should_use_inbound_reply_routing(provider, gmail_account):
+        from app.models import EmailLog as _EmailLog, Lead as _Lead
+
+        to_clean = str(data.to_email).strip().lower()
+        resolved_lead_id: int | None = None
+        resolved_campaign_id: int | None = None
+        if data.thread_id:
+            el_row = (
+                await db.execute(
+                    select(_EmailLog.lead_id, _EmailLog.campaign_id)
+                    .where(_EmailLog.inbox_id == inbox.id, _EmailLog.thread_id == data.thread_id)
+                    .order_by(_EmailLog.sent_at.desc())
+                    .limit(1)
+                )
+            ).first()
+            if el_row:
+                resolved_lead_id = int(el_row[0]) if el_row[0] is not None else None
+                resolved_campaign_id = int(el_row[1]) if el_row[1] is not None else None
+        if resolved_lead_id is None and to_clean:
+            lead_stmt = select(_Lead.id).where(_Lead.email.ilike(to_clean))
+            if inbox.owner_id is not None:
+                lead_stmt = lead_stmt.where(_Lead.owner_id == inbox.owner_id)
+            else:
+                lead_stmt = lead_stmt.where(_Lead.owner_id.is_(None))
+            lid_val = (await db.execute(lead_stmt.limit(1))).scalar_one_or_none()
+            if lid_val is not None:
+                resolved_lead_id = int(lid_val)
+
+        reply_token_row, reply_to_routing_addr = await create_reply_routing_token(
+            db,
+            owner_id=inbox.owner_id if inbox.owner_id is not None else user.id,
+            inbox_id=inbox.id,
+            lead_id=resolved_lead_id,
+            campaign_id=resolved_campaign_id,
+            thread_id=data.thread_id,
+        )
+
+    try:
+        send_result = await asyncio.to_thread(
+            send_email,
+            to_email=data.to_email,
+            subject=data.subject,
+            body=data.body,
+            from_email=inbox.email,
+            from_name=inbox.display_name or "",
+            reply_to_msg_id=reply_to,
+            references=references,
+            is_html=data.is_html,
+            provider=provider,
+            gmail_account=gmail_account,
+            office365_account=o365_account,
+            office365_client_id=o365_client_id,
+            office365_client_secret=o365_client_secret,
+            office365_tenant_id=o365_tenant_id,
+            thread_id=data.thread_id,
+            conversation_id=data.thread_id if provider == "office365" else None,
+            reply_graph_message_id=reply_graph_message_id if provider == "office365" else None,
+            smtp_account=smtp_account,
+            reply_to_email=reply_to_routing_addr,
+        )
+    except Exception:
+        if reply_token_row is not None:
+            await db.delete(reply_token_row)
+            await db.flush()
+        raise
+
+    if not send_result or not isinstance(send_result, SendResult):
+        if reply_token_row is not None:
+            await db.delete(reply_token_row)
+            await db.commit()
+        if not send_result:
+            raise HTTPException(status_code=502, detail="Send failed; message was not stored")
         raise HTTPException(status_code=502, detail="Unexpected send response")
 
     thread_id = send_result.thread_id or data.thread_id
     if not thread_id:
         raise HTTPException(status_code=502, detail="Send succeeded but did not return thread id")
+
+    if reply_token_row is not None:
+        reply_token_row.outbound_message_id = send_result.message_id
+        reply_token_row.thread_id = thread_id
+        await db.flush()
 
     # Store the sent message in the appropriate provider's local mirror.
     stored_message_id: str = send_result.message_id

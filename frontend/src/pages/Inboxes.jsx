@@ -2736,6 +2736,10 @@ export default function Inboxes() {
               </div>
               {form.provider === 'gmail' && (
                 <>
+                  <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-2.5 text-xs text-teal-900">
+                    <span className="font-semibold">Send-Only Gmail Permission:</span>{' '}
+                    sellGym requests permission only to send emails from your Gmail address. Personal inbox messages are never read; prospect campaign replies route cleanly into Unibox via reply-to tracking.
+                  </div>
                   {!oauthConfigured && (
                     <div className="text-red-600">
                       Google OAuth credentials are not configured. Set the appropriate environment variables (e.g. in `.env`) and restart the server before reloading.

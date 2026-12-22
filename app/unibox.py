@@ -1228,6 +1228,7 @@ async def upsert_sent_message(
     from_email: str,
     body: str,
     is_html: bool,
+        is_lead: bool | None = None,
 ) -> GmailMessage:
     now_ms = _now_epoch_ms()
     # Keep optimistic sent messages in final visual position immediately.
@@ -1258,13 +1259,27 @@ async def upsert_sent_message(
         digest = hashlib.sha1(rfc_message_id.encode("utf-8"), usedforsecurity=False).hexdigest()[:24]
         message_pk = f"local-{digest}"
 
-    await _upsert_thread(
+    thread_obj = await _upsert_thread(
         db,
         inbox_id=inbox_id,
         thread_id=thread_id,
         snippet=snippet,
         last_internal_date=now_ms,
     )
+    if is_lead is None:
+        to_addr_clean = _extract_email_only(to_email)
+        if to_addr_clean:
+            inbox_owner = (
+                await db.execute(select(Inbox.owner_id).where(Inbox.id == inbox_id))
+            ).scalar_one_or_none()
+            lead_stmt = select(Lead.id).where(func.lower(Lead.email) == to_addr_clean)
+            if inbox_owner is not None:
+                lead_stmt = lead_stmt.where(Lead.owner_id == inbox_owner)
+            else:
+                lead_stmt = lead_stmt.where(Lead.owner_id.is_(None))
+            is_lead = (await db.execute(lead_stmt.limit(1))).scalar_one_or_none() is not None
+    if is_lead:
+        thread_obj.is_lead_thread = True
 
     res = await db.execute(
         select(GmailMessage).where(
@@ -1285,6 +1300,7 @@ async def upsert_sent_message(
             body_fetched=True,
             body_plain="" if is_html else body,
             body_html=body if is_html else "",
+            source="sent_outbound",
         )
         db.add(row)
     else:
@@ -1296,6 +1312,8 @@ async def upsert_sent_message(
         row.body_fetched = True
         row.body_plain = "" if is_html else body
         row.body_html = body if is_html else ""
+        if not row.source or row.source == "gmail_sync":
+            row.source = "sent_outbound"
 
     await db.flush()
     return row
@@ -2771,6 +2789,7 @@ async def get_thread_messages(
                 "to": _header_value(headers_json, "To"),
                 "direction": direction,
                 "label_ids": labels,
+                "source": getattr(msg, "source", "gmail_sync") or "gmail_sync",
             }
         )
 
@@ -3045,6 +3064,11 @@ async def _sync_inbox(
     if account is None:
         return touched_threads, hydrate_after_commit_thread_ids
 
+    from app.reply_routing import has_gmail_read_scope
+    if not has_gmail_read_scope(getattr(account, "scopes", None)):
+        log.debug("Skipping Gmail API sync for send-only inbox_id=%s", inbox.id)
+        return touched_threads, hydrate_after_commit_thread_ids
+
     state = await _get_or_create_sync_state(db, inbox.id)
     await _ensure_access_token(db, account)
 
@@ -3245,6 +3269,11 @@ async def _backfill_older_window(
     account_res = await db.execute(select(GmailAccount).where(GmailAccount.inbox_id == inbox.id))
     account = account_res.scalar_one_or_none()
     if account is None:
+        return touched_threads, {"messages_synced": 0, "range_start": None, "range_end": None}
+
+    from app.reply_routing import has_gmail_read_scope
+    if not has_gmail_read_scope(getattr(account, "scopes", None)):
+        log.debug("Skipping Gmail backfill for send-only inbox_id=%s", inbox.id)
         return touched_threads, {"messages_synced": 0, "range_start": None, "range_end": None}
 
     state = await _get_or_create_sync_state(db, inbox.id)
@@ -3480,13 +3509,21 @@ async def run_inboxes_bounded(
 
 
 async def _syncable_inbox_ids() -> list[int]:
+    from app.reply_routing import has_gmail_read_scope
+
     async with AsyncSessionLocal() as db:
         rows = await db.execute(
-            select(Inbox.id)
+            select(Inbox.id, Inbox.provider, GmailAccount.scopes)
+            .outerjoin(GmailAccount, GmailAccount.inbox_id == Inbox.id)
             .where(Inbox.provider.in_(["gmail", "office365", "smtp"]), Inbox.is_deleted.isnot(True))
             .order_by(Inbox.id)
         )
-        return [int(row[0]) for row in rows.all()]
+        out: list[int] = []
+        for iid, prov, g_scopes in rows.all():
+            if prov == "gmail" and not has_gmail_read_scope(g_scopes):
+                continue
+            out.append(int(iid))
+        return out
 
 
 async def sync_single_inbox(inbox_id: int, reason: str = "scheduled") -> bool:

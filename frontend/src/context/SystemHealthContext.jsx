@@ -324,8 +324,11 @@ function buildChecks(d) {
   /* ── Unibox Sync ──────────────────────────────────────────────── */
   let uniboxStatLvl = 'ok';
   const uniboxIssues = [];
+  const sendOnlyInboundActive = Boolean(
+    unibox_sync?.gmail_scope_mode === 'send_only' && unibox_sync?.inbound_reply_routing
+  );
 
-  if (unibox_sync && !unibox_sync.push_enabled) {
+  if (unibox_sync && !unibox_sync.push_enabled && !sendOnlyInboundActive) {
     uniboxStatLvl = 'warning';
     uniboxIssues.push({
       level: 'warning',
@@ -351,10 +354,16 @@ function buildChecks(d) {
     issues: uniboxIssues,
     meta: {
       pushEnabled: Boolean(unibox_sync?.push_enabled),
+      sendOnlyInboundActive,
+      inboundReplyDomain: unibox_sync?.inbound_reply_domain || 'reply.sellgym.in',
       syncInProgress: Boolean(unibox_sync?.initial_list_sync_in_progress),
       inflightIds: unibox_sync?.inflight_inbox_ids || [],
     },
-    detail: unibox_sync?.push_enabled ? 'Push notifications active' : 'Polling mode',
+    detail: sendOnlyInboundActive
+      ? 'Inbound Reply Routing Active'
+      : unibox_sync?.push_enabled
+        ? 'Push notifications active'
+        : 'Polling mode',
   });
 
   /* ── AI Features ──────────────────────────────────────────────── */

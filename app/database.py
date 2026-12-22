@@ -644,6 +644,50 @@ async def _run_migrations(conn) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS ix_billing_webhook_events_order ON billing_webhook_events (order_id)",
         "CREATE INDEX IF NOT EXISTS ix_billing_webhook_events_payment ON billing_webhook_events (payment_id)",
+        # 2026-12-22: Gmail Send-Only migration + Reply-To inbound webhook routing
+        "ALTER TABLE gmail_message ADD COLUMN IF NOT EXISTS source VARCHAR(32) NOT NULL DEFAULT 'gmail_sync'",
+        "ALTER TABLE gmail_message ADD COLUMN IF NOT EXISTS inbound_event_id INTEGER NULL",
+        """
+        CREATE TABLE IF NOT EXISTS reply_routing_token (
+            id SERIAL PRIMARY KEY,
+            token_hash VARCHAR(64) NOT NULL UNIQUE,
+            token_prefix VARCHAR(16) NOT NULL DEFAULT '',
+            owner_id INTEGER NULL REFERENCES app_user(id) ON DELETE SET NULL,
+            inbox_id INTEGER NOT NULL REFERENCES inbox(id) ON DELETE CASCADE,
+            lead_id INTEGER NULL REFERENCES lead(id) ON DELETE SET NULL,
+            campaign_id INTEGER NULL REFERENCES campaign(id) ON DELETE SET NULL,
+            email_log_id INTEGER NULL REFERENCES email_log(id) ON DELETE SET NULL,
+            thread_id VARCHAR(128) NULL,
+            outbound_message_id VARCHAR(512) NULL,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            expires_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+            revoked_at TIMESTAMP WITHOUT TIME ZONE NULL,
+            last_used_at TIMESTAMP WITHOUT TIME ZONE NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_reply_routing_token_owner ON reply_routing_token (owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_reply_routing_token_inbox_lead ON reply_routing_token (inbox_id, lead_id)",
+        "CREATE INDEX IF NOT EXISTS ix_reply_routing_token_thread ON reply_routing_token (thread_id)",
+        """
+        CREATE TABLE IF NOT EXISTS inbound_webhook_event (
+            id SERIAL PRIMARY KEY,
+            provider VARCHAR(32) NOT NULL DEFAULT 'cloudflare',
+            external_event_id VARCHAR(255) NOT NULL,
+            rfc_message_id_hash VARCHAR(64) NULL,
+            payload_hash VARCHAR(64) NOT NULL,
+            routing_token_hash VARCHAR(64) NULL,
+            inbox_id INTEGER NULL REFERENCES inbox(id) ON DELETE SET NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'received',
+            classification VARCHAR(64) NULL,
+            error_detail VARCHAR(512) NULL,
+            received_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            processed_at TIMESTAMP WITHOUT TIME ZONE NULL,
+            UNIQUE (provider, external_event_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_msg_hash ON inbound_webhook_event (rfc_message_id_hash)",
+        "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_token_hash ON inbound_webhook_event (routing_token_hash)",
+        "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_inbox ON inbound_webhook_event (inbox_id)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

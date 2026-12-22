@@ -50,12 +50,13 @@ def test_send_via_gmail_happy_path(monkeypatch):
     # monkeypatch the google client builder
     monkeypatch.setattr("app.sender.build", dummy_build)
 
-    # create a fake GmailAccount-like object with necessary attributes
+    # create a fake GmailAccount-like object with send-only scope
     gmail_account = SimpleNamespace(
         access_token="foo",
         refresh_token="bar",
         token_expiry=None,
         google_email="user@example.com",
+        scopes="https://www.googleapis.com/auth/gmail.send",
     )
 
     result = _send_via_gmail(
@@ -72,7 +73,7 @@ def test_send_via_gmail_happy_path(monkeypatch):
 
     assert isinstance(result, SendResult)
     assert result.thread_id == "t123"
-    assert result.message_id == "<REAL>"  # we fetched the real Id
+    assert result.message_id.startswith("<") and result.message_id.endswith(">")
     # since creds weren't refreshed, the account token should remain the same
     assert gmail_account.access_token == "foo"
 

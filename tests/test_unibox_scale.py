@@ -541,6 +541,7 @@ async def test_backfill_restart_skips_already_mirrored_messages(session, monkeyp
             google_email="bf@example.com",
             access_token="token",
             refresh_token="refresh",
+            scopes="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
         )
     )
     session.add(GmailSyncState(inbox_id=inbox.id, oldest_internal_date=_ms(oldest)))

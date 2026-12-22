@@ -686,7 +686,7 @@ class GmailAccount(Base):
     access_token = Column(EncryptedText, nullable=False)
     refresh_token = Column(EncryptedText, nullable=False)
     token_expiry = Column(DateTime, nullable=True)
-    scopes = Column(String(1024), default="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly")
+    scopes = Column(String(1024), default="https://www.googleapis.com/auth/gmail.send")
     connection_status = Column(String(32), default="connected", nullable=False)
     last_error = Column(Text, default="", nullable=False)
     last_error_code = Column(String(64), default="", nullable=False)
@@ -764,6 +764,8 @@ class GmailMessage(Base):
     body_fetched = Column(Boolean, default=False, nullable=False)
     body_plain = Column(Text, default="")
     body_html = Column(Text, default="")
+    source = Column(String(32), default="gmail_sync", nullable=False)
+    inbound_event_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
@@ -1346,6 +1348,54 @@ class CustomerEmailSuppression(Base):
     reason = Column(String(32), nullable=False, default="unsubscribe")
     source = Column(String(64), nullable=False, default="user_link")
     created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class ReplyRoutingToken(Base):
+    """Cryptographic per-message Reply-To routing token mapped via SHA-256 hash.
+
+    Allows prospect replies addressed to ``r+<token>@reply.sellgym.in`` to be
+    correlated deterministically back to the exact tenant, inbox, lead,
+    campaign, thread, and outbound message without ever needing Gmail read scopes.
+    """
+    __tablename__ = "reply_routing_token"
+    __table_args__ = (
+        Index("ix_reply_routing_token_inbox_lead", "inbox_id", "lead_id"),
+        Index("ix_reply_routing_token_thread", "thread_id"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    token_prefix = Column(String(16), nullable=False, default="")
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="SET NULL"), nullable=True, index=True)
+    email_log_id = Column(Integer, ForeignKey("email_log.id", ondelete="SET NULL"), nullable=True, index=True)
+    thread_id = Column(String(128), nullable=True)
+    outbound_message_id = Column(String(512), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+
+
+class InboundWebhookEvent(Base):
+    """Idempotency, telemetry, and security audit log for inbound reply webhooks."""
+    __tablename__ = "inbound_webhook_event"
+    __table_args__ = (
+        UniqueConstraint("provider", "external_event_id", name="uq_inbound_webhook_provider_event"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    provider = Column(String(32), nullable=False, default="cloudflare")
+    external_event_id = Column(String(255), nullable=False)
+    rfc_message_id_hash = Column(String(64), nullable=True, index=True)
+    payload_hash = Column(String(64), nullable=False)
+    routing_token_hash = Column(String(64), nullable=True, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(32), nullable=False, default="received")  # received | processed | duplicate | rejected | ignored | failed
+    classification = Column(String(64), nullable=True)
+    error_detail = Column(String(512), nullable=True)
+    received_at = Column(DateTime, default=_utcnow, nullable=False)
+    processed_at = Column(DateTime, nullable=True)
 
 
 # All supported webhook event types

@@ -223,6 +223,75 @@ async def _pre_send_hook_gate(
     return False
 
 
+async def _pre_send_atomic_reply_abort(
+    session: AsyncSession,
+    *,
+    cl_id: int,
+    lead_id: int,
+    campaign: Campaign,
+    slot: QueueSlot,
+    email_log_entry: EmailLog,
+    reply_token_row=None,
+) -> bool:
+    """Atomically re-verify lead status and LeadReply immediately before sending.
+
+    Prevents a race condition where an inbound reply webhook commits
+    ``LeadReply`` / ``unsubscribed`` / ``bounced`` while a queued follow-up slot
+    is being prepared. Uses row-level locking on PostgreSQL where supported.
+    Returns True when the send MUST abort.
+    """
+    from sqlalchemy import delete as _sql_delete
+
+    stmt = select(CampaignLead).where(CampaignLead.id == cl_id)
+    try:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name != "sqlite":
+            stmt = stmt.with_for_update()
+    except Exception:
+        pass
+
+    fresh_cl = (await session.execute(stmt)).scalar_one_or_none()
+    fresh_lead = await session.get(Lead, lead_id)
+    fresh_slot = (
+        await session.execute(select(QueueSlot.id).where(QueueSlot.id == slot.id))
+    ).scalar_one_or_none()
+
+    replied = False
+    if campaign.stop_on_reply:
+        rep = (
+            await session.execute(
+                select(LeadReply.id)
+                .where(LeadReply.lead_id == lead_id, LeadReply.campaign_id == campaign.id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        replied = rep is not None
+
+    if (
+        fresh_cl is None
+        or fresh_lead is None
+        or fresh_slot is None
+        or replied
+        or not campaign_lead_may_receive_sends(fresh_cl, fresh_lead)
+    ):
+        log.info(
+            "Atomic pre-send guard aborted follow-up send cl_id=%s lead_id=%s campaign_id=%s replied=%s",
+            cl_id,
+            lead_id,
+            campaign.id,
+            replied,
+        )
+        await session.delete(email_log_entry)
+        if reply_token_row is not None:
+            await session.delete(reply_token_row)
+        await session.execute(
+            _sql_delete(QueueSlot).where(QueueSlot.campaign_lead_id == cl_id)
+        )
+        await session.commit()
+        return True
+    return False
+
+
 async def _update_enrollment_after_send(session: AsyncSession, cl: CampaignLead, campaign: Campaign, sequence: Sequence) -> None:
     max_seq_pos = await session.scalar(
         select(func.max(Sequence.position)).where(Sequence.campaign_id == campaign.id)
@@ -936,6 +1005,36 @@ async def run_send_job():
                 list_unsub_url = unsub_url if getattr(campaign, 'add_unsubscribe_header', True) else None
                 list_unsub_one_click = bool(getattr(campaign, "add_one_click_unsubscribe", True))
 
+                # Cryptographic Reply-To routing token (gmail.send / http_api)
+                reply_to_routing_addr: str | None = None
+                reply_token_row = None
+                from app.reply_routing import (
+                    create_reply_routing_token,
+                    should_use_inbound_reply_routing,
+                )
+
+                if should_use_inbound_reply_routing(inbox.provider, ga):
+                    reply_token_row, reply_to_routing_addr = await create_reply_routing_token(
+                        session,
+                        owner_id=campaign.owner_id if campaign.owner_id is not None else inbox.owner_id,
+                        inbox_id=inbox.id,
+                        lead_id=lead.id,
+                        campaign_id=campaign.id,
+                        email_log_id=email_log_entry.id,
+                        thread_id=prev_thread_id,
+                    )
+
+                if await _pre_send_atomic_reply_abort(
+                    session,
+                    cl_id=cl.id,
+                    lead_id=lead.id,
+                    campaign=campaign,
+                    slot=slot,
+                    email_log_entry=email_log_entry,
+                    reply_token_row=reply_token_row,
+                ):
+                    continue
+
                 # ── phase 3: send ────────────────────────────────────────────
                 # Commit before the network call.  The pre-created EmailLog row
                 # and tracking tokens must exist, but keeping the transaction
@@ -982,6 +1081,7 @@ async def run_send_job():
                             reply_graph_message_id=reply_graph_message_id if inbox.provider == "office365" else None,
                             smtp_account=smtp_account,
                             http_email_account=http_email_account,
+                            reply_to_email=reply_to_routing_addr,
                         )
                     except Exception:
                         # ``send_email`` handles the expected failures itself,
@@ -998,6 +1098,8 @@ async def run_send_job():
                             lead.id, inbox.email,
                         )
                         await session.delete(email_log_entry)
+                        if reply_token_row is not None:
+                            await session.delete(reply_token_row)
                         await session.commit()
                         raise
 
@@ -1009,6 +1111,8 @@ async def run_send_job():
                     )
                     # Delete the pre-created log entry
                     await session.delete(email_log_entry)
+                    if reply_token_row is not None:
+                        await session.delete(reply_token_row)
 
                     # Mark lead as bounced and delete remaining queue slots
                     if result.error_type in ("bounce", "invalid_recipient"):
@@ -1058,6 +1162,8 @@ async def run_send_job():
                 if not result:
                     # Transient failure — roll back the pre-created log; slot stays for retry
                     await session.delete(email_log_entry)
+                    if reply_token_row is not None:
+                        await session.delete(reply_token_row)
                     err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
                     await _alert_repeated_send_failure(
                         session, inbox, err_hint
@@ -1067,6 +1173,9 @@ async def run_send_job():
                 # ── success: update log and consume the slot ─────────────────
                 email_log_entry.message_id = result.message_id
                 email_log_entry.thread_id = result.thread_id or prev_thread_id
+                if reply_token_row is not None:
+                    reply_token_row.outbound_message_id = result.message_id
+                    reply_token_row.thread_id = email_log_entry.thread_id
                 await session.delete(slot)
                 await _update_enrollment_after_send(session, cl, campaign, sequence)
                 sent_this_inbox += 1
@@ -1937,6 +2046,36 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         list_unsub_url = unsub_url if getattr(campaign, "add_unsubscribe_header", True) else None
         list_unsub_one_click = bool(getattr(campaign, "add_one_click_unsubscribe", True))
 
+        # Cryptographic Reply-To routing token (gmail.send / http_api)
+        reply_to_routing_addr: str | None = None
+        reply_token_row = None
+        from app.reply_routing import (
+            create_reply_routing_token,
+            should_use_inbound_reply_routing,
+        )
+
+        if should_use_inbound_reply_routing(inbox.provider, ga):
+            reply_token_row, reply_to_routing_addr = await create_reply_routing_token(
+                session,
+                owner_id=campaign.owner_id if campaign.owner_id is not None else inbox.owner_id,
+                inbox_id=inbox.id,
+                lead_id=lead.id,
+                campaign_id=campaign.id,
+                email_log_id=email_log_entry.id,
+                thread_id=prev_thread_id,
+            )
+
+        if await _pre_send_atomic_reply_abort(
+            session,
+            cl_id=cl.id,
+            lead_id=lead.id,
+            campaign=campaign,
+            slot=slot,
+            email_log_entry=email_log_entry,
+            reply_token_row=reply_token_row,
+        ):
+            return
+
         # ── Send ──────────────────────────────────────────────────────────
         # Commit before the network call.  The pre-created EmailLog row and
         # tracking tokens must exist, but keeping the transaction open across
@@ -1981,6 +2120,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     reply_graph_message_id=reply_graph_message_id if inbox.provider == "office365" else None,
                     smtp_account=smtp_account,
                     http_email_account=http_email_account,
+                    reply_to_email=reply_to_routing_addr,
                 )
             except Exception:
                 # Unexpected error from send_email: the pre-created EmailLog row
@@ -1993,6 +2133,8 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     slot_id, lead.id,
                 )
                 await session.delete(email_log_entry)
+                if reply_token_row is not None:
+                    await session.delete(reply_token_row)
                 await _release_claim()
                 raise
 
@@ -2003,6 +2145,8 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 lead.id, inbox.email, result.error_type, result.message,
             )
             await session.delete(email_log_entry)
+            if reply_token_row is not None:
+                await session.delete(reply_token_row)
             if result.error_type in ("bounce", "invalid_recipient"):
                 prev_enr = getattr(cl, "enrollment_status", None) or "active"
                 cl.enrollment_status = "bounced"
@@ -2046,6 +2190,8 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         if not result:
             # Transient failure – roll back the pre-created log; release slot claim for retry
             await session.delete(email_log_entry)
+            if reply_token_row is not None:
+                await session.delete(reply_token_row)
             slot.status = "scheduled"
             slot.processing_started_at = None
             err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
@@ -2059,6 +2205,9 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         # ── Success ───────────────────────────────────────────────────────
         email_log_entry.message_id = result.message_id
         email_log_entry.thread_id = result.thread_id or prev_thread_id
+        if reply_token_row is not None:
+            reply_token_row.outbound_message_id = result.message_id
+            reply_token_row.thread_id = email_log_entry.thread_id
         slot.status = "sent"
         await session.flush()
         await session.delete(slot)
