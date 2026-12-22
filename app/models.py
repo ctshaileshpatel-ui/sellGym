@@ -133,9 +133,19 @@ class PasswordResetToken(Base):
 
 class Inbox(Base):
     __tablename__ = "inbox"
+    __table_args__ = (
+        Index("ix_inbox_email", "email"),
+        Index(
+            "uq_inbox_email_active",
+            text("lower(email)"),
+            unique=True,
+            sqlite_where=text("is_deleted = 0"),
+            postgresql_where=text("is_deleted IS NOT TRUE"),
+        ),
+    )
     id = Column(Integer, primary_key=True, index=True)
     owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
-    email = Column(String(255), unique=True, nullable=False, index=True)
+    email = Column(String(255), nullable=False)
     display_name = Column(String(255), default="")
     max_emails_per_day = Column(Integer, default=50, nullable=False)
     wait_minutes_between = Column(Integer, default=5, nullable=False)  # Minutes between emails from this inbox

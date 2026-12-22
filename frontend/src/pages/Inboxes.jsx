@@ -894,14 +894,20 @@ export default function Inboxes() {
     const connectedEmail = params.get('connected');
     const oauthError = params.get('oauth_error');
     const missing = params.get('missing');
+    const conflictEmail = params.get('email');
     if (connectedEmail) {
       notify({ type: 'success', message: `Connected ${connectedEmail}` });
       const clean = window.location.pathname + window.location.hash;
       window.history.replaceState({}, '', clean);
     } else if (oauthError) {
-      const detail = missing
-        ? `Missing required Gmail permissions (${missing}). Please approve all requested permissions when connecting.`
-        : 'Gmail connection was not completed. Please approve all requested permissions and try again.';
+      let detail = 'Gmail connection was not completed. Please approve all requested permissions and try again.';
+      if (oauthError === 'inbox_in_use') {
+        detail = conflictEmail
+          ? `${conflictEmail} is already connected to another sellGym workspace. Disconnect or delete it there before adding it here.`
+          : 'This email address is already connected to another sellGym workspace. Disconnect or delete it there before adding it here.';
+      } else if (missing) {
+        detail = `Missing required Gmail permissions (${missing}). Please approve all requested permissions when connecting.`;
+      }
       notify({ type: 'error', message: detail });
       const clean = window.location.pathname + window.location.hash;
       window.history.replaceState({}, '', clean);

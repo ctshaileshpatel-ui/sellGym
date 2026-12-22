@@ -839,6 +839,55 @@ async def _run_migrations(conn) -> None:
     if pending_receipts:
         log.info("[DB-MIGRATION] Backfilled verification_token_hash for %d legacy receipt(s)", len(pending_receipts))
 
+    # 2026-12-22: Replace global unique ix_inbox_email with active-only partial unique
+    # index uq_inbox_email_active so soft-deleted inboxes never block re-adding an email
+    # in another workspace while keeping active email addresses unique across tenants.
+    if engine.dialect.name == "postgresql":
+        uniq_row = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT i.indisunique
+                    FROM pg_index i
+                    JOIN pg_class c ON c.oid = i.indexrelid
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = current_schema()
+                      AND c.relname = 'ix_inbox_email'
+                    """
+                )
+            )
+        ).fetchone()
+        if uniq_row is not None and bool(uniq_row[0]):
+            log.info("[DB-MIGRATION] Converting unique ix_inbox_email to active-only uq_inbox_email_active...")
+            await _exec_ddl_with_retry(
+                "DROP INDEX CONCURRENTLY IF EXISTS ix_inbox_email",
+                "drop unique index ix_inbox_email",
+            )
+        constraint_row = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT 1
+                    FROM pg_constraint con
+                    JOIN pg_class rel ON rel.oid = con.conrelid
+                    JOIN pg_namespace n ON n.oid = rel.relnamespace
+                    WHERE n.nspname = current_schema()
+                      AND rel.relname = 'inbox'
+                      AND con.conname = 'inbox_email_key'
+                    """
+                )
+            )
+        ).fetchone()
+        if constraint_row is not None:
+            await _exec_ddl_with_retry(
+                "ALTER TABLE inbox DROP CONSTRAINT IF EXISTS inbox_email_key",
+                "drop constraint inbox_email_key",
+            )
+        await _apply_ddl_statement("CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_inbox_email ON inbox (email)")
+        await _apply_ddl_statement(
+            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_inbox_email_active ON inbox (LOWER(email)) WHERE is_deleted IS NOT TRUE"
+        )
+
 
 async def init_db():
     import asyncio

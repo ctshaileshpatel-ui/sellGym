@@ -393,16 +393,57 @@ async def google_callback(
             return RedirectResponse(target, status_code=303)
 
     # Get user email from Google
-    email = _get_user_email(access_token)
+    email = (_get_user_email(access_token) or "").strip().lower()
     if not email:
         raise HTTPException(502, "Failed to get email address from Google")
 
-    # Check if inbox already exists for this email
-    if owner_id is not None:
-        result = await db.execute(select(Inbox).where(Inbox.email == email, Inbox.owner_id == int(owner_id)))
+    # Check if an ACTIVE inbox already exists for this email (across all users)
+    base = settings.base_url.rstrip("/")
+    active_res = await db.execute(
+        select(Inbox)
+        .where(func.lower(Inbox.email) == email, Inbox.is_deleted.isnot(True))
+        .limit(1)
+    )
+    active_inbox = active_res.scalar_one_or_none()
+
+    if (
+        active_inbox is not None
+        and owner_id is not None
+        and active_inbox.owner_id is not None
+        and int(active_inbox.owner_id) != int(owner_id)
+    ):
+        if source == "connect_url":
+            return HTMLResponse(
+                "<h3>Email already connected</h3>"
+                f"<p><strong>{email}</strong> is already connected to another sellGym workspace. "
+                "Please disconnect or delete it from that workspace before connecting it here.</p>",
+                status_code=409,
+            )
+        target = (
+            f"{base}/inboxes?oauth_error=inbox_in_use"
+            f"&email={urllib.parse.quote(email)}"
+        )
+        return RedirectResponse(target, status_code=303)
+
+    if active_inbox is not None:
+        inbox = active_inbox
+        if inbox.owner_id is None and owner_id is not None:
+            inbox.owner_id = int(owner_id)
+    elif owner_id is not None:
+        # Reactivate this user's own soft-deleted inbox row if present; otherwise create a fresh row.
+        deleted_res = await db.execute(
+            select(Inbox)
+            .where(
+                func.lower(Inbox.email) == email,
+                Inbox.owner_id == int(owner_id),
+                Inbox.is_deleted.is_(True),
+            )
+            .order_by(Inbox.id.desc())
+            .limit(1)
+        )
+        inbox = deleted_res.scalar_one_or_none()
     else:
-        result = await db.execute(select(Inbox).where(Inbox.email == email))
-    inbox = result.scalar_one_or_none()
+        inbox = None
 
     existing_ga = None
     if inbox is not None:

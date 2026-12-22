@@ -602,12 +602,22 @@ async def gmail_push_webhook(
         return {"ok": True, "ignored": True}
 
     account_row = await db.execute(
-        select(GmailAccount).where(GmailAccount.google_email == gmail_email)
+        select(GmailAccount)
+        .join(Inbox, GmailAccount.inbox_id == Inbox.id)
+        .where(
+            func.lower(GmailAccount.google_email) == gmail_email,
+            Inbox.is_deleted.isnot(True),
+        )
+        .limit(1)
     )
     account = account_row.scalar_one_or_none()
     if not account:
         # fallback: some accounts may use inbox email while Google returns normalized email.
-        inbox_row = await db.execute(select(Inbox).where(Inbox.email == gmail_email))
+        inbox_row = await db.execute(
+            select(Inbox)
+            .where(func.lower(Inbox.email) == gmail_email, Inbox.is_deleted.isnot(True))
+            .limit(1)
+        )
         inbox = inbox_row.scalar_one_or_none()
         if not inbox:
             return {"ok": True, "ignored": True}

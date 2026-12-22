@@ -296,14 +296,29 @@ async def create_inbox(
     await enforce_inbox_quota(db, user)
     # Normalise tracking domain: strip scheme, paths, whitespace
     td = _normalise_tracking_domain(data.tracking_domain)
-    existing_res = await db.execute(select(Inbox).where(Inbox.email == data.email))
-    existing = existing_res.scalar_one_or_none()
+    norm_email = (data.email or "").strip().lower()
+    active_res = await db.execute(
+        select(Inbox)
+        .where(func.lower(Inbox.email) == norm_email, Inbox.is_deleted.isnot(True))
+        .limit(1)
+    )
+    if active_res.scalar_one_or_none() is not None:
+        raise HTTPException(409, f"An inbox with email '{norm_email}' already exists")
+
+    deleted_res = await db.execute(
+        select(Inbox)
+        .where(
+            func.lower(Inbox.email) == norm_email,
+            Inbox.owner_id == user.id,
+            Inbox.is_deleted.is_(True),
+        )
+        .order_by(Inbox.id.desc())
+        .limit(1)
+    )
+    existing = deleted_res.scalar_one_or_none()
     if existing is not None:
-        if not getattr(existing, "is_deleted", False):
-            raise HTTPException(409, f"An inbox with email '{data.email}' already exists")
-        if existing.owner_id is not None and existing.owner_id != user.id and not getattr(user, "is_admin", False):
-            raise HTTPException(409, f"An inbox with email '{data.email}' already exists")
         existing.owner_id = user.id
+        existing.email = norm_email
         existing.display_name = data.display_name
         existing.max_emails_per_day = data.max_emails_per_day
         existing.wait_minutes_between = data.wait_minutes_between
@@ -323,7 +338,7 @@ async def create_inbox(
     else:
         inbox = Inbox(
             owner_id=user.id,
-            email=data.email,
+            email=norm_email,
             display_name=data.display_name,
             max_emails_per_day=data.max_emails_per_day,
             wait_minutes_between=data.wait_minutes_between,

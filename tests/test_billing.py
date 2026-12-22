@@ -412,7 +412,8 @@ async def test_super_admin_bypass_rbac_and_tenant_isolation(session):
 
     # HTTP integration check for /api/admin/billing/*, /api/auth/users, /api/system-health
     await session.commit()
-    with TestClient(app) as client:
+    client = TestClient(app)
+    if True:
         reg_token = create_access_token(regular.id, regular.role)
         adm_token = create_access_token(founder.id, founder.role)
         for path in ("/api/admin/billing/overview", "/api/auth/users", "/api/system-health"):

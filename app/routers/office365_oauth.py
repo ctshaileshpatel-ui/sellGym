@@ -9,8 +9,8 @@ import urllib.request
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
-from fastapi.responses import RedirectResponse
-from sqlalchemy import delete as sa_delete, select
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import ensure_owner, get_current_user, is_super_admin, owner_clause
@@ -216,16 +216,55 @@ async def office365_callback(
         raise HTTPException(400, "No refresh token received. Ensure offline_access scope is requested.")
 
     # Get user email from Microsoft Graph
-    user_email = _get_user_email(access_token)
+    user_email = (_get_user_email(access_token) or "").strip().lower()
     if not user_email:
         raise HTTPException(502, "Failed to get email address from Microsoft")
 
-    # Check if inbox already exists for this email
-    if owner_id is not None:
-        result = await db.execute(select(Inbox).where(Inbox.email == user_email, Inbox.owner_id == int(owner_id)))
+    # Check if an ACTIVE inbox already exists for this email (across all users)
+    active_res = await db.execute(
+        select(Inbox)
+        .where(func.lower(Inbox.email) == user_email, Inbox.is_deleted.isnot(True))
+        .limit(1)
+    )
+    active_inbox = active_res.scalar_one_or_none()
+    base = settings.base_url.rstrip("/")
+
+    if (
+        active_inbox is not None
+        and owner_id is not None
+        and active_inbox.owner_id is not None
+        and int(active_inbox.owner_id) != int(owner_id)
+    ):
+        if source == "connect_url":
+            return HTMLResponse(
+                "<h3>Email already connected</h3>"
+                f"<p><strong>{user_email}</strong> is already connected to another sellGym workspace. "
+                "Please disconnect or delete it from that workspace before connecting it here.</p>",
+                status_code=409,
+            )
+        return RedirectResponse(
+            f"{base}/inboxes?oauth_error=inbox_in_use&email={urllib.parse.quote(user_email)}",
+            status_code=303,
+        )
+
+    if active_inbox is not None:
+        inbox = active_inbox
+        if inbox.owner_id is None and owner_id is not None:
+            inbox.owner_id = int(owner_id)
+    elif owner_id is not None:
+        deleted_res = await db.execute(
+            select(Inbox)
+            .where(
+                func.lower(Inbox.email) == user_email,
+                Inbox.owner_id == int(owner_id),
+                Inbox.is_deleted.is_(True),
+            )
+            .order_by(Inbox.id.desc())
+            .limit(1)
+        )
+        inbox = deleted_res.scalar_one_or_none()
     else:
-        result = await db.execute(select(Inbox).where(Inbox.email == user_email))
-    inbox = result.scalar_one_or_none()
+        inbox = None
 
     if owner_id is not None:
         from app.billing import enforce_inbox_quota

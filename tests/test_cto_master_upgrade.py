@@ -206,6 +206,88 @@ async def test_gmail_oauth_initial_auth_and_refresh_token_preservation(engine, c
         assert ga.connection_status == STATE_CONNECTED
 
 
+@pytest.mark.asyncio
+async def test_gmail_oauth_soft_deleted_and_cross_user_conflict(engine, client, monkeypatch):
+    from app import database as adb
+
+    settings.google_client_id = "test-google-cid"
+    settings.google_client_secret = "test-google-csec"
+
+    assert client.post(
+        "/api/auth/register",
+        json={"username": "founder_g", "email": "ct.shaileshpatel@gmail.com", "password": "FounderPass1", "setup_code": SETUP_CODE_RAW},
+    ).status_code == 201
+    u1_tok = client.post(
+        "/api/auth/login",
+        json={"username": "ct.shaileshpatel@gmail.com", "password": "FounderPass1"},
+    ).json()["access_token"]
+
+    assert client.post(
+        "/api/auth/signup",
+        json={"username": "arohi_u", "email": "arohitest999@gmail.com", "password": "CustomerPass1"},
+    ).status_code == 201
+    u2_tok = client.post(
+        "/api/auth/login",
+        json={"username": "arohitest999@gmail.com", "password": "CustomerPass1"},
+    ).json()["access_token"]
+
+    async with adb.AsyncSessionLocal() as db:
+        u1 = (await db.execute(select(User).where(User.email == "ct.shaileshpatel@gmail.com"))).scalar_one()
+        u2 = (await db.execute(select(User).where(User.email == "arohitest999@gmail.com"))).scalar_one()
+        u1_id, u2_id = u1.id, u2.id
+        db.add_all([
+            OAuthState(state_token="csrf-u2-1", purpose="inbox_google", expires_at=utcnow() + timedelta(minutes=10)),
+            OAuthState(state_token="csrf-u1-conflict", purpose="inbox_google", expires_at=utcnow() + timedelta(minutes=10)),
+            OAuthState(state_token="csrf-u1-reclaim", purpose="inbox_google", expires_at=utcnow() + timedelta(minutes=10)),
+        ])
+        await db.commit()
+
+    monkeypatch.setattr(
+        "app.routers.gmail_oauth._exchange_code",
+        lambda *a, **kw: {
+            "access_token": "tok-a",
+            "refresh_token": "ref-a",
+            "expires_in": 3600,
+            "scope": "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
+        },
+    )
+    monkeypatch.setattr("app.routers.gmail_oauth._get_user_email", lambda tok: "ArohiTest999@gmail.com")
+
+    # 1. User 2 connects arohitest999@gmail.com
+    cb_u2 = client.get(
+        "/oauth/google/callback",
+        params={"code": "c_u2", "state": json.dumps({"_csrf": "csrf-u2-1", "owner_id": u2_id, "display_name": "Himani Raval"})},
+        follow_redirects=False,
+    )
+    assert cb_u2.status_code == 303
+    assert "connected=arohitest999%40gmail.com" in cb_u2.headers["location"]
+
+    # 2. While active under User 2, User 1 trying to add arohitest999@gmail.com redirects cleanly (NOT 500!)
+    cb_conflict = client.get(
+        "/oauth/google/callback",
+        params={"code": "c_u1", "state": json.dumps({"_csrf": "csrf-u1-conflict", "owner_id": u1_id, "display_name": "Himani Raval"})},
+        follow_redirects=False,
+    )
+    assert cb_conflict.status_code == 303
+    assert "oauth_error=inbox_in_use" in cb_conflict.headers["location"]
+
+    # 3. User 2 soft-deletes their inbox -> User 1 can now connect arohitest999@gmail.com without UniqueViolationError
+    u2_inboxes = client.get("/api/inboxes", headers={"Authorization": f"Bearer {u2_tok}"}).json()
+    assert len(u2_inboxes) == 1
+    assert client.delete(f"/api/inboxes/{u2_inboxes[0]['id']}", headers={"Authorization": f"Bearer {u2_tok}"}).status_code == 200
+
+    cb_u1_ok = client.get(
+        "/oauth/google/callback",
+        params={"code": "c_u1_ok", "state": json.dumps({"_csrf": "csrf-u1-reclaim", "owner_id": u1_id, "display_name": "Himani Raval"})},
+        follow_redirects=False,
+    )
+    assert cb_u1_ok.status_code == 303
+    assert "connected=arohitest999%40gmail.com" in cb_u1_ok.headers["location"]
+
+    u1_inboxes = client.get("/api/inboxes", headers={"Authorization": f"Bearer {u1_tok}"}).json()
+    assert any(i["email"] == "arohitest999@gmail.com" for i in u1_inboxes)
+
+
 def test_gmail_token_concurrent_refresh_and_error_classification():
     settings.google_client_id = "cid"
     settings.google_client_secret = "csec"
