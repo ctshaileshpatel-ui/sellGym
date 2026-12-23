@@ -207,6 +207,43 @@ async def _single_lead_campaign_pair_for_thread(
     return next(iter(pairs))
 
 
+def _normalise_rfc_msg_id(value: str | None) -> str:
+    val = (value or "").strip().lower()
+    if not val:
+        return ""
+    if not val.startswith("<"):
+        val = f"<{val}"
+    if not val.endswith(">"):
+        val = f"{val}>"
+    return val
+
+
+async def _find_gmail_message_by_rfc_id(
+    db: AsyncSession,
+    *,
+    inbox_id: int,
+    thread_id: str,
+    rfc_message_id: str | None,
+) -> GmailMessage | None:
+    """Locate an existing GmailMessage in *(inbox_id, thread_id)* matching RFC Message-Id."""
+    target = _normalise_rfc_msg_id(rfc_message_id)
+    if not target or not thread_id:
+        return None
+    rows = (
+        await db.execute(
+            select(GmailMessage).where(
+                GmailMessage.inbox_id == inbox_id,
+                GmailMessage.thread_id == thread_id,
+            )
+        )
+    ).scalars().all()
+    for candidate in rows:
+        cand_id = _normalise_rfc_msg_id(_header_value(candidate.headers_json or "[]", "Message-Id"))
+        if cand_id and cand_id == target:
+            return candidate
+    return None
+
+
 def _extract_email_only(header_value: str) -> str:
     """Extract bare email address from a From/To header value.
 
@@ -941,20 +978,39 @@ async def _upsert_message_from_gmail(
     row = res.scalar_one_or_none()
     created = False
     if row is None:
-        row = GmailMessage(
+        # Cross-path deduplication: if Cloudflare inbound webhook (or sent_outbound)
+        # already stored this exact RFC Message-Id in the thread, do not insert a
+        # duplicate message or re-trigger lead.replied notifications.
+        incoming_rfc_id = _header_value(headers_json, "Message-Id")
+        dedup_row = await _find_gmail_message_by_rfc_id(
+            db,
             inbox_id=inbox_id,
-            message_id=gmail_msg_id,
             thread_id=thread_id,
-            internal_date=internal_date,
-            snippet=snippet,
-            headers_json=headers_json,
-            label_ids_json=label_ids_json,
-            body_fetched=include_body,
-            body_plain=body_plain,
-            body_html=body_html,
+            rfc_message_id=incoming_rfc_id,
         )
-        db.add(row)
-        created = True
+        if dedup_row is not None:
+            row = dedup_row
+            if include_body and not row.body_fetched:
+                row.body_fetched = True
+                if body_plain and not row.body_plain:
+                    row.body_plain = body_plain
+                if body_html and not row.body_html:
+                    row.body_html = body_html
+        else:
+            row = GmailMessage(
+                inbox_id=inbox_id,
+                message_id=gmail_msg_id,
+                thread_id=thread_id,
+                internal_date=internal_date,
+                snippet=snippet,
+                headers_json=headers_json,
+                label_ids_json=label_ids_json,
+                body_fetched=include_body,
+                body_plain=body_plain,
+                body_html=body_html,
+            )
+            db.add(row)
+            created = True
     else:
         row.thread_id = thread_id
         row.internal_date = internal_date

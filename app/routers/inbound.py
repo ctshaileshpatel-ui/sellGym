@@ -274,7 +274,13 @@ async def receive_inbound_reply(
         now_ms = int(last_ts) + 1
 
     snippet = (inbound.text_body or inbound.subject or "")[:200]
-    from app.unibox import _upsert_thread, fire_lead_reply_webhook, unibox_events, _classify_and_notify_bg
+    from app.unibox import (
+        _classify_and_notify_bg,
+        _find_gmail_message_by_rfc_id,
+        _upsert_thread,
+        fire_lead_reply_webhook,
+        unibox_events,
+    )
     from app.webhooks import fire_webhook_event
 
     thread_obj = await _upsert_thread(
@@ -304,21 +310,36 @@ async def receive_inbound_reply(
         headers_list.append({"name": "In-Reply-To", "value": inbound.in_reply_to})
 
     inb_msg_id = f"inb-{event_row.id}"
-    gm_msg = GmailMessage(
+    existing_synced_msg = await _find_gmail_message_by_rfc_id(
+        db,
         inbox_id=inbox.id,
-        message_id=inb_msg_id,
         thread_id=thread_id,
-        internal_date=now_ms,
-        snippet=snippet,
-        headers_json=json.dumps(headers_list),
-        label_ids_json=json.dumps(["INBOX", "UNREAD"]),
-        body_fetched=True,
-        body_plain=inbound.text_body,
-        body_html=inbound.html_body,
-        source="inbound_reply",
-        inbound_event_id=event_row.id,
+        rfc_message_id=inbound.rfc_message_id,
     )
-    db.add(gm_msg)
+    if existing_synced_msg is not None:
+        inb_msg_id = existing_synced_msg.message_id
+        if not existing_synced_msg.body_fetched:
+            existing_synced_msg.body_fetched = True
+            existing_synced_msg.body_plain = inbound.text_body or existing_synced_msg.body_plain
+            existing_synced_msg.body_html = inbound.html_body or existing_synced_msg.body_html
+        if existing_synced_msg.inbound_event_id is None:
+            existing_synced_msg.inbound_event_id = event_row.id
+    else:
+        gm_msg = GmailMessage(
+            inbox_id=inbox.id,
+            message_id=inb_msg_id,
+            thread_id=thread_id,
+            internal_date=now_ms,
+            snippet=snippet,
+            headers_json=json.dumps(headers_list),
+            label_ids_json=json.dumps(["INBOX", "UNREAD"]),
+            body_fetched=True,
+            body_plain=inbound.text_body,
+            body_html=inbound.html_body,
+            source="inbound_reply",
+            inbound_event_id=event_row.id,
+        )
+        db.add(gm_msg)
 
     campaign_ids: list[int] = []
     webhook_events_to_fire: list[tuple[str, dict[str, Any]]] = []
@@ -384,6 +405,7 @@ async def receive_inbound_reply(
                     )
                 )
         else:
+            new_lead_reply_recorded = False
             for cl in locked_cls:
                 camp = await db.get(Campaign, cl.campaign_id)
                 existing_rep = await db.execute(
@@ -394,6 +416,7 @@ async def receive_inbound_reply(
                 )
                 if existing_rep.scalar_one_or_none() is None:
                     db.add(LeadReply(lead_id=lead.id, campaign_id=cl.campaign_id, replied_at=now))
+                    new_lead_reply_recorded = True
 
                 if det_class == "unsubscribed":
                     cl.enrollment_status = "unsubscribed"
@@ -421,16 +444,17 @@ async def receive_inbound_reply(
                         delete(QueueSlot).where(QueueSlot.campaign_lead_id == cl.id)
                     )
 
-            lead_reply_payload = {
-                "lead_email": inbound.from_email or lead.email,
-                "lead_id": lead.id,
-                "lead_name": lead.name or "",
-                "thread_id": thread_id,
-                "inbox_id": inbox.id,
-                "inbox_email": inbox.email,
-                "message_id": inb_msg_id,
-                "timestamp": now.isoformat() + "Z",
-            }
+            if existing_synced_msg is None or new_lead_reply_recorded:
+                lead_reply_payload = {
+                    "lead_email": inbound.from_email or lead.email,
+                    "lead_id": lead.id,
+                    "lead_name": lead.name or "",
+                    "thread_id": thread_id,
+                    "inbox_id": inbox.id,
+                    "inbox_email": inbox.email,
+                    "message_id": inb_msg_id,
+                    "timestamp": now.isoformat() + "Z",
+                }
 
     event_row.status = "processed"
     event_row.processed_at = utcnow()

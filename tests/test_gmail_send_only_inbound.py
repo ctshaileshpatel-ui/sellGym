@@ -554,3 +554,133 @@ async def test_send_only_gmail_skips_unibox_api_sync_without_error(client, sessi
     monkeypatch.setattr("app.unibox._sync_inbox", _forbid)
     synced = await sync_all_inboxes(reason="test")
     assert synced == 0
+
+
+@pytest.mark.asyncio
+async def test_legacy_gmail_with_flag_uses_send_slot_job_reply_to_and_dedups_against_sync(client, session, monkeypatch):
+    """Legacy gmail.readonly accounts with SELLGYM_INBOUND_REPLY_FOR_LEGACY_GMAIL=true
+    emit r+<TOKEN>@reply.sellgym.in in send_slot_job AND never create duplicate Unibox
+    messages or notifications if both Cloudflare webhook and Gmail sync see the same reply.
+    """
+    from app import database as adb
+    from app.durable_jobs import run_durable_job_worker
+    from app.jobs import send_slot_job
+    from app.unibox import _upsert_message_from_gmail
+
+    monkeypatch.setenv("SELLGYM_INBOUND_REPLY_FOR_LEGACY_GMAIL", "true")
+    monkeypatch.setattr("app.jobs.AsyncSessionLocal", adb.AsyncSessionLocal)
+
+    hdr, uid = _setup_tenant(client, username="legacy_dedup", email_addr="leg@sellgym.in")
+    inbox = Inbox(owner_id=uid, email="legacy@gmail.com", provider="gmail", wait_minutes_between=0)
+    session.add(inbox)
+    await session.flush()
+
+    ga = GmailAccount(
+        inbox_id=inbox.id,
+        google_email="legacy@gmail.com",
+        access_token="acc-leg",
+        refresh_token="ref-leg",
+        scopes="https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
+    )
+    camp = Campaign(
+        owner_id=uid,
+        name="Legacy Coexistence",
+        stop_on_reply=True,
+        paused=False,
+        sending_hours_start="00:00",
+        sending_hours_end="23:59",
+        sending_days=[0, 1, 2, 3, 4, 5, 6],
+    )
+    lead = Lead(owner_id=uid, email="buyer@enterprise.com", name="Pat")
+    session.add_all([ga, camp, lead])
+    await session.flush()
+
+    cl = CampaignLead(campaign_id=camp.id, lead_id=lead.id, enrollment_status="active")
+    seq1 = Sequence(campaign_id=camp.id, position=1, subject="Hi Pat", body="Checking in", wait_days_after_previous=0)
+    session.add_all([cl, seq1, CampaignInbox(campaign_id=camp.id, inbox_id=inbox.id)])
+    await session.flush()
+
+    slot1 = QueueSlot(
+        campaign_lead_id=cl.id,
+        inbox_id=inbox.id,
+        sequence_index=1,
+        scheduled_date=utcnow() - timedelta(minutes=1),
+        position_in_day=1,
+    )
+    session.add(slot1)
+    await session.commit()
+    slot1_id = slot1.id
+    inbox_id = inbox.id
+    lead_id = lead.id
+
+    captured: list[dict] = []
+
+    def _fake_send_email(**kwargs):
+        captured.append(kwargs)
+        return SendResult(message_id="<leg-out-1@gmail.com>", thread_id="gm-leg-thread-1", gmail_message_id="gm-leg-1")
+
+    monkeypatch.setattr("app.jobs.send_email", _fake_send_email)
+    await send_slot_job(slot1_id)
+
+    assert len(captured) == 1
+    reply_to_addr = captured[0]["reply_to_email"]
+    assert reply_to_addr and reply_to_addr.startswith("r+") and reply_to_addr.endswith("@reply.sellgym.in")
+
+    # 1. Cloudflare inbound delivers the reply first
+    cf_payload = json.dumps({
+        "event_id": "cf-leg-evt-1",
+        "from": "Pat <buyer@enterprise.com>",
+        "to": reply_to_addr,
+        "subject": "Re: Hi Pat",
+        "message_id": "<shared-reply-msg@enterprise.com>",
+        "in_reply_to": "<leg-out-1@gmail.com>",
+        "text": "Sure, send calendar link.",
+    }).encode()
+    cf_resp = client.post(
+        "/api/inbound/reply",
+        content=cf_payload,
+        headers={**_sign_webhook(cf_payload), "Content-Type": "application/json"},
+    )
+    assert cf_resp.status_code == 200
+    await run_durable_job_worker()
+
+    # 2. Legacy Gmail sync subsequently sees the exact same RFC Message-Id via Gmail API
+    _row, created = await _upsert_message_from_gmail(
+        session,
+        inbox_id=inbox_id,
+        gmail_message={
+            "id": "gmail-api-hex-999",
+            "threadId": "gm-leg-thread-1",
+            "internalDate": str(int(utcnow().timestamp() * 1000)),
+            "snippet": "Sure, send calendar link.",
+            "labelIds": ["INBOX", "UNREAD"],
+            "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                    {"name": "From", "value": "Pat <buyer@enterprise.com>"},
+                    {"name": "To", "value": "legacy@gmail.com"},
+                    {"name": "Subject", "value": "Re: Hi Pat"},
+                    {"name": "Message-Id", "value": "<shared-reply-msg@enterprise.com>"},
+                ],
+                "body": {"data": base64.urlsafe_b64encode(b"Sure, send calendar link.").decode("ascii")},
+            },
+        },
+        include_body=True,
+    )
+    await session.commit()
+    assert created is False
+
+    msgs = (
+        await session.execute(
+            select(GmailMessage).where(GmailMessage.inbox_id == inbox_id, GmailMessage.thread_id == "gm-leg-thread-1")
+        )
+    ).scalars().all()
+    # Only 2 messages: 1 outbound + 1 reply (NO duplicate reply!)
+    assert len(msgs) == 2
+    notifs = (
+        await session.execute(
+            select(Notification).where(Notification.user_id == uid, Notification.event_type == "lead.replied")
+        )
+    ).scalars().all()
+    assert len(notifs) == 1
+    assert (await session.execute(select(LeadReply).where(LeadReply.lead_id == lead_id))).scalar_one_or_none() is not None
