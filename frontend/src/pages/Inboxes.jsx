@@ -854,24 +854,21 @@ export default function Inboxes() {
   useEffect(() => {
     load();
     // check Gmail OAuth
-    fetch('/api/gmail/status')
-      .then(r => r.json())
+    api.get('/gmail/status')
       .then(d => {
         setOauthConfigured(d.configured);
         setRedirectUri(d.redirect_uri || '');
       })
       .catch(() => {});
     // check Office 365 OAuth
-    fetch('/api/office365/status')
-      .then(r => r.json())
+    api.get('/office365/status')
       .then(d => {
         setO365Configured(d.configured);
         setO365RedirectUri(d.redirect_uri || '');
       })
       .catch(() => {});
     // get server hostname for DNS instructions
-    fetch('/api/settings/server-info')
-      .then(r => r.json())
+    api.get('/settings/server-info')
       .then((d) => {
         setCnameTarget(d.cname_target || window.location.hostname);
         if (typeof d.custom_tracking_cname_ui_enabled === 'boolean') {

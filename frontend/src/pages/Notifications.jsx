@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api';
+import { api, apiCache } from '../api';
 import { useNotifications } from '../context/NotificationsContext';
 import { useNotify } from '../context/NotificationContext';
 import { Button } from '../components/ui/Button';
@@ -22,9 +22,13 @@ import {
   RiEyeLine,
   RiCursorLine,
   RiSearchLine,
+  RiPlayCircleLine,
+  RiFlagLine,
 } from 'react-icons/ri';
 
 const EVENT_ICONS = {
+  'campaign.started': <RiPlayCircleLine size={20} />,
+  'campaign.completed': <RiFlagLine size={20} />,
   'email.sent': <RiMailSendLine size={20} />,
   'email.opened': <RiEyeLine size={20} />,
   'email.clicked': <RiCursorLine size={20} />,
@@ -45,6 +49,8 @@ const EVENT_ICONS = {
 };
 
 const EVENT_LABELS = {
+  'campaign.started': 'Campaign Started',
+  'campaign.completed': 'Campaign Completed',
   'email.sent': 'Email Sent',
   'email.opened': 'Email Opened',
   'email.clicked': 'Link Clicked',
@@ -65,9 +71,9 @@ const EVENT_LABELS = {
 };
 
 const EVENT_CATEGORIES = {
-  'email': ['email.sent', 'email.opened', 'email.clicked', 'email.bounced'],
-  'lead': ['lead.replied', 'lead.unsubscribed', 'lead.status_changed', 'lead.interested', 'lead.not_interested', 'lead.out_of_office', 'lead.wrong_person', 'lead.auto_reply'],
-  'system': ['daily_limit', 'rate_limit', 'token_expired', 'inbox.send_failing', 'feature.error'],
+  'replies': ['lead.replied'],
+  'opens': ['email.opened'],
+  'campaigns': ['campaign.started', 'campaign.completed'],
 };
 
 function timeAgo(iso) {
@@ -92,16 +98,20 @@ function NotificationItem({ n, onRead, onDelete, navigate }) {
     else navigate('/notifications');
   };
 
+  const isHighPriority = n.priority === 'high' || n.event_type === 'lead.replied';
+
   return (
     <div
       onClick={handleClick}
-      className={`group flex items-start gap-3 p-3 rounded-lg cursor-pointer transition-colors ${
-        n.read_at
-          ? 'bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800'
-          : 'bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/30'
+      className={`group flex items-start gap-3 p-3 rounded-lg cursor-pointer transition-colors border ${
+        isHighPriority && !n.read_at
+          ? 'bg-emerald-50/90 dark:bg-emerald-900/25 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100/70'
+          : n.read_at
+            ? 'bg-white dark:bg-gray-900 border-slate-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800'
+            : 'bg-teal-50 dark:bg-teal-900/20 border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/30'
       }`}
     >
-      <div className="mt-0.5 text-teal-500 flex-shrink-0">
+      <div className={`mt-0.5 flex-shrink-0 ${isHighPriority ? 'text-emerald-600 dark:text-emerald-400' : 'text-teal-500'}`}>
         {EVENT_ICONS[n.event_type] || <RiMailOpenLine size={20} />}
       </div>
       <div className="flex-1 min-w-0">
@@ -111,6 +121,11 @@ function NotificationItem({ n, onRead, onDelete, navigate }) {
         <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">{n.message}</p>
         <div className="flex items-center gap-2 mt-1">
           <p className="text-[10px] text-gray-400">{timeAgo(n.created_at)}</p>
+          {isHighPriority && (
+            <span className="rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 text-[10px] font-bold px-1.5 py-0.5 leading-none">
+              High Priority
+            </span>
+          )}
           {!n.read_at && (
             <span className="rounded-full bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300 text-[10px] font-semibold px-1.5 py-0.5 leading-none">
               New
@@ -136,11 +151,12 @@ export default function Notifications() {
   const offsetRef = useRef(0);
   const fetchGenRef = useRef(0);
 
+  const initialCached = apiCache.get('/notifications?limit=50&offset=0');
   const [activeTab, setActiveTab] = useState('all');
-  const [items, setItems] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [unread, setUnread] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState(() => initialCached?.items || []);
+  const [total, setTotal] = useState(() => initialCached?.total || 0);
+  const [unread, setUnread] = useState(() => initialCached?.unread || 0);
+  const [loading, setLoading] = useState(!initialCached);
   const [eventTypes, setEventTypes] = useState([]);
   const [notifConfig, setNotifConfig] = useState({ enabled: false, notification_email: '', events: [], rate_limit_per_hour: 10 });
   const [configSaving, setConfigSaving] = useState(false);
@@ -150,18 +166,29 @@ export default function Notifications() {
 
   const fetchNotifications = useCallback(async (reset = false) => {
     const gen = ++fetchGenRef.current;
+    const params = new URLSearchParams();
+    if (activeTab === 'unread') params.set('unread_only', 'true');
+    params.set('limit', String(limit));
+    params.set('offset', reset ? '0' : String(offsetRef.current));
+    const url = `/notifications?${params.toString()}`;
     if (reset) {
-      setItems([]);
-      setTotal(0);
       offsetRef.current = 0;
+      const cached = apiCache.get(url);
+      if (cached) {
+        setItems(cached.items || []);
+        setTotal(cached.total || 0);
+        setUnread(cached.unread || 0);
+        setLoading(false);
+      } else {
+        setItems([]);
+        setTotal(0);
+        setLoading(true);
+      }
+    } else {
+      setLoading(true);
     }
-    setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (activeTab === 'unread') params.set('unread_only', 'true');
-      params.set('limit', String(limit));
-      params.set('offset', String(offsetRef.current));
-      const data = await api.get(`/notifications?${params.toString()}`);
+      const data = await api.get(url);
       if (gen !== fetchGenRef.current) return;
       setItems(reset ? data.items : prev => [...prev, ...data.items]);
       setTotal(data.total);
@@ -267,9 +294,9 @@ export default function Notifications() {
 
   const filterCategories = [
     { key: null, label: 'All' },
-    { key: 'email', label: 'Email' },
-    { key: 'lead', label: 'Leads' },
-    { key: 'system', label: 'System' },
+    { key: 'replies', label: 'Lead Replies' },
+    { key: 'opens', label: 'Email Opens' },
+    { key: 'campaigns', label: 'Campaigns' },
   ];
 
   const isFiltered = searchQuery.trim() || filterCategory;

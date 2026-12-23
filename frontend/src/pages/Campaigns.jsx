@@ -1,26 +1,30 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { RiAddLine, RiBarChartBoxLine } from 'react-icons/ri';
-import { api } from '../api';
+import { api, apiCache } from '../api';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNotify } from '../context/NotificationContext';
 
 const PAGE_SIZE = 50;
+const DEFAULT_CAMPAIGNS_KEY = '/campaigns?page=1&page_size=50&sort=priority';
 
 export default function Campaigns() {
-  const [items, setItems] = useState([]);
-  const [total, setTotal] = useState(0);
+  const initialCached = apiCache.get(DEFAULT_CAMPAIGNS_KEY);
+  const [items, setItems] = useState(() => initialCached?.items || []);
+  const [total, setTotal] = useState(() => initialCached?.total || 0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('priority');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState(null);
 
   // scheduling strategy from server ("priority" or other)
-  const [strategy, setStrategy] = useState('priority');
+  const [strategy, setStrategy] = useState(
+    () => apiCache.get('/settings/scheduling-strategy')?.scheduling_strategy || 'priority'
+  );
   const [orderChanged, setOrderChanged] = useState(false);
   const dragSrcIdx = useRef(null);
   const confirm = useConfirm();
@@ -41,11 +45,19 @@ export default function Campaigns() {
 
   const load = useCallback(async (signal) => {
     if (signal?.aborted) return;
-    setLoading(true);
+    const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE), sort });
+    if (query) params.set('search', query);
+    const url = `/campaigns?${params}`;
+    const cached = apiCache.get(url);
+    if (cached) {
+      setItems(cached.items || []);
+      setTotal(cached.total || 0);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
-      const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE), sort });
-      if (query) params.set('search', query);
-      const data = await api.get(`/campaigns?${params}`, { signal });
+      const data = await api.get(url, { signal });
       if (signal?.aborted) return;
       setItems(data.items || []);
       setTotal(data.total || 0);
@@ -53,7 +65,7 @@ export default function Campaigns() {
       setError(null);
     } catch (e) {
       if (e.name === 'AbortError' || signal?.aborted) return;
-      setError('Failed to load campaigns');
+      if (!cached) setError('Failed to load campaigns');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }

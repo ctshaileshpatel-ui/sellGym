@@ -41,10 +41,10 @@ log = logging.getLogger("quickly.system_health")
 router = APIRouter(prefix="/api/system-health", tags=["system-health"])
 
 # The health snapshot probes provider APIs and tracking domains over the
-# network, so a burst of page loads must not repeat those probes.  Fifteen
-# seconds keeps the view live enough while collapsing duplicate requests;
+# network, so a burst of page loads must not repeat those probes.  Sixty
+# seconds keeps the view responsive while collapsing page switches;
 # ``?refresh=true`` bypasses the cache for an explicit operator check.
-HEALTH_CACHE_TTL_SECONDS = 15.0
+HEALTH_CACHE_TTL_SECONDS = 60.0
 _health_cache: dict[str, object] = {"expires": 0.0, "payload": None}
 
 
@@ -356,11 +356,17 @@ async def get_system_health(
 
     # Auto-refresh expiring/expired Gmail access tokens before probing so valid
     # refresh tokens keep working seamlessly without flashing false errors.
+    # Skip accounts already marked permanently revoked/reauth_required so we do
+    # not hammer Google's token endpoint on every health poll.
+    _TERMINAL_STATES = ("revoked", "reauth_required", "permission_error", "disconnected")
     gmail_state_changed = False
     if gmail_rows_list and google_client_id and google_client_secret:
         from app.gmail_tokens import ensure_fresh_gmail_token
 
         for ga, _ in gmail_rows_list:
+            cur_state = (getattr(ga, "connection_status", "") or "").strip().lower()
+            if not refresh and cur_state in _TERMINAL_STATES:
+                continue
             if ga.refresh_token:
                 outcome = await asyncio.to_thread(
                     ensure_fresh_gmail_token, ga, google_client_id, google_client_secret
@@ -372,9 +378,13 @@ async def get_system_health(
     o365_probe_results = []
     domain_probe_map: dict[int, str] = {}
     if gmail_rows_list:
-        gmail_probe_results = await asyncio.gather(
-            *[asyncio.to_thread(_call_probe_gmail, ga.access_token or "", ga.scopes) for ga, _ in gmail_rows_list]
-        )
+        async def _probe_one_ga(ga: GmailAccount) -> str:
+            cur_state = (getattr(ga, "connection_status", "") or "").strip().lower()
+            if not refresh and cur_state in _TERMINAL_STATES:
+                return cur_state
+            return await asyncio.to_thread(_call_probe_gmail, ga.access_token or "", ga.scopes)
+
+        gmail_probe_results = await asyncio.gather(*[_probe_one_ga(ga) for ga, _ in gmail_rows_list])
         # If an unexpired token unexpectedly returns 401 ("invalid"), try one
         # forced refresh before treating the account as unhealthy.
         if google_client_id and google_client_secret:
@@ -999,4 +1009,113 @@ async def set_queue_mode(
         "ok": True,
         "mode": requested,
         "legacy_available": bool(LEGACY_AVAILABLE),
+    }
+
+
+@router.post("/accounts/{gmail_account_id}/cleanup")
+async def cleanup_revoked_gmail_account(
+    gmail_account_id: int,
+    force: bool = False,
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    """Safely disconnect and remove a revoked/obsolete Gmail account & its inbox.
+
+    Refuses with HTTP 409 when live campaigns or pending QueueSlots still
+    depend on the inbox unless ``force=true`` is explicitly passed. Preserves
+    historical ``EmailLog`` rows by soft-deleting the parent ``Inbox``.
+    """
+    from sqlalchemy import delete as _sql_delete, func
+    from app.models import (
+        AdminAuditLog,
+        Campaign,
+        CampaignInbox,
+        EmailLog,
+        GmailAttachment,
+        GmailMessage,
+        GmailSyncState,
+        GmailThread,
+        QueueSlot,
+    )
+
+    ga = await db.get(GmailAccount, gmail_account_id)
+    if ga is None:
+        raise HTTPException(404, "Gmail account not found")
+    inbox = await db.get(Inbox, ga.inbox_id)
+    if inbox is None:
+        raise HTTPException(404, "Associated inbox not found")
+
+    pending_slots = int(
+        await db.scalar(
+            select(func.count(QueueSlot.id)).where(QueueSlot.inbox_id == inbox.id)
+        )
+        or 0
+    )
+    active_campaigns = int(
+        await db.scalar(
+            select(func.count(CampaignInbox.id))
+            .join(Campaign, Campaign.id == CampaignInbox.campaign_id)
+            .where(CampaignInbox.inbox_id == inbox.id, Campaign.paused.is_(False))
+        )
+        or 0
+    )
+    total_email_logs = int(
+        await db.scalar(
+            select(func.count(EmailLog.id)).where(EmailLog.inbox_id == inbox.id)
+        )
+        or 0
+    )
+
+    if not force and (pending_slots > 0 or active_campaigns > 0):
+        raise HTTPException(
+            409,
+            (
+                f"Inbox {inbox.email} still has {active_campaigns} active campaign(s) "
+                f"and {pending_slots} pending queue slot(s). Pause/reassign first."
+            ),
+        )
+
+    google_email = ga.google_email
+    inbox_id = inbox.id
+    owner_id = inbox.owner_id
+
+    if force and pending_slots > 0:
+        await db.execute(_sql_delete(QueueSlot).where(QueueSlot.inbox_id == inbox_id))
+
+    await db.execute(_sql_delete(CampaignInbox).where(CampaignInbox.inbox_id == inbox_id))
+    await db.execute(_sql_delete(GmailAttachment).where(GmailAttachment.inbox_id == inbox_id))
+    deleted_msgs = await db.execute(_sql_delete(GmailMessage).where(GmailMessage.inbox_id == inbox_id))
+    deleted_threads = await db.execute(_sql_delete(GmailThread).where(GmailThread.inbox_id == inbox_id))
+    await db.execute(_sql_delete(GmailSyncState).where(GmailSyncState.inbox_id == inbox_id))
+    await db.execute(_sql_delete(GmailAccount).where(GmailAccount.id == ga.id))
+
+    inbox.is_deleted = True
+    inbox.paused = True
+
+    db.add(
+        AdminAuditLog(
+            admin_user_id=admin.id,
+            action="cleanup_revoked_gmail_account",
+            target_user_id=owner_id,
+            details_json={
+                "gmail_account_id": gmail_account_id,
+                "inbox_id": inbox_id,
+                "google_email": google_email,
+                "deleted_messages": int(deleted_msgs.rowcount or 0),
+                "deleted_threads": int(deleted_threads.rowcount or 0),
+                "preserved_email_logs": total_email_logs,
+            },
+        )
+    )
+    await db.commit()
+    _health_cache.update({"expires": 0.0, "payload": None})
+
+    return {
+        "ok": True,
+        "gmail_account_id": gmail_account_id,
+        "cleaned_inbox_id": inbox_id,
+        "google_email": google_email,
+        "deleted_messages": int(deleted_msgs.rowcount or 0),
+        "deleted_threads": int(deleted_threads.rowcount or 0),
+        "preserved_email_logs": total_email_logs,
     }

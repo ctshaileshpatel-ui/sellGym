@@ -31,6 +31,7 @@ class NotificationItem(BaseModel):
     lead_id: Optional[int] = None
     campaign_id: Optional[int] = None
     inbox_id: Optional[int] = None
+    priority: str = "normal"
     read_at: Optional[datetime] = None
     created_at: datetime
 

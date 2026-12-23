@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useSystemHealth } from '../context/SystemHealthContext';
 import { useAppMode } from '../context/AppModeContext';
+import { useNotify } from '../context/NotificationContext';
 import {
   RiRefreshLine,
   RiCheckboxCircleLine,
@@ -252,7 +253,30 @@ function TokenStatusBadge({ status, connectionStatus, connectionLabel }) {
 
 function CheckMeta({ check, onRefresh }) {
   const { isProduction } = useAppMode();
+  const notify = useNotify();
   const [retryingId, setRetryingId] = useState(null);
+  const [confirmCleanupId, setConfirmCleanupId] = useState(null);
+  const [cleaningId, setCleaningId] = useState(null);
+
+  const cleanupRevokedAccount = async (acc) => {
+    setCleaningId(acc.id);
+    try {
+      const res = await api.post(`/system-health/accounts/${acc.id}/cleanup`, {});
+      notify({
+        type: 'success',
+        message: `Removed revoked account ${res.google_email || acc.google_email}.`,
+      });
+      setConfirmCleanupId(null);
+      if (onRefresh) await onRefresh();
+    } catch (e) {
+      notify({
+        type: 'error',
+        message: e?.message || 'Could not remove Gmail account.',
+      });
+    } finally {
+      setCleaningId(null);
+    }
+  };
 
   const retryInboundEvent = async (eventId) => {
     setRetryingId(eventId);
@@ -267,24 +291,60 @@ function CheckMeta({ check, onRefresh }) {
     }
   };
   if (check.id === 'google_oauth' && check.meta.accounts?.length > 0) {
+    const terminalStates = new Set(['revoked', 'reauth_required', 'permission_error', 'disconnected', 'expired']);
     return (
       <div className="mt-1 space-y-2 border-t border-gray-100 pt-2">
         <p className="text-xs text-gray-400 font-medium uppercase tracking-wide">Connected accounts</p>
-        {check.meta.accounts.map(acc => (
-          <div key={acc.id} className="space-y-0.5">
-            <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="text-gray-700 truncate">{acc.google_email}</span>
-              <TokenStatusBadge
-                status={acc.token_status}
-                connectionStatus={acc.connection_status}
-                connectionLabel={acc.connection_label}
-              />
+        {check.meta.accounts.map(acc => {
+          const isTerminal = terminalStates.has(acc.connection_status || acc.token_status);
+          return (
+            <div key={acc.id} className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span className="text-gray-700 truncate">{acc.google_email}</span>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <TokenStatusBadge
+                    status={acc.token_status}
+                    connectionStatus={acc.connection_status}
+                    connectionLabel={acc.connection_label}
+                  />
+                  {isTerminal && (
+                    confirmCleanupId === acc.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={cleaningId === acc.id}
+                          onClick={() => cleanupRevokedAccount(acc)}
+                          className="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {cleaningId === acc.id ? 'Removing…' : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCleanupId(null)}
+                          className="text-[11px] font-medium px-1.5 py-0.5 rounded border border-gray-200 text-gray-500 hover:text-gray-700"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCleanupId(acc.id)}
+                        className="text-[11px] font-medium px-2 py-0.5 rounded border border-red-200 text-red-600 hover:bg-red-50"
+                        title="Safely remove revoked Gmail account if unused"
+                      >
+                        Remove
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+              {acc.reason && (
+                <p className="text-[11px] text-gray-500 leading-snug">{acc.reason}</p>
+              )}
             </div>
-            {acc.reason && (
-              <p className="text-[11px] text-gray-500 leading-snug">{acc.reason}</p>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   }

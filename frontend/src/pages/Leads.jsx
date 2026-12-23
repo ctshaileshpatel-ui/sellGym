@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, apiCache } from '../api';
 import { Button } from '../components/ui/Button';
 import { FileUploadArea } from '../components/ui/FileUploadArea';
 import { Card } from '../components/ui/Card';
@@ -93,13 +93,14 @@ export default function Leads() {
     setSearchParams(p);
   };
 
-  const [leads, setLeads] = useState([]);
+  const initialCached = apiCache.get('/leads/page?page=1&page_size=100');
+  const [leads, setLeads] = useState(() => initialCached?.items || []);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [interestFilter, setInterestFilter] = useState('all');
   const [leadsPage, setLeadsPage] = useState(1);
-  const [leadsTotal, setLeadsTotal] = useState(0);
-  const [leadsHasMore, setLeadsHasMore] = useState(false);
+  const [leadsTotal, setLeadsTotal] = useState(() => initialCached?.total || 0);
+  const [leadsHasMore, setLeadsHasMore] = useState(() => !!initialCached?.has_more);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [allSelected, setAllSelected] = useState(false);
   const [excludedIds, setExcludedIds] = useState(() => new Set());
@@ -120,12 +121,21 @@ export default function Leads() {
 
   const loadLeads = useCallback(async (page = 1, resetSelection = false, signal) => {
     if (signal?.aborted) return;
-    loading.start();
+    const params = buildLeadsQueryParams({ tab, debouncedSearch, statusFilter, interestFilter });
+    params.set('page', String(page)); params.set('page_size', String(LEADS_PAGE_SIZE));
+    const qs = params.toString();
+    const url = '/leads/page' + (qs ? `?${qs}` : '');
+    const cached = apiCache.get(url);
+    if (cached && Array.isArray(cached.items)) {
+      setLeadsTotal(cached.total || 0);
+      setLeadsHasMore(!!cached.has_more);
+      setLeadsPage(cached.page || page);
+      setLeads(cached.items);
+    }
+    const showedOverlay = !cached;
+    if (showedOverlay) loading.start();
     try {
-      const params = buildLeadsQueryParams({ tab, debouncedSearch, statusFilter, interestFilter });
-      params.set('page', String(page)); params.set('page_size', String(LEADS_PAGE_SIZE));
-      const qs = params.toString();
-      const data = await api.get('/leads/page' + (qs ? `?${qs}` : ''), { signal });
+      const data = await api.get(url, { signal });
       if (signal?.aborted) return;
       const rows = Array.isArray(data?.items) ? data.items : [];
       setLeadsTotal(data?.total || 0);
@@ -144,7 +154,7 @@ export default function Leads() {
       if (e.name === 'AbortError' || signal?.aborted) return;
       notify({ type: 'error', message: e.message || 'Failed to load leads' });
     } finally {
-      loading.stop();
+      if (showedOverlay) loading.stop();
     }
   }, [debouncedSearch, statusFilter, interestFilter, tab, loading, notify]);
 

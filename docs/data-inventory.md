@@ -59,5 +59,5 @@ Strictly separated authentication flow (`GET /oauth/app/google/authorize` & `GET
 
 ## 4. Remaining Compliance Backlog
 
-1. **Self-serve Account Deletion Endpoint (`DELETE /api/auth/me`):** Currently disclosed honestly in `/privacy` as processed via support email (`shaileshvpatel18@gmail.com`) within 30 days; adding a self-serve endpoint remains an optional post-verification enhancement.
+1. **Self-serve Account Deletion Endpoint (`DELETE /api/auth/me`):** Currently disclosed honestly in `/privacy` as processed via support email (`ct.shaileshpatel@gmail.com`) within 30 days; adding a self-serve endpoint remains an optional post-verification enhancement.
 2. **CASA Security Assessment (ADA AL1/Tier 2):** Required upon Google Trust & Safety prompt after non-assessment verification checks pass for `gmail.readonly`.

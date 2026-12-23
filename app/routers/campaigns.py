@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import String, cast, delete, func, or_, select
+from sqlalchemy import String, case, cast, delete, func, or_, select
 from sqlalchemy.orm import selectinload
 from datetime import date
 from typing import Annotated, List, Literal
@@ -181,14 +181,22 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
         for cid, cnt in res.all():
             stats_map.setdefault(cid, {})["total_leads"] = cnt
 
-        # email counts
+        # consolidated email counts (sent + opened + clicked in one pass)
         res = await db.execute(
-            select(EmailLog.campaign_id, func.count())
+            select(
+                EmailLog.campaign_id,
+                func.count(EmailLog.id),
+                func.coalesce(func.sum(case((EmailLog.opened.is_(True), 1), else_=0)), 0),
+                func.coalesce(func.sum(case((EmailLog.clicked.is_(True), 1), else_=0)), 0),
+            )
             .where(EmailLog.campaign_id.in_(campaign_ids))
             .group_by(EmailLog.campaign_id)
         )
-        for cid, cnt in res.all():
-            stats_map.setdefault(cid, {})["emails_sent"] = cnt
+        for cid, cnt, opened_cnt, clicked_cnt in res.all():
+            bucket = stats_map.setdefault(cid, {})
+            bucket["emails_sent"] = int(cnt or 0)
+            bucket["open_rate"] = int(opened_cnt or 0)
+            bucket["click_rate"] = int(clicked_cnt or 0)
 
         # pending scheduled emails (queue slots)
         res = await db.execute(
@@ -201,22 +209,6 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
         )
         for cid, cnt in res.all():
             stats_map.setdefault(cid, {})["scheduled"] = cnt
-        # open counts
-        res = await db.execute(
-            select(EmailLog.campaign_id, func.count())
-            .where(EmailLog.campaign_id.in_(campaign_ids), EmailLog.opened == True)
-            .group_by(EmailLog.campaign_id)
-        )
-        for cid, cnt in res.all():
-            stats_map.setdefault(cid, {})["open_rate"] = cnt  # temporarily store count
-        # click counts
-        res = await db.execute(
-            select(EmailLog.campaign_id, func.count())
-            .where(EmailLog.campaign_id.in_(campaign_ids), EmailLog.clicked == True)
-            .group_by(EmailLog.campaign_id)
-        )
-        for cid, cnt in res.all():
-            stats_map.setdefault(cid, {})["click_rate"] = cnt  # temporarily store count
         # reply counts (excluding OOO and auto-reply)
         res = await db.execute(
             select(LeadReply.campaign_id, func.count())
@@ -245,40 +237,23 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
         for cid, cnt in res.all():
             stats_map.setdefault(cid, {})["sequences"] = cnt
 
-        # bounced / unsubscribed enrollments per campaign
+        # consolidated enrollment_status counts per campaign
         res = await db.execute(
-            select(CampaignLead.campaign_id, func.count())
+            select(
+                CampaignLead.campaign_id,
+                CampaignLead.enrollment_status,
+                func.count(CampaignLead.id),
+            )
             .where(
                 CampaignLead.campaign_id.in_(campaign_ids),
-                CampaignLead.enrollment_status == "bounced",
+                CampaignLead.enrollment_status.in_(
+                    ["bounced", "unsubscribed", "needs_custom_email"]
+                ),
             )
-            .group_by(CampaignLead.campaign_id)
+            .group_by(CampaignLead.campaign_id, CampaignLead.enrollment_status)
         )
-        for cid, cnt in res.all():
-            stats_map.setdefault(cid, {})["bounced"] = cnt
-
-        res = await db.execute(
-            select(CampaignLead.campaign_id, func.count())
-            .where(
-                CampaignLead.campaign_id.in_(campaign_ids),
-                CampaignLead.enrollment_status == "unsubscribed",
-            )
-            .group_by(CampaignLead.campaign_id)
-        )
-        for cid, cnt in res.all():
-            stats_map.setdefault(cid, {})["unsubscribed"] = cnt
-
-        # needs_custom_email count
-        res = await db.execute(
-            select(CampaignLead.campaign_id, func.count())
-            .where(
-                CampaignLead.campaign_id.in_(campaign_ids),
-                CampaignLead.enrollment_status == "needs_custom_email",
-            )
-            .group_by(CampaignLead.campaign_id)
-        )
-        for cid, cnt in res.all():
-            stats_map.setdefault(cid, {})["needs_custom_email"] = cnt
+        for cid, status_val, cnt in res.all():
+            stats_map.setdefault(cid, {})[status_val] = int(cnt or 0)
     # convert raw counts stored in open_rate/click_rate keys into fractions
     for cid, stats in stats_map.items():
         sent = stats.get("emails_sent", 0) or 0

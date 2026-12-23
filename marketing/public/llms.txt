@@ -31,7 +31,8 @@ sellGym is an outbound sales and cold email automation platform built for digita
 - sellGym is designed for B2B cold email outreach and reply management, not bulk consumer newsletter blasts.
 - Requires connecting an existing Gmail, Google Workspace, Microsoft 365, or SMTP/IMAP mailbox (sellGym does not sell domain hosting or bundled mailboxes).
 - Paid tiers currently support up to 5 connected inboxes per workspace.
-- Google OAuth integration uses strictly scoped Gmail permissions (`gmail.send` and `gmail.readonly`) and adheres to the Google API Services User Data Policy (Limited Use requirements).
+- Google OAuth integration uses minimal send-only Gmail permissions (`gmail.send`, plus `openid` and `email`) without requesting `gmail.readonly`, and adheres to the Google API Services User Data Policy (Limited Use requirements).
+- Campaign replies use dedicated per-recipient `Reply-To` routing (`reply.sellgym.in`) so prospect responses arrive in both the user's connected Gmail inbox and sellGym Unibox while automatically stopping follow-ups.
 
 ## Comparison & Educational Pages
 - https://www.sellgym.in/alternatives/instantly
@@ -46,4 +47,4 @@ sellGym is an outbound sales and cold email automation platform built for digita
 - https://www.sellgym.in/tools/email-deliverability-checker
 
 ## Support
-- Contact Email: shaileshvpatel18@gmail.com
+- Contact Email: ct.shaileshpatel@gmail.com

@@ -608,7 +608,12 @@ export function SystemHealthProvider({ children }) {
       return;
     }
     setLastChecked(null);
-    refresh();
+    // Yield slightly on boot so primary workspace views (Analytics, Campaigns, Leads)
+    // do not contend with external provider probes on startup.
+    const t = setTimeout(() => {
+      refresh();
+    }, 1200);
+    return () => clearTimeout(t);
   }, [refresh, isSuperAdmin]);
 
   // Health probes are cheap but not free; a hidden tab does not need them.

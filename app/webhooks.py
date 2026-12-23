@@ -145,16 +145,29 @@ async def fire_webhook_event(
                     "webhook id=%s enqueue failed for event=%s", wh.id, event_type
                 )
 
-    # Notifications use the same durable worker: in-app rows and opt-in emails
-    # are written after the request returns, and a restart does not drop them.
+    # Notifications use the same durable worker. Only enqueue for user-facing
+    # high-signal events (or when an email notification config is enabled) so
+    # noisy internal telemetry doesn't flood durable_jobs or notification rows.
     try:
         from app.durable_jobs import enqueue_job_in_new_session
+        from app.models import EmailNotificationConfig
+        from app.notifications import is_user_facing_notification_event
 
-        await enqueue_job_in_new_session(
-            "notification_dispatch",
-            {"event_type": event_type, "data": data},
-            max_attempts=3,
-        )
+        should_enqueue_notif = is_user_facing_notification_event(event_type)
+        if not should_enqueue_notif:
+            enabled_cfg = await db.scalar(
+                select(EmailNotificationConfig.id).where(
+                    EmailNotificationConfig.enabled == True  # noqa: E712
+                ).limit(1)
+            )
+            should_enqueue_notif = enabled_cfg is not None
+
+        if should_enqueue_notif:
+            await enqueue_job_in_new_session(
+                "notification_dispatch",
+                {"event_type": event_type, "data": data},
+                max_attempts=3,
+            )
     except Exception:
         log.debug("Notification enqueue failed for event=%s", event_type, exc_info=True)
 

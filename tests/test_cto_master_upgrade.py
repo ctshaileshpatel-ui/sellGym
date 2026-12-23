@@ -664,7 +664,7 @@ async def test_email_automation_templates_consent_schedule_unsubscribe_bounce_de
     html_sample = render_branded_email_html(title="Hello", body_html="<p>Body</p>", unsubscribe_url="https://app.sellgym.in/api/email/unsubscribe?token=x")
     assert "sell" in html_sample and "Gym" in html_sample
     assert "https://www.sellgym.in/privacy" in html_sample
-    assert "shaileshvpatel18@gmail.com" in html_sample
+    assert "ct.shaileshpatel@gmail.com" in html_sample
 
     # Create + schedule marketing campaign & send test email
     t_res = client.post(

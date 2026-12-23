@@ -1,6 +1,9 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { lazy, Suspense, useEffect } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Suspense, useEffect } from 'react';
 import Layout from './components/Layout';
+import ErrorBoundary from './components/ErrorBoundary';
+import PageSkeleton from './components/PageSkeleton';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import { api } from './api';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import SplashScreen from './components/SplashScreen';
@@ -8,30 +11,30 @@ import { DarkModeProvider } from './context/DarkModeContext';
 import { SystemHealthProvider } from './context/SystemHealthContext';
 import { NotificationsProvider } from './context/NotificationsContext';
 
-// Route-level code splitting keeps the first paint to the shell plus the page
-// in view; the heavier pages (CampaignDetail, Settings, Unibox) load on demand.
-const Campaigns = lazy(() => import('./pages/Campaigns'));
-const AddCampaign = lazy(() => import('./pages/AddCampaign'));
-const CampaignDetail = lazy(() => import('./pages/CampaignDetail'));
-const Inboxes = lazy(() => import('./pages/Inboxes'));
-const Schedule = lazy(() => import('./pages/Schedule'));
-const Settings = lazy(() => import('./pages/Settings'));
-const Analytics = lazy(() => import('./pages/Analytics'));
-const Unibox = lazy(() => import('./pages/Unibox'));
-const DeliverabilityTips = lazy(() => import('./pages/DeliverabilityTips'));
-const SystemHealth = lazy(() => import('./pages/SystemHealth'));
-const Leads = lazy(() => import('./pages/Leads'));
-const LeadDetail = lazy(() => import('./pages/LeadDetail'));
-const Notifications = lazy(() => import('./pages/Notifications'));
-const Login = lazy(() => import('./pages/Login'));
-const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
-const ResetPassword = lazy(() => import('./pages/ResetPassword'));
-const Billing = lazy(() => import('./pages/Billing'));
-const AdminBilling = lazy(() => import('./pages/AdminBilling'));
-const AdminCustomers = lazy(() => import('./pages/AdminCustomers'));
-const AdminCustomerDetail = lazy(() => import('./pages/AdminCustomerDetail'));
-const AdminEmailMarketing = lazy(() => import('./pages/AdminEmailMarketing'));
-const VerifyReceipt = lazy(() => import('./pages/VerifyReceipt'));
+// Route-level code splitting with retry protection keeps initial paint fast
+// and recovers cleanly from stale deploy chunks without blank screens.
+const Campaigns = lazyWithRetry(() => import('./pages/Campaigns'));
+const AddCampaign = lazyWithRetry(() => import('./pages/AddCampaign'));
+const CampaignDetail = lazyWithRetry(() => import('./pages/CampaignDetail'));
+const Inboxes = lazyWithRetry(() => import('./pages/Inboxes'));
+const Schedule = lazyWithRetry(() => import('./pages/Schedule'));
+const Settings = lazyWithRetry(() => import('./pages/Settings'));
+const Analytics = lazyWithRetry(() => import('./pages/Analytics'));
+const Unibox = lazyWithRetry(() => import('./pages/Unibox'));
+const DeliverabilityTips = lazyWithRetry(() => import('./pages/DeliverabilityTips'));
+const SystemHealth = lazyWithRetry(() => import('./pages/SystemHealth'));
+const Leads = lazyWithRetry(() => import('./pages/Leads'));
+const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
+const Notifications = lazyWithRetry(() => import('./pages/Notifications'));
+const Login = lazyWithRetry(() => import('./pages/Login'));
+const ForgotPassword = lazyWithRetry(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazyWithRetry(() => import('./pages/ResetPassword'));
+const Billing = lazyWithRetry(() => import('./pages/Billing'));
+const AdminBilling = lazyWithRetry(() => import('./pages/AdminBilling'));
+const AdminCustomers = lazyWithRetry(() => import('./pages/AdminCustomers'));
+const AdminCustomerDetail = lazyWithRetry(() => import('./pages/AdminCustomerDetail'));
+const AdminEmailMarketing = lazyWithRetry(() => import('./pages/AdminEmailMarketing'));
+const VerifyReceipt = lazyWithRetry(() => import('./pages/VerifyReceipt'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -60,6 +63,7 @@ function AdminRoute({ children }) {
 
 function AppRoutes() {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   // Register this browser's IP as a known IP (auto-expires after 1 week)
   useEffect(() => {
@@ -88,32 +92,34 @@ function AppRoutes() {
         <Route path="/*" element={
           <ProtectedRoute>
             <Layout>
-              <Suspense fallback={<SplashScreen />}>
-                <Routes>
-                  <Route path="/" element={<Analytics />} />
-                  <Route path="/dashboard" element={<Analytics />} />
-                  <Route path="/campaigns" element={<Campaigns />} />
-                  <Route path="/campaigns/add" element={<AddCampaign />} />
-                  <Route path="/campaigns/:id" element={<CampaignDetail />} />
-                  <Route path="/leads" element={<Leads />} />
-                  <Route path="/leads/:id" element={<LeadDetail />} />
-                  <Route path="/inboxes" element={<Inboxes />} />
-                  <Route path="/unibox" element={<Unibox />} />
-                  <Route path="/schedule" element={<Schedule />} />
-                  <Route path="/analytics" element={<Analytics />} />
-                  <Route path="/settings" element={<Settings />} />
-                  <Route path="/deliverability-tips" element={<DeliverabilityTips />} />
-                  <Route path="/system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
-                  <Route path="/notifications" element={<Notifications />} />
-                  <Route path="/billing" element={<Billing />} />
-                  <Route path="/admin/customers" element={<AdminRoute><AdminCustomers /></AdminRoute>} />
-                  <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />
-                  <Route path="/admin/email-marketing" element={<AdminRoute><AdminEmailMarketing /></AdminRoute>} />
-                  <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
-                  <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
-                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                </Routes>
-              </Suspense>
+              <ErrorBoundary scope="route" resetKey={location.pathname}>
+                <Suspense fallback={<PageSkeleton />}>
+                  <Routes>
+                    <Route path="/" element={<Analytics />} />
+                    <Route path="/dashboard" element={<Analytics />} />
+                    <Route path="/campaigns" element={<Campaigns />} />
+                    <Route path="/campaigns/add" element={<AddCampaign />} />
+                    <Route path="/campaigns/:id" element={<CampaignDetail />} />
+                    <Route path="/leads" element={<Leads />} />
+                    <Route path="/leads/:id" element={<LeadDetail />} />
+                    <Route path="/inboxes" element={<Inboxes />} />
+                    <Route path="/unibox" element={<Unibox />} />
+                    <Route path="/schedule" element={<Schedule />} />
+                    <Route path="/analytics" element={<Analytics />} />
+                    <Route path="/settings" element={<Settings />} />
+                    <Route path="/deliverability-tips" element={<DeliverabilityTips />} />
+                    <Route path="/system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
+                    <Route path="/notifications" element={<Notifications />} />
+                    <Route path="/billing" element={<Billing />} />
+                    <Route path="/admin/customers" element={<AdminRoute><AdminCustomers /></AdminRoute>} />
+                    <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />
+                    <Route path="/admin/email-marketing" element={<AdminRoute><AdminEmailMarketing /></AdminRoute>} />
+                    <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
+                    <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
+                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                  </Routes>
+                </Suspense>
+              </ErrorBoundary>
             </Layout>
           </ProtectedRoute>
         } />
@@ -124,14 +130,16 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <DarkModeProvider>
-      <AuthProvider>
-        <SystemHealthProvider>
-          <NotificationsProvider>
-            <AppRoutes />
-          </NotificationsProvider>
-        </SystemHealthProvider>
-      </AuthProvider>
-    </DarkModeProvider>
+    <ErrorBoundary scope="app">
+      <DarkModeProvider>
+        <AuthProvider>
+          <SystemHealthProvider>
+            <NotificationsProvider>
+              <AppRoutes />
+            </NotificationsProvider>
+          </SystemHealthProvider>
+        </AuthProvider>
+      </DarkModeProvider>
+    </ErrorBoundary>
   );
 }

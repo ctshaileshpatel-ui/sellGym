@@ -141,15 +141,15 @@ async def test_only_matching_webhook_fires_when_mixed(session):
 
 @pytest.mark.asyncio
 async def test_notifications_go_through_durable_outbox(session):
-    await fire_webhook_event(session, "email.sent", {"lead_id": 7})
+    await fire_webhook_event(session, "lead.replied", {"lead_id": 7, "reply_id": 11})
 
     rows = await session.execute(
         select(BackgroundJob).where(BackgroundJob.kind == "notification_dispatch")
     )
     jobs = list(rows.scalars().all())
     assert len(jobs) == 1
-    assert jobs[0].payload["event_type"] == "email.sent"
-    assert jobs[0].payload["data"] == {"lead_id": 7}
+    assert jobs[0].payload["event_type"] == "lead.replied"
+    assert jobs[0].payload["data"] == {"lead_id": 7, "reply_id": 11}
 
 
 @pytest.mark.asyncio
@@ -355,11 +355,12 @@ async def test_outbox_worker_delivers_once_with_stable_delivery_id(session):
     from app.durable_jobs import run_durable_jobs_once
     from app.models import User
 
-    user = User(username="wh-owner", email="wh-owner@example.com", password_hash="x")
+    user = User(username="wh-owner", email="wh-owner@example.com", password_hash="x", is_active=True)
     session.add(user)
-    await _make_webhook(session, events=["email.sent"])
+    await session.flush()
+    await _make_webhook(session, events=["lead.replied"])
 
-    await fire_webhook_event(session, "email.sent", {"x": 1})
+    await fire_webhook_event(session, "lead.replied", {"user_id": user.id, "lead_email": "lead@example.com", "reply_id": 1})
 
     calls: list[str | None] = []
 

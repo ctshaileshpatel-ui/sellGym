@@ -655,6 +655,10 @@ async def _get_or_create_sync_state(db: AsyncSession, inbox_id: int) -> GmailSyn
     return state
 
 
+class _PermanentGmailAuthError(RuntimeError):
+    """Raised when Google permanently rejected/revoked a refresh token."""
+
+
 async def _ensure_access_token(db: AsyncSession, account: GmailAccount) -> str:
     from app.gmail_tokens import ensure_fresh_gmail_token
 
@@ -683,6 +687,10 @@ async def _ensure_access_token(db: AsyncSession, account: GmailAccount) -> str:
                 )
             except Exception:
                 log.exception("failed firing token_expired webhook")
+            raise _PermanentGmailAuthError(
+                outcome.error_message
+                or f"Gmail refresh token permanently rejected for inbox_id={account.inbox_id}"
+            )
         raise RuntimeError(
             outcome.error_message
             or f"Could not refresh Gmail access token for inbox_id={account.inbox_id}"
@@ -3564,20 +3572,31 @@ async def run_inboxes_bounded(
     return succeeded, failed
 
 
+_TERMINAL_GMAIL_STATES = frozenset({
+    "revoked",
+    "reauth_required",
+    "permission_error",
+    "disconnected",
+})
+
+
 async def _syncable_inbox_ids() -> list[int]:
     from app.reply_routing import has_gmail_read_scope
 
     async with AsyncSessionLocal() as db:
         rows = await db.execute(
-            select(Inbox.id, Inbox.provider, GmailAccount.scopes)
+            select(Inbox.id, Inbox.provider, GmailAccount.scopes, GmailAccount.connection_status)
             .outerjoin(GmailAccount, GmailAccount.inbox_id == Inbox.id)
             .where(Inbox.provider.in_(["gmail", "office365", "smtp"]), Inbox.is_deleted.isnot(True))
             .order_by(Inbox.id)
         )
         out: list[int] = []
-        for iid, prov, g_scopes in rows.all():
-            if prov == "gmail" and not has_gmail_read_scope(g_scopes):
-                continue
+        for iid, prov, g_scopes, g_conn_status in rows.all():
+            if prov == "gmail":
+                if not has_gmail_read_scope(g_scopes):
+                    continue
+                if (g_conn_status or "").strip().lower() in _TERMINAL_GMAIL_STATES:
+                    continue
             out.append(int(iid))
         return out
 
@@ -3609,8 +3628,29 @@ async def _sync_single_inbox_locked(inbox_id: int, reason: str) -> bool:
                 touched = await _sync_inbox_smtp(db, inbox, reason)
                 hydrate_thread_ids = set()
             else:
+                if reason in ("scheduled", "startup", "unibox-periodic", "poll", "pubsub", "periodic"):
+                    ga_status = await db.scalar(
+                        select(GmailAccount.connection_status).where(GmailAccount.inbox_id == inbox.id)
+                    )
+                    if (ga_status or "").strip().lower() in _TERMINAL_GMAIL_STATES:
+                        log.debug(
+                            "Skipping background sync for inbox_id=%s status=%s",
+                            inbox_id,
+                            ga_status,
+                        )
+                        await db.rollback()
+                        return True
                 touched, hydrate_thread_ids = await _sync_inbox(db, inbox, reason)
             await db.commit()
+    except _PermanentGmailAuthError as exc:
+        # Persist the updated terminal connection_status so future periodic
+        # sync cycles skip this account instead of retrying forever.
+        try:
+            await db.commit()
+        except Exception:
+            pass
+        log.warning("Stopping periodic sync for inbox_id=%s: %s", inbox_id, exc)
+        return False
     except Exception:
         log.exception("Failed unibox sync for inbox_id=%s reason=%s", inbox_id, reason)
         return False

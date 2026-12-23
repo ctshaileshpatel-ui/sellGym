@@ -1127,6 +1127,8 @@ class Notification(Base):
     lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True, index=True)
     campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="SET NULL"), nullable=True, index=True)
     inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="SET NULL"), nullable=True, index=True)
+    priority = Column(String(16), nullable=False, default="normal")
+    dedupe_key = Column(String(160), nullable=True, unique=True, index=True)
     read_at = Column(DateTime, nullable=True, index=True)
     created_at = Column(DateTime, default=_utcnow)
     user = relationship("User", back_populates="notifications")
@@ -1435,6 +1437,8 @@ class InboundForwardOutbox(Base):
 
 # All supported webhook event types
 WEBHOOK_EVENT_TYPES = [
+    "campaign.started",    # A campaign dispatched its first scheduled email
+    "campaign.completed",  # A campaign finished sending all scheduled steps
     "email.sent",          # An email was successfully sent to a lead
     "email.opened",        # A lead opened an email (tracking pixel loaded)
     "email.clicked",       # A lead clicked a link in an email

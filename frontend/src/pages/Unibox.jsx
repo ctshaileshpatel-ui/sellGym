@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import DOMPurify from 'dompurify';
+import { api } from '../api';
 import EmailContent from '../components/EmailContent';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -12,20 +13,25 @@ const PAGE_SIZE = 25;
 const OLDER_WINDOW_DAYS = 7;
 
 async function uniboxRequest(path, options = {}) {
-  // all unibox endpoints now live under /api/unibox on the server
-  const res = await fetch(`/api${path}`, options);
-  if (!res.ok) {
-    const text = await res.text();
-    const err = new Error(text || res.statusText);
-    err.status = res.status;
-    throw err;
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method === 'GET') {
+    return api.get(path, { signal: options.signal });
   }
-
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error('Unexpected response type from Unibox API. Verify backend routing/proxy for /api/unibox.');
+  let body;
+  if (typeof options.body === 'string' && options.body.length > 0) {
+    try {
+      body = JSON.parse(options.body);
+    } catch {
+      body = options.body;
+    }
+  } else {
+    body = options.body;
   }
-  return res.json();
+  if (method === 'POST') return api.post(path, body);
+  if (method === 'PATCH') return api.patch(path, body);
+  if (method === 'PUT') return api.put(path, body);
+  if (method === 'DELETE') return api.del(path);
+  return api.get(path, { signal: options.signal });
 }
 
 function formatDateTime(value) {

@@ -15,7 +15,7 @@
   &nbsp;&bull;&nbsp;
   <a href="https://app.sellgym.in">Web App: app.sellgym.in</a>
   &nbsp;&bull;&nbsp;
-  <a href="mailto:shaileshvpatel18@gmail.com">Support: shaileshvpatel18@gmail.com</a>
+  <a href="mailto:ct.shaileshpatel@gmail.com">Support: ct.shaileshpatel@gmail.com</a>
 </p>
 
 ---
@@ -55,7 +55,7 @@ Become the operating system for human-paced, high-reply outbound communicationâ€
 
 ## Support & Legal
 
-- **Support Email:** [shaileshvpatel18@gmail.com](mailto:shaileshvpatel18@gmail.com)
+- **Support Email:** [ct.shaileshpatel@gmail.com](mailto:ct.shaileshpatel@gmail.com)
 - **Privacy Policy:** [https://www.sellgym.in/privacy](https://www.sellgym.in/privacy)
 - **Terms of Service:** [https://www.sellgym.in/terms](https://www.sellgym.in/terms)
 

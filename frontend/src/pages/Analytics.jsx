@@ -11,7 +11,7 @@ import {
   RiMailLine,
   RiArrowRightUpLine,
 } from 'react-icons/ri';
-import { api } from '../api';
+import { api, apiCache } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -82,20 +82,26 @@ export default function Analytics() {
   const { user } = useAuth();
   const [selected, setSelected] = useState([]);
   const [campaignQuery, setCampaignQuery] = useState('');
-  const [options, setOptions] = useState([]);
-  const [error, setError] = useState(null);
-  const [summary, setSummary] = useState([]);
-  const [board, setBoard] = useState({ items: [], total: 0, page: 1, page_size: BOARD_PAGE_SIZE });
-  const [boardPage, setBoardPage] = useState(1);
-  const [boardSort, setBoardSort] = useState('sent');
-  const [boardSearch, setBoardSearch] = useState('');
-  const [boardQuery, setBoardQuery] = useState('');
-
   const [presets, setPresets] = useState(() => buildPresets(new Date()));
   const [activePreset, setActivePreset] = useState('Last 7 Days');
   const defaultRange = presets.find(p => p.label === 'Last 7 Days') || presets[0];
   const [startDate, setStartDate] = useState(defaultRange.start);
   const [endDate, setEndDate] = useState(defaultRange.end);
+  const [options, setOptions] = useState(() => apiCache.get('/campaigns/options?limit=20') || []);
+  const [error, setError] = useState(null);
+  const [summary, setSummary] = useState(
+    () => apiCache.get(`/analytics/summary?start_date=${defaultRange.start}&end_date=${defaultRange.end}`) || []
+  );
+  const [board, setBoard] = useState(
+    () =>
+      apiCache.get(
+        `/analytics/campaigns?start_date=${defaultRange.start}&end_date=${defaultRange.end}&page=1&page_size=${BOARD_PAGE_SIZE}&sort=sent`
+      ) || { items: [], total: 0, page: 1, page_size: BOARD_PAGE_SIZE }
+  );
+  const [boardPage, setBoardPage] = useState(1);
+  const [boardSort, setBoardSort] = useState('sent');
+  const [boardSearch, setBoardSearch] = useState('');
+  const [boardQuery, setBoardQuery] = useState('');
 
   const [hideSeries, setHideSeries] = useState({
     sent: false,

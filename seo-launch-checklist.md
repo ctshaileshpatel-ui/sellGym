@@ -2,7 +2,7 @@
 
 **Canonical Marketing URL:** `https://www.sellgym.in`  
 **Web App URL:** `https://app.sellgym.in`  
-**Support Contact:** `shaileshvpatel18@gmail.com`
+**Support Contact:** `ct.shaileshpatel@gmail.com`
 
 ---
 

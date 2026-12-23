@@ -17,7 +17,7 @@ from app.settings_manager import _normalize_base_url, settings
 
 log = logging.getLogger("quickly.transactional_email")
 
-SUPPORT_EMAIL = "shaileshvpatel18@gmail.com"
+SUPPORT_EMAIL = "ct.shaileshpatel@gmail.com"
 
 
 def mask_email(address: str) -> str:

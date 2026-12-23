@@ -8,6 +8,27 @@ const allowedHostsExtra = (process.env.VITE_ALLOWED_HOSTS || '')
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('react-router') || id.includes('/react-dom/') || id.includes('\\react-dom\\') || /[/\\]react[/\\]/.test(id)) {
+            return 'react-vendor';
+          }
+          if (id.includes('recharts') || id.includes('d3-')) {
+            return 'charts';
+          }
+          if (id.includes('react-icons')) {
+            return 'icons';
+          }
+          if (id.includes('dompurify')) {
+            return 'sanitize';
+          }
+        },
+      },
+    },
+  },
   server: {
     // Public dev hostname (e.g. behind host Caddy → docker-compose-not-host.dev.yml).
     // Add more via VITE_ALLOWED_HOSTS in .env_dev (comma-separated).

@@ -303,7 +303,7 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
     {
       match: /support|contact|email|help|human/,
       reply:
-        'You can reach our team anytime at <a href="mailto:shaileshvpatel18@gmail.com" class="underline font-bold text-[#0B2F70]">shaileshvpatel18@gmail.com</a> (or visit <a href="/contact" class="underline font-bold text-[#0B2F70]">/contact</a>).',
+        'You can reach our team anytime at <a href="mailto:ct.shaileshpatel@gmail.com" class="underline font-bold text-[#0B2F70]">ct.shaileshpatel@gmail.com</a> (or visit <a href="/contact" class="underline font-bold text-[#0B2F70]">/contact</a>).',
     },
   ];
 
@@ -364,7 +364,7 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
     const hit = answers.find(a => a.match.test(question.toLowerCase()));
     const reply = hit
       ? hit.reply
-      : 'Good question! Start with our <a href="/guide" class="underline font-bold text-[#0B2F70]">Cold Email Playbook</a> or email us directly at <a href="mailto:shaileshvpatel18@gmail.com" class="underline font-bold text-[#0B2F70]">shaileshvpatel18@gmail.com</a>.';
+      : 'Good question! Start with our <a href="/guide" class="underline font-bold text-[#0B2F70]">Cold Email Playbook</a> or email us directly at <a href="mailto:ct.shaileshpatel@gmail.com" class="underline font-bold text-[#0B2F70]">ct.shaileshpatel@gmail.com</a>.';
     setTimeout(() => appendMsg(reply, false), 150);
   }
 

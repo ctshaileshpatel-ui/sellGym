@@ -20,6 +20,7 @@ import email.policy
 from typing import Any
 
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Campaign, EmailNotificationConfig, Inbox, Lead, Notification, User
@@ -39,17 +40,75 @@ def _deep_link(path: str) -> str:
     return f"{base.rstrip('/')}{path}"
 
 
-def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Return a dict with ``title``, ``message``, and optional FKs for a notification.
+# User-facing in-app notification bell allowlist (high-signal business events only).
+# Technical events (token_expired, rate_limit, email.sent, etc.) remain available
+# for outbound webhooks, system logs, and optional email alert preferences.
+USER_NOTIFICATION_EVENT_TYPES = frozenset({
+    "campaign.started",
+    "campaign.completed",
+    "email.opened",
+    "lead.replied",
+})
 
-    The dict has keys: title, message, lead_id, campaign_id, inbox_id.
+
+def is_user_facing_notification_event(event_type: str) -> bool:
+    """Return True if *event_type* should appear in the user-facing in-app bell."""
+    return event_type in USER_NOTIFICATION_EVENT_TYPES
+
+
+def notification_dedupe_key(
+    user_id: int, event_type: str, data: dict[str, Any]
+) -> str | None:
+    """Build a deterministic per-user deduplication key for high-signal events."""
+    if event_type == "campaign.started":
+        cid = data.get("campaign_id")
+        if cid is not None:
+            return f"u:{int(user_id)}:campaign.started:{int(cid)}"
+    elif event_type == "campaign.completed":
+        cid = data.get("campaign_id")
+        if cid is not None:
+            wave = data.get("max_seq_pos")
+            suffix = f":s{wave}" if wave is not None else ""
+            return f"u:{int(user_id)}:campaign.completed:{int(cid)}{suffix}"
+    elif event_type == "email.opened":
+        eid = data.get("email_log_id")
+        if eid is not None:
+            return f"u:{int(user_id)}:email.opened:log:{int(eid)}"
+        cid = data.get("campaign_id")
+        lid = data.get("lead_id")
+        if cid is not None and lid is not None:
+            seq = data.get("sequence_index", 0)
+            return f"u:{int(user_id)}:email.opened:c{int(cid)}:l{int(lid)}:s{seq}"
+    elif event_type == "lead.replied":
+        rid = data.get("reply_id")
+        if rid is not None:
+            return f"u:{int(user_id)}:lead.replied:r:{int(rid)}"
+        mid = data.get("message_id")
+        if mid:
+            return f"u:{int(user_id)}:lead.replied:m:{str(mid)[:96]}"
+    return None
+
+
+def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Return a dict with ``title``, ``message``, ``priority``, and optional FKs.
+
+    The dict has keys: title, message, priority, lead_id, campaign_id, inbox_id.
     """
     ts = data.get("timestamp", time_provider.utcnow().isoformat() + "Z")
     lead_id = data.get("lead_id") or None
     campaign_id = data.get("campaign_id") or None
     inbox_id = data.get("inbox_id") or None
+    priority = "normal"
 
-    if event_type == "email.sent":
+    if event_type == "campaign.started":
+        camp_label = data.get("campaign_name") or (f"Campaign #{campaign_id}" if campaign_id else "Your campaign")
+        title = f"Campaign started — {camp_label}"
+        message = f"**{camp_label}** has started sending."
+    elif event_type == "campaign.completed":
+        camp_label = data.get("campaign_name") or (f"Campaign #{campaign_id}" if campaign_id else "Your campaign")
+        title = f"Campaign completed — {camp_label}"
+        message = f"**{camp_label}** finished sending all scheduled emails."
+    elif event_type == "email.sent":
         lead_email = data.get("lead_email", "a lead")
         title = f"Email sent to {lead_email}"
         campaign = data.get("campaign_name") or f"Campaign #{campaign_id}" if campaign_id else "a campaign"
@@ -58,8 +117,14 @@ def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
             f"in **{campaign}**."
         )
     elif event_type == "email.opened":
-        title = f"Email opened by lead #{lead_id or '?'}"
-        message = "A lead opened your email."
+        lead_label = data.get("lead_email") or (f"Lead #{lead_id}" if lead_id else "a lead")
+        camp_label = data.get("campaign_name") or (f"Campaign #{campaign_id}" if campaign_id else "")
+        title = f"Email opened — {lead_label}"
+        message = (
+            f"**{lead_label}** opened your email in **{camp_label}**."
+            if camp_label
+            else f"**{lead_label}** opened your email."
+        )
     elif event_type == "email.clicked":
         title = f"Link clicked by lead #{lead_id or '?'}"
         url = data.get("original_url", "—")
@@ -71,11 +136,17 @@ def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
             f"An email to **{lead_email}** bounced and could not be delivered."
         )
     elif event_type == "lead.replied":
+        priority = "high"
         lead_email = data.get("lead_email", "a lead")
         lead_name = data.get("lead_name", "")
+        camp_label = data.get("campaign_name") or (f"Campaign #{campaign_id}" if campaign_id else "")
         display = f"{lead_name} ({lead_email})" if lead_name else lead_email
         title = f"Reply received from {display}"
-        message = f"**{display}** replied to your campaign email."
+        message = (
+            f"**{display}** replied to **{camp_label}**."
+            if camp_label
+            else f"**{display}** replied to your campaign email."
+        )
     elif event_type == "lead.unsubscribed":
         lead_email = data.get("lead_email", "unknown")
         title = f"Lead unsubscribed — {lead_email}"
@@ -151,6 +222,7 @@ def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
     return {
         "title": title,
         "message": message,
+        "priority": priority,
         "lead_id": lead_id,
         "campaign_id": campaign_id,
         "inbox_id": inbox_id,
@@ -325,11 +397,25 @@ async def _send_notification_for_user(
 async def create_in_app_notification(
     db: AsyncSession, user_id: int, event_type: str, data: dict[str, Any]
 ) -> Notification | None:
-    """Create and persist a ``Notification`` row for the given user and event.
+    """Create and persist a ``Notification`` row for high-signal user events.
 
-    Returns the created notification or ``None`` on failure (never raises).
+    Non-user-facing technical events are skipped, and events with a deterministic
+    ``dedupe_key`` (e.g. repeated opens for the same email log or duplicate
+    campaign lifecycle signals) are idempotently ignored.
     """
+    if not is_user_facing_notification_event(event_type):
+        return None
     try:
+        dedupe_key = data.get("dedupe_key") or notification_dedupe_key(
+            user_id, event_type, data
+        )
+        if dedupe_key:
+            existing_id = await db.scalar(
+                select(Notification.id).where(Notification.dedupe_key == dedupe_key)
+            )
+            if existing_id is not None:
+                return None
+
         info = build_notification(event_type, data)
         notif = Notification(
             user_id=user_id,
@@ -340,9 +426,16 @@ async def create_in_app_notification(
             lead_id=info.get("lead_id"),
             campaign_id=info.get("campaign_id"),
             inbox_id=info.get("inbox_id"),
+            priority=info.get("priority", "normal"),
+            dedupe_key=dedupe_key,
         )
-        db.add(notif)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(notif)
+                await db.flush()
+        except IntegrityError:
+            log.debug("Duplicate notification skipped cleanly dedupe_key=%s", dedupe_key)
+            return None
         return notif
     except Exception:
         log.exception("Failed to create in-app notification for user=%s event=%s", user_id, event_type)
@@ -419,16 +512,32 @@ async def dispatch_notification(
         if not users:
             return
 
-        # Resolve the inbox email when a caller only passed inbox_id.  Without
-        # this, notifications fall back to the generic "an inbox" placeholder
-        # (e.g. token_expired fired from unibox sync paths).
+        # Enrich context fields so notifications display human-readable names/emails
+        # even when callers only supplied foreign-key IDs.
         if not data.get("inbox_email") and data.get("inbox_id"):
             inbox_row = await db.execute(
-                select(Inbox.email).where(Inbox.id == data["inbox_id"])
+                select(Inbox.email).where(Inbox.id == int(data["inbox_id"]))
             )
             inbox_email = inbox_row.scalar_one_or_none()
             if inbox_email:
                 data = {**data, "inbox_email": inbox_email}
+        if not data.get("lead_email") and data.get("lead_id"):
+            lead_row = await db.execute(
+                select(Lead.email, Lead.name).where(Lead.id == int(data["lead_id"]))
+            )
+            row = lead_row.first()
+            if row:
+                data = {
+                    **data,
+                    "lead_email": row[0],
+                    **({"lead_name": row[1]} if row[1] and not data.get("lead_name") else {}),
+                }
+        if not data.get("campaign_name") and data.get("campaign_id"):
+            camp_name = await db.scalar(
+                select(Campaign.name).where(Campaign.id == int(data["campaign_id"]))
+            )
+            if camp_name:
+                data = {**data, "campaign_name": camp_name}
 
         user_ids = [u.id for u in users]
         configs_result = await db.execute(
@@ -441,12 +550,14 @@ async def dispatch_notification(
         }
 
         now = time_provider.utcnow()
+        in_app_allowed = is_user_facing_notification_event(event_type)
 
         for user in users:
             config = config_map.get(user.id)
 
-            # In-app notification: always create (no event filtering for in-app)
-            await create_in_app_notification(db, user.id, event_type, data)
+            # In-app notification: restricted to high-signal business events
+            if in_app_allowed:
+                await create_in_app_notification(db, user.id, event_type, data)
 
             # Email channel: only if config exists, enabled, and event matches
             if config is None or not config.enabled:

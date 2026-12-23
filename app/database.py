@@ -722,6 +722,14 @@ async def _run_migrations(conn) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS ix_inbound_forward_outbox_inbox ON inbound_forward_outbox (inbox_id)",
         "CREATE INDEX IF NOT EXISTS ix_inbound_forward_outbox_owner ON inbound_forward_outbox (owner_id)",
+        # 2026-12-23: High-signal deduplicated notifications + composite analytics/job indexes
+        "ALTER TABLE notification ADD COLUMN IF NOT EXISTS priority VARCHAR(16) NOT NULL DEFAULT 'normal'",
+        "ALTER TABLE notification ADD COLUMN IF NOT EXISTS dedupe_key VARCHAR(160) NULL",
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix_notification_dedupe_key ON notification (dedupe_key)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_email_open_opened_at ON email_open (opened_at)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_email_click_clicked_at ON email_click (clicked_at)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_campaign_lead_camp_status ON campaign_lead (campaign_id, enrollment_status)",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_background_job_status_run_at ON background_job (status, run_at)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

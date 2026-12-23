@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api } from '../api';
+import { useAuth } from './AuthContext';
 import { useVisibleInterval } from '../utils/useVisibleInterval';
 
 const UniboxNotificationsContext = createContext({ count: 0, refresh: () => {} });
@@ -6,36 +8,42 @@ const UniboxNotificationsContext = createContext({ count: 0, refresh: () => {} }
 /**
  * Provides the global unread-lead-reply notification count.
  *
- * The count is refreshed:
- *  - on mount
- *  - whenever an SSE `unibox.notification` or `unibox.notification.count` event arrives
- *  - every 60 seconds as a fallback
+ * Only runs SSE / polling once the user is authenticated so unauthenticated
+ * routes do not generate spurious 401 requests or EventSource loops.
  */
 export function UniboxNotificationsProvider({ children }) {
   const [count, setCount] = useState(0);
+  const { user } = useAuth();
 
   const refresh = useCallback(async () => {
+    if (!user) return;
     try {
-      const res = await fetch('/api/unibox/notifications');
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await api.get('/unibox/notifications');
       setCount(Number(data?.count ?? 0));
     } catch {
       // ignore fetch errors – badge count is non-critical
     }
-  }, []);
+  }, [user]);
 
-  // Polling fallback every 60 s, paused while the tab is hidden.
-  useVisibleInterval(refresh, 60_000);
-
-  // Real-time updates via the existing unibox SSE stream.
   useEffect(() => {
+    if (!user) {
+      setCount(0);
+      return;
+    }
+    refresh();
+  }, [user, refresh]);
+
+  // Polling fallback every 60 s, paused while the tab is hidden or signed out.
+  useVisibleInterval(refresh, 60_000, Boolean(user));
+
+  // Real-time updates via the existing unibox SSE stream (authenticated only).
+  useEffect(() => {
+    if (!user || typeof EventSource === 'undefined') return undefined;
     const source = new EventSource('/api/unibox/events');
 
     const onNotification = (evt) => {
       try {
         const data = JSON.parse(evt.data || '{}');
-        // If the server included the new count directly, use it; otherwise refresh.
         if (typeof data?.count === 'number') {
           setCount(data.count);
         } else {
@@ -46,11 +54,8 @@ export function UniboxNotificationsProvider({ children }) {
       }
     };
 
-    // unibox.notification fires when a new lead reply arrives.
     source.addEventListener('unibox.notification', onNotification);
-    // unibox.notification.count fires when a read action clears a notification.
     source.addEventListener('unibox.notification.count', onNotification);
-
     source.onerror = () => {
       // Let the browser auto-reconnect; count will sync on next event.
     };
@@ -60,7 +65,7 @@ export function UniboxNotificationsProvider({ children }) {
       source.removeEventListener('unibox.notification.count', onNotification);
       source.close();
     };
-  }, [refresh]);
+  }, [user, refresh]);
 
   return (
     <UniboxNotificationsContext.Provider value={{ count, refresh }}>

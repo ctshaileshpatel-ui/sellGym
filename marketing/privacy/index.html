@@ -103,7 +103,7 @@
           <strong>sellGym</strong> ("we", "our", "us") is a B2B cold email outreach automation SaaS platform located in India. We operate the marketing site at <a href="https://www.sellgym.in" class="text-[#0B2F70] font-semibold underline">https://www.sellgym.in</a> and the web application at <a href="https://app.sellgym.in" class="text-[#0B2F70] font-semibold underline">https://app.sellgym.in</a>.
         </p>
         <p>
-          For any privacy questions or data requests, contact us at <a href="mailto:shaileshvpatel18@gmail.com" class="text-[#0B2F70] font-semibold underline">shaileshvpatel18@gmail.com</a> or our Grievance Officer listed in Section 9.
+          For any privacy questions or data requests, contact us at <a href="mailto:ct.shaileshpatel@gmail.com" class="text-[#0B2F70] font-semibold underline">ct.shaileshpatel@gmail.com</a> or our Grievance Officer listed in Section 9.
         </p>
       </section>
 
@@ -112,7 +112,7 @@
         <ul class="list-disc pl-6 space-y-2">
           <li><strong>Account Data:</strong> Username, email address, bcrypt-hashed password (for email/password accounts), workspace role, API key prefix &amp; HMAC-SHA256 key hash, and OAuth account identifiers (`oauth_provider`, `oauth_sub`) if you choose Google or Microsoft login.</li>
           <li><strong>Lead Data Uploaded by Customers:</strong> Prospect email addresses, names, custom CSV fields (e.g., company name, title), verification status, DNS MX provider classification, and per-campaign enrollment/reply status.</li>
-          <li><strong>Email Content &amp; Connected Inbox Data:</strong> Outbound campaign sequences and templates you create, custom per-lead email overrides, rendered outbound message logs (`EmailLog`), and—for connected Gmail, Microsoft 365, or IMAP inboxes—inbound/outbound Unibox thread metadata, headers, plain/HTML message bodies, and attachment metadata synced to detect replies and display conversations.</li>
+          <li><strong>Email Content &amp; Connected Inbox Data:</strong> Outbound campaign sequences and templates you create, custom per-lead email overrides, rendered outbound message logs (`EmailLog`), and campaign-reply conversations routed to Unibox via dedicated per-recipient campaign `Reply-To` addresses (plus synced threads for Microsoft 365, IMAP, or legacy inbox connections) so sellGym can detect prospect replies, cancel remaining follow-ups, and display conversations alongside your Gmail inbox.</li>
           <li><strong>Tracking Data:</strong> When open or click tracking is enabled per campaign, we record open timestamps (`EmailOpen`), tracked link click timestamps (`EmailClick`), recipient IP addresses associated with those tracking events, and unsubscribe requests (`LeadUnsubscribeToken`).</li>
           <li><strong>Security &amp; Session Logs:</strong> HttpOnly JWT authentication cookies (`access_token`, `refresh_token`), session IP heartbeat records (`KnownIP`), and standard operational HTTP/error logs. Raw MIME mail debug logging is disabled by default.</li>
         </ul>
@@ -125,7 +125,8 @@
         </p>
         <ul class="list-disc pl-6 space-y-2">
           <li><strong><code>https://www.googleapis.com/auth/gmail.send</code> (Inbox Connection — Send):</strong> Used exclusively when you connect a Gmail / Google Workspace inbox so sellGym can dispatch your scheduled outreach campaign emails, multi-step follow-ups, and direct replies sent from Unibox via <code>users.messages.send</code>.</li>
-          <li><strong><code>https://www.googleapis.com/auth/gmail.readonly</code> (Inbox Connection — Read &amp; Reply Sync):</strong> Used to verify your connected mailbox address (<code>users.getProfile</code>), read back the Gmail-assigned RFC <code>Message-ID</code> header of sent messages (<code>users.messages.get</code>) so follow-ups preserve <code>In-Reply-To</code> and <code>References</code> thread continuity, and synchronize inbox replies and threads (<code>users.messages.list</code>, <code>users.threads.get</code>, <code>users.history.list</code>, and optional <code>users.watch</code>) so sellGym displays full conversations in Unibox and automatically cancels pending follow-ups the moment a prospect replies. We do <strong>not</strong> request <code>gmail.modify</code> or <code>https://mail.google.com/</code>.</li>
+          <li><strong><code>openid</code> &amp; <code>email</code> (Inbox Connection Identity):</strong> Used strictly to verify the exact Google Workspace / Gmail address you chose to connect.</li>
+          <li><strong>Campaign Reply Detection Without Personal Mailbox Read Access:</strong> To automatically detect prospect replies, display campaign conversations in Unibox, and stop follow-ups when a lead responds, sellGym assigns a dedicated per-recipient campaign <code>Reply-To</code> address (<code>reply.sellgym.in</code>) on outbound campaign emails. Incoming prospect replies are routed simultaneously to your connected Gmail inbox and your sellGym Unibox without requesting <code>gmail.readonly</code>, <code>gmail.modify</code>, <code>gmail.insert</code>, or <code>https://mail.google.com/</code> access to your personal Gmail mailbox. <em>(Legacy connections granted prior to our send-only migration retain compatibility until reconnected.)</em></li>
           <li><strong><code>openid</code>, <code>email</code>, <code>profile</code> (Optional Google Sign-In Only):</strong> Used strictly to verify your identity when signing into your sellGym workspace. Google Sign-In requests zero Gmail scopes.</li>
         </ul>
         <div class="rounded-xl bg-slate-100 border-l-4 border-[#062056] p-4 text-sm font-semibold text-[#062056]">
@@ -156,7 +157,7 @@
         <ul class="list-disc pl-6 space-y-2">
           <li><strong>Tracking &amp; Notification Logs:</strong> Our automated background retention job purges email open/click tracking records (`EmailOpen`, `EmailClick`) after <strong>365 days</strong> and in-app notifications after <strong>90 days</strong>.</li>
           <li><strong>Inboxes, Leads &amp; Campaigns:</strong> Retained while your account is active so you can run campaigns and review analytics. Deleting an inbox in-app permanently deletes its stored OAuth/API credentials, scheduled queue slots, and synced Gmail/SMTP thread mirrors.</li>
-          <li><strong>Account Deletion:</strong> Because self-serve full user-row deletion is currently processed manually, you may request permanent deletion of your user account and all remaining workspace data at any time by emailing <a href="mailto:shaileshvpatel18@gmail.com" class="text-[#0B2F70] font-semibold underline">shaileshvpatel18@gmail.com</a>. Verified deletion requests are completed within <strong>30 days</strong>. Full details are on our <a href="/data-deletion" class="text-[#0B2F70] font-semibold underline">Data Deletion &amp; Revocation</a> page.</li>
+          <li><strong>Account Deletion:</strong> Because self-serve full user-row deletion is currently processed manually, you may request permanent deletion of your user account and all remaining workspace data at any time by emailing <a href="mailto:ct.shaileshpatel@gmail.com" class="text-[#0B2F70] font-semibold underline">ct.shaileshpatel@gmail.com</a>. Verified deletion requests are completed within <strong>30 days</strong>. Full details are on our <a href="/data-deletion" class="text-[#0B2F70] font-semibold underline">Data Deletion &amp; Revocation</a> page.</li>
         </ul>
       </section>
 
@@ -187,7 +188,7 @@
       <section id="rights-cookies" class="space-y-3">
         <h2 class="text-2xl font-extrabold text-[#062056]">8. Your Rights, Cookies &amp; Analytics</h2>
         <p>
-          Depending on your location—including under the <strong>India Digital Personal Data Protection Act, 2023 (DPDP Act)</strong>, <strong>GDPR / UK GDPR</strong>, and <strong>CCPA / CPRA</strong>—you have rights to access, correct, export, restrict, or delete your personal data, and to withdraw consent (including revoking Google OAuth permissions). To exercise these rights, email <a href="mailto:shaileshvpatel18@gmail.com" class="text-[#0B2F70] font-semibold underline">shaileshvpatel18@gmail.com</a>.
+          Depending on your location—including under the <strong>India Digital Personal Data Protection Act, 2023 (DPDP Act)</strong>, <strong>GDPR / UK GDPR</strong>, and <strong>CCPA / CPRA</strong>—you have rights to access, correct, export, restrict, or delete your personal data, and to withdraw consent (including revoking Google OAuth permissions). To exercise these rights, email <a href="mailto:ct.shaileshpatel@gmail.com" class="text-[#0B2F70] font-semibold underline">ct.shaileshpatel@gmail.com</a>.
         </p>
         <p>
           <strong>Cookies &amp; Analytics:</strong> The marketing site uses <strong>Vercel Web Analytics</strong> to count aggregate page views without storing invasive third-party advertising cookies. The web application uses strictly necessary HttpOnly session cookies (`access_token`, `refresh_token`) solely to keep you logged in securely.
@@ -207,7 +208,7 @@
           <p>Name: <strong>[GRIEVANCE_OFFICER_NAME]</strong></p>
           <p>Organization: <strong>sellGym (India)</strong></p>
           <p>Address: <strong>India</strong></p>
-          <p>Email: <a href="mailto:shaileshvpatel18@gmail.com" class="text-[#0B2F70] font-semibold underline">shaileshvpatel18@gmail.com</a></p>
+          <p>Email: <a href="mailto:ct.shaileshpatel@gmail.com" class="text-[#0B2F70] font-semibold underline">ct.shaileshpatel@gmail.com</a></p>
         </div>
       </section>
     </article>
@@ -218,7 +219,7 @@
       <div>
         <div class="text-xl font-extrabold text-white">sell<span class="text-[#84F500]">G</span>ym</div>
         <p class="text-xs text-[#84F500] font-semibold mt-1">Sales, on autopilot.</p>
-        <p class="text-xs text-slate-400 mt-2">sellGym, India · Support: <a href="mailto:shaileshvpatel18@gmail.com" class="text-[#84F500] hover:underline">shaileshvpatel18@gmail.com</a></p>
+        <p class="text-xs text-slate-400 mt-2">sellGym, India · Support: <a href="mailto:ct.shaileshpatel@gmail.com" class="text-[#84F500] hover:underline">ct.shaileshpatel@gmail.com</a></p>
       </div>
       <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
         <a href="/privacy" class="text-white font-semibold hover:text-[#84F500]">Privacy</a>

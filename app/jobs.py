@@ -301,6 +301,72 @@ async def _update_enrollment_after_send(session: AsyncSession, cl: CampaignLead,
     if max_seq_pos is not None and sequence.position >= max_seq_pos:
         cl.enrollment_status = "completed"
 
+
+async def _emit_campaign_lifecycle_notifications(
+    session: AsyncSession,
+    campaign: Campaign,
+    email_log_entry: EmailLog,
+) -> None:
+    """Emit idempotent ``campaign.started`` and ``campaign.completed`` events."""
+    await session.flush()
+    owner_id = campaign.owner_id
+    now_iso = time_provider.utcnow().isoformat() + "Z"
+
+    prior_id = await session.scalar(
+        select(EmailLog.id)
+        .where(
+            EmailLog.campaign_id == campaign.id,
+            EmailLog.id != email_log_entry.id,
+        )
+        .limit(1)
+    )
+    if prior_id is None:
+        await fire_webhook_event(
+            session,
+            "campaign.started",
+            {
+                "campaign_id": campaign.id,
+                "campaign_name": campaign.name,
+                "user_id": owner_id,
+                "inbox_id": email_log_entry.inbox_id,
+                "email_log_id": email_log_entry.id,
+                "timestamp": now_iso,
+            },
+        )
+
+    if not getattr(campaign, "paused", False):
+        remaining_slots = await session.scalar(
+            select(func.count(QueueSlot.id))
+            .join(CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id)
+            .where(CampaignLead.campaign_id == campaign.id)
+        )
+        if not remaining_slots:
+            incomplete_leads = await session.scalar(
+                select(func.count(CampaignLead.id))
+                .join(Lead, Lead.id == CampaignLead.lead_id)
+                .where(
+                    CampaignLead.campaign_id == campaign.id,
+                    CampaignLead.sending_paused.is_(False),
+                    Lead.status == "active",
+                    CampaignLead.enrollment_status.in_(["active", "contacted"]),
+                )
+            )
+            if not incomplete_leads:
+                max_seq_pos = await session.scalar(
+                    select(func.max(Sequence.position)).where(Sequence.campaign_id == campaign.id)
+                )
+                await fire_webhook_event(
+                    session,
+                    "campaign.completed",
+                    {
+                        "campaign_id": campaign.id,
+                        "campaign_name": campaign.name,
+                        "user_id": owner_id,
+                        "max_seq_pos": int(max_seq_pos or 0),
+                        "timestamp": now_iso,
+                    },
+                )
+
 # Updated each time run_send_job finishes (for /api/status)
 last_send_job_run: datetime | None = None
 last_send_job_sent_count: int = 0
@@ -1268,6 +1334,7 @@ async def run_send_job():
                     "thread_id": result.thread_id,
                     "timestamp": time_provider.utcnow().isoformat() + "Z",
                 })
+                await _emit_campaign_lifecycle_notifications(session, campaign, email_log_entry)
 
                 # ── Test mode: simulate random engagement events ─────────
                 if settings.test_mode:
@@ -2282,6 +2349,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             "message_id": result.message_id, "thread_id": result.thread_id,
             "timestamp": time_provider.utcnow().isoformat() + "Z",
         })
+        await _emit_campaign_lifecycle_notifications(session, campaign, email_log_entry)
 
         # ── Test mode: simulate engagement events ─────────────────────────
         if settings.test_mode:

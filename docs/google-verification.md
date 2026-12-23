@@ -3,7 +3,7 @@
 **Product Name (Consent Screen):** `sellGym`  
 **Marketing Homepage:** `https://www.sellgym.in`  
 **Web Application & OAuth Callback Host:** `https://app.sellgym.in`  
-**Support / Contact Email:** `shaileshvpatel18@gmail.com`  
+**Support / Contact Email:** `ct.shaileshpatel@gmail.com`  
 **Audit Reference:** [docs/data-inventory.md](data-inventory.md)
 
 ---
