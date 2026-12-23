@@ -160,6 +160,7 @@ class InboxUpdate(BaseModel):
     ramp_up_start: Optional[int] = None
     ramp_up_step_size: Optional[int] = None
     paused: Optional[bool] = None
+    dual_delivery_enabled: Optional[bool] = None
 
 
 class BeaconConnectRequest(BaseModel):
@@ -209,6 +210,8 @@ class InboxResponse(BaseModel):
     health: Optional[str] = None
     last_send_error: str = ""
     last_send_at: Optional[datetime] = None
+    dual_delivery_enabled: bool = True
+    dual_delivery_status: str = "active"
 
     class Config:
         from_attributes = True

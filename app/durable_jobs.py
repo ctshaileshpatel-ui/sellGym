@@ -52,6 +52,8 @@ RECALC_LOCK_KEY = "quickly:queue_recalculate"
 QUEUE_AUDIT_JOB_KIND = "queue_audit"
 # Job kind for periodic queue-horizon extension (app.queue_logic.extend_queue_horizon).
 QUEUE_HORIZON_EXTEND_JOB_KIND = "queue_horizon_extend"
+# Job kind for forwarding original inbound prospect replies to the client's Gmail inbox.
+INBOUND_GMAIL_FORWARD_JOB_KIND = "inbound_gmail_forward"
 
 # Per-event-loop lock so a scheduled tick and a kicked run can never overlap.
 # Keyed by loop (weakly) so test suites with a fresh loop per test are safe.
@@ -730,6 +732,24 @@ async def _handle_csv_import(session: AsyncSession, payload: dict[str, Any]) -> 
         asyncio.create_task(_detect_providers_background(result["needs_bg"]))
 
 
+async def _handle_inbound_gmail_forward(
+    session: AsyncSession, payload: dict[str, Any]
+) -> None:
+    from app.inbound_forwarder import deliver_inbound_gmail_forward
+
+    event_id = payload.get("inbound_event_id")
+    if event_id is None:
+        raise RuntimeError("inbound_gmail_forward payload missing inbound_event_id")
+    result = await deliver_inbound_gmail_forward(session, int(event_id))
+    if not result.ok:
+        # Persist the updated attempt count and last_error before raising for retry.
+        await session.commit()
+        if result.transient:
+            raise RuntimeError(
+                f"Gmail forward transient failure ({result.provider}): {result.error}"
+            )
+
+
 HANDLERS: dict[str, Handler] = {
     "recalculate_global": _handle_recalculate_global,
     "recalculate_campaign": _handle_recalculate_campaign,
@@ -739,4 +759,5 @@ HANDLERS: dict[str, Handler] = {
     "csv_import": _handle_csv_import,
     QUEUE_AUDIT_JOB_KIND: _handle_queue_audit,
     QUEUE_HORIZON_EXTEND_JOB_KIND: _handle_queue_horizon_extend,
+    INBOUND_GMAIL_FORWARD_JOB_KIND: _handle_inbound_gmail_forward,
 }

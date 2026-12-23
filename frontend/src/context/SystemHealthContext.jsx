@@ -39,8 +39,10 @@ function buildChecks(d) {
     google_oauth,
     microsoft_oauth,
     smtp: smtpData = null,
+    inbox_status: undefined,
     inboxes: inboxList = [],
     unibox_sync,
+    dual_delivery = null,
     ai_features: rawAi = [],
     email_verification: evData = null,
     flags,
@@ -365,6 +367,61 @@ function buildChecks(d) {
         ? 'Push notifications active'
         : 'Polling mode',
   });
+
+  /* ── Dual Delivery (Unibox + Client Gmail Inbox) ────────────────── */
+  if (dual_delivery) {
+    const relayOk = Boolean(dual_delivery.relay?.configured);
+    const failedGmail = Number(dual_delivery.failed_gmail || 0);
+    const failedUnibox = Number(dual_delivery.failed_unibox || 0);
+    const pendingGmail = Number(dual_delivery.pending_gmail || 0);
+    const deliveredBoth = Number(dual_delivery.delivered_both || 0);
+    const ddIssues = [];
+    let ddStatus = 'ok';
+
+    if (!relayOk) {
+      ddStatus = 'warning';
+      ddIssues.push({
+        level: 'warning',
+        text: 'Gmail reply forwarding relay is not configured.',
+        fix: dual_delivery.relay?.reason || 'Set BREVO_API_KEY, RESEND_API_KEY, or SENDGRID_API_KEY on Render so prospect replies forward to client Gmail inboxes.',
+      });
+    }
+    if (failedGmail > 0) {
+      ddStatus = 'error';
+      ddIssues.push({
+        level: 'error',
+        text: `${failedGmail} inbound reply${failedGmail !== 1 ? ' replies' : ''} failed forwarding to Gmail.`,
+        fix: 'Inspect the failed deliveries below and click Retry Gmail Forward once the relay issue is resolved.',
+      });
+    }
+    if (failedUnibox > 0) {
+      ddStatus = 'error';
+      ddIssues.push({
+        level: 'error',
+        text: `${failedUnibox} inbound reply${failedUnibox !== 1 ? ' replies' : ''} failed Unibox processing.`,
+        fix: 'Click Retry Unibox below to recover Unibox state without duplicating Gmail forwarding.',
+      });
+    }
+
+    checks.push({
+      id: 'dual_delivery',
+      label: 'Dual Delivery (Unibox + Gmail)',
+      icon: 'sync',
+      status: ddStatus,
+      issues: ddIssues,
+      meta: {
+        relay: dual_delivery.relay || {},
+        failedGmail,
+        failedUnibox,
+        pendingGmail,
+        deliveredBoth,
+        recentFailures: dual_delivery.recent_failures || [],
+      },
+      detail: relayOk
+        ? `${deliveredBoth} delivered to both · ${dual_delivery.relay?.active_provider || 'relay'}${pendingGmail > 0 ? ` · ${pendingGmail} queued` : ''}`
+        : 'Relay unconfigured (Unibox only)',
+    });
+  }
 
   /* ── AI Features ──────────────────────────────────────────────── */
   const enabledAiFeatures = rawAi.filter(f => f.enabled);

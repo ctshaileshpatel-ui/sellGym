@@ -688,6 +688,40 @@ async def _run_migrations(conn) -> None:
         "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_msg_hash ON inbound_webhook_event (rfc_message_id_hash)",
         "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_token_hash ON inbound_webhook_event (routing_token_hash)",
         "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_inbox ON inbound_webhook_event (inbox_id)",
+        # 2026-12-23: Durable Dual Delivery (Unibox + Client Gmail Inbox)
+        "ALTER TABLE inbox ADD COLUMN IF NOT EXISTS dual_delivery_enabled BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS canonical_dedupe_key VARCHAR(64) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS rfc_message_id VARCHAR(512) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS reply_token_id INTEGER NULL REFERENCES reply_routing_token(id) ON DELETE SET NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS owner_id INTEGER NULL REFERENCES app_user(id) ON DELETE SET NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS from_email VARCHAR(320) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS recipient_email VARCHAR(320) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS subject VARCHAR(512) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS unibox_status VARCHAR(32) NOT NULL DEFAULT 'pending'",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS unibox_error VARCHAR(512) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS unibox_delivered_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS gmail_forward_status VARCHAR(32) NOT NULL DEFAULT 'pending'",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS gmail_forward_provider VARCHAR(32) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS gmail_forward_attempts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS gmail_forward_last_error VARCHAR(512) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS gmail_forward_message_id VARCHAR(512) NULL",
+        "ALTER TABLE inbound_webhook_event ADD COLUMN IF NOT EXISTS gmail_forwarded_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_canonical_dedupe ON inbound_webhook_event (canonical_dedupe_key)",
+        "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_owner ON inbound_webhook_event (owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_inbound_webhook_gmail_status ON inbound_webhook_event (gmail_forward_status)",
+        """
+        CREATE TABLE IF NOT EXISTS inbound_forward_outbox (
+            id SERIAL PRIMARY KEY,
+            inbound_event_id INTEGER NOT NULL UNIQUE REFERENCES inbound_webhook_event(id) ON DELETE CASCADE,
+            inbox_id INTEGER NOT NULL REFERENCES inbox(id) ON DELETE CASCADE,
+            owner_id INTEGER NULL REFERENCES app_user(id) ON DELETE SET NULL,
+            encrypted_payload TEXT NULL,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_inbound_forward_outbox_inbox ON inbound_forward_outbox (inbox_id)",
+        "CREATE INDEX IF NOT EXISTS ix_inbound_forward_outbox_owner ON inbound_forward_outbox (owner_id)",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)

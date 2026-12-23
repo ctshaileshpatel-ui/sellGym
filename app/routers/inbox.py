@@ -238,6 +238,22 @@ async def _attach_smtp_health(db: AsyncSession, inboxes: list[Inbox]) -> None:
             inbox.last_send_error = ha.last_send_error or ""
             inbox.last_send_at = ha.last_send_at
 
+    from app.inbound_forwarder import get_forward_provider_status
+
+    relay_status = get_forward_provider_status()
+    relay_ok = bool(relay_status.get("configured"))
+    for inbox in inboxes:
+        enabled = bool(getattr(inbox, "dual_delivery_enabled", True))
+        inbox.dual_delivery_enabled = enabled
+        if (inbox.provider or "gmail").lower() != "gmail":
+            inbox.dual_delivery_status = "not_applicable"
+        elif not enabled:
+            inbox.dual_delivery_status = "disabled"
+        elif not relay_ok:
+            inbox.dual_delivery_status = "relay_unconfigured"
+        else:
+            inbox.dual_delivery_status = "active"
+
 
 @router.get("", response_model=list[InboxResponse])
 async def list_inboxes(
@@ -357,6 +373,7 @@ async def create_inbox(
     inbox.sent_today = 0
     inbox.effective_max_per_day = _compute_effective_limit(inbox)
     await _maybe_complete_ramp_up(inbox, db)
+    await _attach_smtp_health(db, [inbox])
     return inbox
 
 
@@ -474,6 +491,8 @@ async def update_inbox(
                     inbox.ramp_up_started_at += paused_dur
             inbox.ramp_up_paused_at = None
         inbox.paused = data.paused
+    if data.dual_delivery_enabled is not None:
+        inbox.dual_delivery_enabled = bool(data.dual_delivery_enabled)
     await db.flush()
     
     # If capacity or timing changed, recalculate queue globally rather than
@@ -497,6 +516,7 @@ async def update_inbox(
     inbox.effective_max_per_day = _compute_effective_limit(inbox)
     await _maybe_complete_ramp_up(inbox, db)
     await db.commit()
+    await _attach_smtp_health(db, [inbox])
     return inbox
 
 
@@ -591,6 +611,7 @@ async def beacon_disconnect(
     inbox.effective_max_per_day = _compute_effective_limit(inbox)
     await _maybe_complete_ramp_up(inbox, db)
     await db.commit()
+    await _attach_smtp_health(db, [inbox])
     return inbox
 
 

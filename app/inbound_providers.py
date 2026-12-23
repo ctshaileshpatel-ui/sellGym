@@ -265,12 +265,16 @@ def parse_raw_mime_email(raw_bytes: bytes) -> dict[str, Any]:
         ctype = (part.get_content_type() or "").lower()
         disp = (part.get_content_disposition() or "").lower()
         filename = part.get_filename() or ""
-        if disp == "attachment" or (filename and ctype not in ("text/plain", "text/html")):
+        if disp == "attachment" or disp == "inline" and ctype not in ("text/plain", "text/html") or (filename and ctype not in ("text/plain", "text/html")):
             payload = part.get_payload(decode=True) or b""
+            cid = str(part.get("Content-ID") or "").strip().strip("<>")
             attachments_meta.append({
-                "filename": str(filename)[:255],
+                "filename": str(filename or (f"inline-{len(attachments_meta)+1}" if disp == "inline" else "attachment"))[:255],
                 "mime_type": ctype,
                 "size": len(payload),
+                "content_id": cid or None,
+                "is_inline": disp == "inline" or bool(cid),
+                "sha256": hashlib.sha256(payload).hexdigest(),
             })
             continue
         if ctype in ("message/delivery-status", "text/rfc822-headers"):
@@ -295,8 +299,9 @@ def parse_raw_mime_email(raw_bytes: bytes) -> dict[str, Any]:
         elif ctype == "text/html":
             html_parts.append(content_str)
 
+    raw_html_joined = "\n".join(p for p in html_parts if p).strip()
     text_body = "\n".join(p.strip() for p in text_parts if p and p.strip()).strip()
-    html_body = sanitize_inbound_html("\n".join(p for p in html_parts if p))
+    html_body = sanitize_inbound_html(raw_html_joined)
     if not text_body and html_body:
         text_body = html_to_plain_text(html_body)
 
@@ -332,12 +337,120 @@ def parse_raw_mime_email(raw_bytes: bytes) -> dict[str, Any]:
         "date_header": headers_map.get("date", ""),
         "text_body": text_body,
         "html_body": html_body,
+        "raw_html_body": raw_html_joined,
         "raw_headers": headers_map,
         "is_auto_submitted": is_auto_submitted,
         "is_dsn_bounce": is_dsn_bounce,
         "bounced_recipient": bounced_recipient,
         "attachments_meta": attachments_meta,
     }
+
+
+def extract_raw_mime_forwarding_parts(raw_bytes: bytes) -> dict[str, Any]:
+    """Extract original HTML, text, headers, and binary attachments from raw MIME for Gmail forwarding."""
+    msg = BytesParser(policy=email.policy.default).parsebytes(raw_bytes)
+    from_email, from_name = _extract_email_addr(str(msg.get("From", "") or ""))
+    to_hdr = ", ".join(str(v) for v in (msg.get_all("To") or []) if v)
+    cc_hdr = ", ".join(str(v) for v in (msg.get_all("Cc") or []) if v)
+    subject = str(msg.get("Subject", "") or "").strip()
+    rfc_message_id = _normalise_msg_id(str(msg.get("Message-ID", "") or ""))
+    in_reply_to = _normalise_msg_id(str(msg.get("In-Reply-To", "") or ""))
+    refs_raw = str(msg.get("References", "") or "")
+    references = [_normalise_msg_id(tok) for tok in re.findall(r"<[^>]+>", refs_raw)]
+    date_header = str(msg.get("Date", "") or "").strip()
+
+    text_parts: list[str] = []
+    html_parts: list[str] = []
+    attachments: list[dict[str, Any]] = []
+
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        ctype = (part.get_content_type() or "application/octet-stream").lower()
+        disp = (part.get_content_disposition() or "").lower()
+        filename = (part.get_filename() or "").strip()
+        cid = str(part.get("Content-ID") or "").strip().strip("<>")
+
+        is_binary_part = (
+            disp == "attachment"
+            or (disp == "inline" and ctype not in ("text/plain", "text/html"))
+            or (filename and ctype not in ("text/plain", "text/html"))
+            or (cid and ctype not in ("text/plain", "text/html"))
+        )
+        if is_binary_part:
+            payload = part.get_payload(decode=True)
+            if payload is None:
+                raw_p = part.get_payload()
+                payload = raw_p.encode("utf-8", errors="replace") if isinstance(raw_p, str) else b""
+            ext = ctype.split("/", 1)[-1].split(";")[0] if "/" in ctype else "bin"
+            safe_name = (filename or (f"inline-{len(attachments)+1}.{ext}" if disp == "inline" or cid else f"attachment-{len(attachments)+1}.{ext}"))[:255]
+            attachments.append({
+                "filename": safe_name,
+                "mime_type": ctype,
+                "content_bytes": payload,
+                "content_id": cid or None,
+                "is_inline": disp == "inline" or bool(cid),
+            })
+            continue
+
+        if ctype in ("message/delivery-status", "text/rfc822-headers"):
+            raw_p = part.get_payload(decode=True)
+            decoded = raw_p.decode("utf-8", errors="replace") if isinstance(raw_p, bytes) else str(part.get_payload() or "")
+            if decoded.strip():
+                text_parts.append(decoded)
+            continue
+
+        try:
+            content = part.get_content()
+            if isinstance(content, bytes):
+                content = content.decode("utf-8", errors="replace")
+            content_str = str(content or "")
+        except Exception:
+            raw_p = part.get_payload(decode=True) or b""
+            content_str = raw_p.decode("utf-8", errors="replace")
+
+        if ctype == "text/plain":
+            text_parts.append(content_str)
+        elif ctype == "text/html":
+            html_parts.append(content_str)
+
+    return {
+        "from_email": from_email,
+        "from_name": from_name,
+        "to_header": to_hdr,
+        "cc_header": cc_hdr,
+        "subject": subject,
+        "date_header": date_header,
+        "rfc_message_id": rfc_message_id,
+        "in_reply_to": in_reply_to,
+        "references": references,
+        "text_body": "\n".join(p.strip() for p in text_parts if p and p.strip()).strip(),
+        "raw_html_body": "\n".join(p for p in html_parts if p).strip(),
+        "attachments": attachments,
+    }
+
+
+def compute_canonical_inbound_dedupe_key(
+    *,
+    routing_token_hash: str,
+    inbound: "NormalizedInboundEmail",
+) -> str:
+    """Compute a stable dedupe hash independent of mutable SMTP hop headers."""
+    att_hashes = sorted(
+        str(a.get("sha256") or f"{a.get('filename','')}:{a.get('size',0)}")
+        for a in (inbound.attachments_meta or [])
+    )
+    material = "|".join([
+        (routing_token_hash or "").strip().lower(),
+        (inbound.rfc_message_id or "").strip().lower(),
+        (inbound.from_email or "").strip().lower(),
+        (inbound.subject or "").strip(),
+        (inbound.date_header or "").strip(),
+        hashlib.sha256((inbound.text_body or "").encode("utf-8")).hexdigest(),
+        hashlib.sha256((inbound.raw_html_body or inbound.html_body or "").encode("utf-8")).hexdigest(),
+        ",".join(att_hashes),
+    ])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -359,6 +472,8 @@ class NormalizedInboundEmail:
     is_dsn_bounce: bool = False
     bounced_recipient: str = ""
     attachments_meta: list[dict[str, Any]] = field(default_factory=list)
+    raw_html_body: str = ""
+    raw_mime_b64: str = ""
 
 
 class InboundAuthError(Exception):
@@ -487,6 +602,8 @@ class CloudflareInboundAdapter(InboundEmailAdapter):
                 date_header=parsed["date_header"],
                 text_body=parsed["text_body"],
                 html_body=parsed["html_body"],
+                raw_html_body=parsed.get("raw_html_body", ""),
+                raw_mime_b64=base64.b64encode(raw_body).decode("ascii"),
                 raw_headers=parsed["raw_headers"],
                 is_auto_submitted=parsed["is_auto_submitted"],
                 is_dsn_bounce=parsed["is_dsn_bounce"],
@@ -548,6 +665,7 @@ class CloudflareInboundAdapter(InboundEmailAdapter):
 
         text_body = str(payload.get("text") or payload.get("text_body") or parsed_mime.get("text_body") or "").strip()
         raw_html = str(payload.get("html") or payload.get("html_body") or "")
+        raw_html_unsanitized = raw_html or str(parsed_mime.get("raw_html_body") or "")
         html_body = sanitize_inbound_html(raw_html) if raw_html else str(parsed_mime.get("html_body") or "")
         if not text_body and html_body:
             text_body = html_to_plain_text(html_body)
@@ -589,6 +707,8 @@ class CloudflareInboundAdapter(InboundEmailAdapter):
             date_header=str(payload.get("date") or parsed_mime.get("date_header") or raw_headers_dict.get("date") or ""),
             text_body=text_body,
             html_body=html_body,
+            raw_html_body=raw_html_unsanitized,
+            raw_mime_b64=base64.b64encode(raw_mime_bytes).decode("ascii") if raw_mime_bytes is not None else "",
             raw_headers=raw_headers_dict,
             is_auto_submitted=is_auto,
             is_dsn_bounce=is_dsn,

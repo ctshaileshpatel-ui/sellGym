@@ -173,6 +173,7 @@ class Inbox(Base):
     ramp_up_paused_at = Column(DateTime, nullable=True, default=None)  # when ramp-up was paused (for freezing warm-up)
     is_deleted = Column(Boolean, default=False, nullable=False, index=True)
     deleted_at = Column(DateTime, nullable=True, default=None)
+    dual_delivery_enabled = Column(Boolean, default=True, nullable=False)
     campaign_inboxes = relationship("CampaignInbox", back_populates="inbox")
     gmail_account = relationship("GmailAccount", back_populates="inbox", uselist=False, cascade="all, delete-orphan")
     gmail_sync_state = relationship("GmailSyncState", uselist=False, cascade="all, delete-orphan")
@@ -1379,7 +1380,7 @@ class ReplyRoutingToken(Base):
 
 
 class InboundWebhookEvent(Base):
-    """Idempotency, telemetry, and security audit log for inbound reply webhooks."""
+    """Idempotency, telemetry, and dual-delivery audit log for inbound reply webhooks."""
     __tablename__ = "inbound_webhook_event"
     __table_args__ = (
         UniqueConstraint("provider", "external_event_id", name="uq_inbound_webhook_provider_event"),
@@ -1388,14 +1389,48 @@ class InboundWebhookEvent(Base):
     provider = Column(String(32), nullable=False, default="cloudflare")
     external_event_id = Column(String(255), nullable=False)
     rfc_message_id_hash = Column(String(64), nullable=True, index=True)
+    canonical_dedupe_key = Column(String(64), nullable=True, index=True)
+    rfc_message_id = Column(String(512), nullable=True)
     payload_hash = Column(String(64), nullable=False)
     routing_token_hash = Column(String(64), nullable=True, index=True)
+    reply_token_id = Column(Integer, ForeignKey("reply_routing_token.id", ondelete="SET NULL"), nullable=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="SET NULL"), nullable=True, index=True)
+    from_email = Column(String(320), nullable=True)
+    recipient_email = Column(String(320), nullable=True)
+    subject = Column(String(512), nullable=True)
     status = Column(String(32), nullable=False, default="received")  # received | processed | duplicate | rejected | ignored | failed
     classification = Column(String(64), nullable=True)
     error_detail = Column(String(512), nullable=True)
+    unibox_status = Column(String(32), nullable=False, default="pending")  # pending | delivered | failed | ignored | duplicate
+    unibox_error = Column(String(512), nullable=True)
+    unibox_delivered_at = Column(DateTime, nullable=True)
+    gmail_forward_status = Column(String(32), nullable=False, default="pending")  # pending | delivered | failed | skipped | disabled
+    gmail_forward_provider = Column(String(32), nullable=True)
+    gmail_forward_attempts = Column(Integer, nullable=False, default=0)
+    gmail_forward_last_error = Column(String(512), nullable=True)
+    gmail_forward_message_id = Column(String(512), nullable=True)
+    gmail_forwarded_at = Column(DateTime, nullable=True)
     received_at = Column(DateTime, default=_utcnow, nullable=False)
     processed_at = Column(DateTime, nullable=True)
+
+
+class InboundForwardOutbox(Base):
+    """Encrypted temporary storage for original inbound MIME payloads during durable dual delivery."""
+    __tablename__ = "inbound_forward_outbox"
+    id = Column(Integer, primary_key=True, index=True)
+    inbound_event_id = Column(
+        Integer,
+        ForeignKey("inbound_webhook_event.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
+    encrypted_payload = Column(EncryptedText, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
 # All supported webhook event types

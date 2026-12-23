@@ -1,30 +1,46 @@
-"""Public inbound reply webhook router (provider-independent, HMAC-protected).
+"""Public inbound reply webhook router + Admin dual-delivery inspection/retry API.
 
 Receives prospect replies routed to ``r+<token>@reply.sellgym.in`` from
 Cloudflare Email Workers (or any compatible ``InboundEmailAdapter``) and
-triggers immediate, atomic sequence-stopping + Unibox mirroring + notifications.
+executes durable dual delivery to:
+1. SellGym Unibox (atomic sequence-stopping, Unibox mirroring, notifications).
+2. The client's verified Gmail inbox (original email relay preserving MIME,
+   Subject, Reply-To, attachments, and threading headers).
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, select
+from pydantic import BaseModel
+from sqlalchemy import delete, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import require_admin
 from app.database import get_db
+from app.durable_jobs import (
+    INBOUND_GMAIL_FORWARD_JOB_KIND,
+    enqueue_job,
+    kick_durable_worker,
+)
+from app.inbound_forwarder import (
+    deliver_inbound_gmail_forward,
+    deserialize_outbox_payload,
+    get_forward_provider_status,
+    serialize_outbox_payload,
+)
 from app.inbound_providers import (
     InboundAuthError,
     InboundPayloadError,
     InboundPayloadTooLargeError,
     NormalizedInboundEmail,
     classify_deterministic_reply,
+    compute_canonical_inbound_dedupe_key,
     get_inbound_adapter,
     get_inbound_webhook_secret,
     get_max_inbound_bytes,
@@ -34,20 +50,22 @@ from app.models import (
     CampaignLead,
     EmailLog,
     GmailMessage,
-    GmailThread,
+    InboundForwardOutbox,
     InboundWebhookEvent,
     Inbox,
     Lead,
     LeadReply,
     QueueSlot,
+    ReplyRoutingToken,
 )
-from app.reply_routing import extract_reply_tokens_from_addresses, resolve_reply_routing_token
 from app.rate_limit import limiter
+from app.reply_routing import extract_reply_tokens_from_addresses, resolve_reply_routing_token
 from app.time import utcnow
 
 log = logging.getLogger("quickly.inbound_router")
 
 router = APIRouter(tags=["inbound-email"])
+admin_router = APIRouter(prefix="/api/admin/inbound-deliveries", tags=["admin-inbound-deliveries"])
 
 
 async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
@@ -86,7 +104,7 @@ async def _lock_campaign_lead(db: AsyncSession, cl_id: int) -> CampaignLead | No
 async def _resolve_thread_id(
     db: AsyncSession,
     *,
-    token_row,
+    token_row: ReplyRoutingToken,
     inbox: Inbox,
     inbound: NormalizedInboundEmail,
 ) -> str:
@@ -114,129 +132,33 @@ async def _resolve_thread_id(
     return f"inbound-{token_row.id}"
 
 
-@router.post("/api/inbound/reply")
-@limiter.exempt
-async def receive_inbound_reply(
-    request: Request,
-    background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
-):
-    """Receive an inbound prospect email forwarded by the inbound email router."""
-    max_bytes = get_max_inbound_bytes()
-    raw_body = await _read_bounded_body(request, max_bytes)
-    headers_dict = dict(request.headers)
-    adapter = get_inbound_adapter(headers_dict.get("x-sellgym-provider"))
+async def _resolve_outbound_message_id(
+    db: AsyncSession,
+    token_row: ReplyRoutingToken,
+) -> str:
+    if token_row.outbound_message_id:
+        return str(token_row.outbound_message_id)
+    if token_row.email_log_id:
+        el = await db.get(EmailLog, token_row.email_log_id)
+        if el and el.message_id:
+            return str(el.message_id)
+    return ""
 
-    # 1. Fail closed on missing or invalid HMAC signature / replay window
-    secret = get_inbound_webhook_secret()
-    try:
-        adapter.verify_request(
-            headers=headers_dict,
-            raw_body=raw_body,
-            secret=secret,
-        )
-    except InboundAuthError as exc:
-        if "not configured" in str(exc).lower():
-            log.error("Inbound reply webhook rejected: webhook secret not configured")
-            raise HTTPException(status_code=503, detail="Inbound webhook not configured")
-        log.warning("Inbound reply webhook rejected: unauthorized (%s)", exc)
-        raise HTTPException(status_code=401, detail="Unauthorized")
 
-    # 2. Parse provider payload cleanly
-    try:
-        inbound = adapter.parse_payload(headers=headers_dict, raw_body=raw_body)
-    except InboundPayloadTooLargeError as exc:
-        log.warning("Inbound reply webhook raw MIME exceeded limit: %s", exc)
-        raise HTTPException(status_code=413, detail="Inbound email exceeds raw MIME size limit")
-    except InboundPayloadError as exc:
-        log.warning("Inbound reply webhook malformed payload: %s", exc)
-        raise HTTPException(status_code=400, detail="Malformed inbound payload")
-
-    payload_hash = hashlib.sha256(raw_body).hexdigest()
-    rfc_msg_hash = (
-        hashlib.sha256(inbound.rfc_message_id.encode("utf-8")).hexdigest()
-        if inbound.rfc_message_id
-        else None
-    )
-
-    # 3. Idempotency reserve
-    dup_row = await db.execute(
-        select(InboundWebhookEvent).where(
-            InboundWebhookEvent.provider == inbound.provider,
-            InboundWebhookEvent.external_event_id == inbound.external_event_id,
-        )
-    )
-    if dup_row.scalar_one_or_none() is not None:
-        return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
-
-    event_row = InboundWebhookEvent(
-        provider=inbound.provider,
-        external_event_id=inbound.external_event_id,
-        rfc_message_id_hash=rfc_msg_hash,
-        payload_hash=payload_hash,
-        status="received",
-        received_at=utcnow(),
-    )
-    db.add(event_row)
-    try:
-        await db.flush()
-    except IntegrityError:
-        await db.rollback()
-        return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
-
-    # 4. Extract & validate cryptographic Reply-To routing token (constant-surface ignored response)
-    candidate_tokens = extract_reply_tokens_from_addresses(inbound.recipient_candidates)
-    token_row, inbox, token_hash = await resolve_reply_routing_token(db, candidate_tokens)
-    event_row.routing_token_hash = token_hash
-
-    if token_row is None or inbox is None:
-        event_row.status = "ignored"
-        event_row.error_detail = "unknown_or_inactive_routing_token"
-        event_row.processed_at = utcnow()
-        await db.commit()
-        return JSONResponse({"ok": True, "status": "ignored"}, status_code=202)
-
-    event_row.inbox_id = inbox.id
-
-    # Secondary deduplication on (inbox_id, rfc_message_id_hash) or payload_hash
-    if rfc_msg_hash:
-        prior_msg_res = await db.execute(
-            select(InboundWebhookEvent.id).where(
-                InboundWebhookEvent.id != event_row.id,
-                InboundWebhookEvent.inbox_id == inbox.id,
-                InboundWebhookEvent.rfc_message_id_hash == rfc_msg_hash,
-                InboundWebhookEvent.status == "processed",
-            ).limit(1)
-        )
-        if prior_msg_res.scalar_one_or_none() is not None:
-            event_row.status = "duplicate"
-            event_row.processed_at = utcnow()
-            await db.commit()
-            return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
-    else:
-        prior_payload_res = await db.execute(
-            select(InboundWebhookEvent.id).where(
-                InboundWebhookEvent.id != event_row.id,
-                InboundWebhookEvent.inbox_id == inbox.id,
-                InboundWebhookEvent.payload_hash == payload_hash,
-                InboundWebhookEvent.status == "processed",
-            ).limit(1)
-        )
-        if prior_payload_res.scalar_one_or_none() is not None:
-            event_row.status = "duplicate"
-            event_row.processed_at = utcnow()
-            await db.commit()
-            return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
-
-    # 5. Deterministic classification & bounce / unsubscribe / reply handling
-    det_class = classify_deterministic_reply(inbound)
-    event_row.classification = det_class or "reply"
-
+async def _process_unibox_inbound(
+    db: AsyncSession,
+    *,
+    event_row: InboundWebhookEvent,
+    token_row: ReplyRoutingToken,
+    inbox: Inbox,
+    inbound: NormalizedInboundEmail,
+    det_class: str | None,
+) -> dict[str, Any]:
+    """Store inbound message in Unibox, mark lead replied, stop follow-ups, prepare events."""
     lead: Lead | None = None
     if token_row.lead_id is not None:
         lead_res = await db.execute(select(Lead).where(Lead.id == token_row.lead_id))
         lead = lead_res.scalar_one_or_none()
-        # Cross-tenant guard: Lead owner must match Inbox owner when present
         if (
             lead is not None
             and inbox.owner_id is not None
@@ -262,7 +184,6 @@ async def receive_inbound_reply(
     now = utcnow()
     now_ms = int(now.timestamp() * 1000)
 
-    # Ensure monotonic timestamp above existing messages in the thread
     max_ts_res = await db.execute(
         select(GmailMessage.internal_date)
         .where(GmailMessage.inbox_id == inbox.id, GmailMessage.thread_id == thread_id)
@@ -275,13 +196,9 @@ async def receive_inbound_reply(
 
     snippet = (inbound.text_body or inbound.subject or "")[:200]
     from app.unibox import (
-        _classify_and_notify_bg,
         _find_gmail_message_by_rfc_id,
         _upsert_thread,
-        fire_lead_reply_webhook,
-        unibox_events,
     )
-    from app.webhooks import fire_webhook_event
 
     thread_obj = await _upsert_thread(
         db,
@@ -354,8 +271,6 @@ async def receive_inbound_reply(
             )
             campaign_ids = [int(r[0]) for r in cl_rows.all()]
 
-        # Lock affected CampaignLead rows before checking/mutating state so concurrent
-        # send workers see the stop state atomically upon commit.
         locked_cls: list[CampaignLead] = []
         if campaign_ids:
             cl_id_rows = await db.execute(
@@ -438,7 +353,6 @@ async def receive_inbound_reply(
                     if det_class in ("out_of_office", "auto_reply"):
                         cl.interest_status = det_class
 
-                # Delete remaining QueueSlots immediately when unsubscribed or stop_on_reply is active
                 if det_class == "unsubscribed" or (camp is None or camp.stop_on_reply):
                     await db.execute(
                         delete(QueueSlot).where(QueueSlot.campaign_lead_id == cl.id)
@@ -456,11 +370,36 @@ async def receive_inbound_reply(
                     "timestamp": now.isoformat() + "Z",
                 }
 
-    event_row.status = "processed"
-    event_row.processed_at = utcnow()
-    await db.commit()
+    return {
+        "thread_id": thread_id,
+        "now": now,
+        "lead": lead,
+        "campaign_ids": campaign_ids,
+        "webhook_events_to_fire": webhook_events_to_fire,
+        "lead_reply_payload": lead_reply_payload,
+    }
 
-    # Publish SSE event + fire webhooks/notifications + AI classification cleanly post-commit
+
+async def _publish_unibox_side_effects(
+    db: AsyncSession,
+    *,
+    background_tasks: BackgroundTasks,
+    event_row: InboundWebhookEvent,
+    inbox: Inbox,
+    inbound: NormalizedInboundEmail,
+    det_class: str | None,
+    unibox_outcome: dict[str, Any],
+) -> None:
+    from app.unibox import _classify_and_notify_bg, fire_lead_reply_webhook, unibox_events
+    from app.webhooks import fire_webhook_event
+
+    lead = unibox_outcome.get("lead")
+    thread_id = str(unibox_outcome["thread_id"])
+    now = unibox_outcome["now"]
+    campaign_ids = list(unibox_outcome.get("campaign_ids") or [])
+    webhook_events_to_fire = list(unibox_outcome.get("webhook_events_to_fire") or [])
+    lead_reply_payload = unibox_outcome.get("lead_reply_payload")
+
     await unibox_events.publish({
         "type": "unibox.notification" if lead is not None else "unibox.thread.updated",
         "reason": "lead_reply" if (lead is not None and det_class != "bounce") else "inbound_email",
@@ -495,12 +434,499 @@ async def receive_inbound_reply(
             thread_id=thread_id,
         )
 
+
+async def _ensure_outbox_payload(
+    db: AsyncSession,
+    *,
+    event_row: InboundWebhookEvent,
+    inbox: Inbox,
+    inbound: NormalizedInboundEmail,
+    outbound_message_id: str,
+) -> InboundForwardOutbox:
+    existing_ob = (
+        await db.execute(
+            select(InboundForwardOutbox).where(InboundForwardOutbox.inbound_event_id == event_row.id)
+        )
+    ).scalar_one_or_none()
+    if existing_ob is not None:
+        if not existing_ob.encrypted_payload:
+            existing_ob.encrypted_payload = serialize_outbox_payload(
+                inbound=inbound,
+                outbound_message_id=outbound_message_id,
+                original_to=", ".join(inbound.recipient_candidates[:3]),
+            )
+            await db.flush()
+        return existing_ob
+
+    ob = InboundForwardOutbox(
+        inbound_event_id=event_row.id,
+        inbox_id=inbox.id,
+        owner_id=inbox.owner_id,
+        encrypted_payload=serialize_outbox_payload(
+            inbound=inbound,
+            outbound_message_id=outbound_message_id,
+            original_to=", ".join(inbound.recipient_candidates[:3]),
+        ),
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(ob)
+    await db.flush()
+    return ob
+
+
+async def _enqueue_gmail_forward_if_needed(
+    db: AsyncSession,
+    *,
+    event_row: InboundWebhookEvent,
+    inbox: Inbox,
+    background_tasks: BackgroundTasks,
+) -> bool:
+    if (inbox.provider or "").lower() != "gmail" or not bool(getattr(inbox, "dual_delivery_enabled", True)):
+        event_row.gmail_forward_status = "disabled"
+        return False
+    if event_row.gmail_forward_status == "delivered":
+        return False
+
+    event_row.gmail_forward_status = "pending"
+    await enqueue_job(
+        db,
+        INBOUND_GMAIL_FORWARD_JOB_KIND,
+        {"inbound_event_id": event_row.id},
+        dedupe_key=f"inbound_gmail_forward:{event_row.id}",
+        max_attempts=5,
+    )
+    return True
+
+
+@router.post("/api/inbound/reply")
+@limiter.exempt
+async def receive_inbound_reply(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receive an inbound prospect email and durably deliver to both Unibox and Gmail."""
+    max_bytes = get_max_inbound_bytes()
+    raw_body = await _read_bounded_body(request, max_bytes)
+    headers_dict = dict(request.headers)
+    adapter = get_inbound_adapter(headers_dict.get("x-sellgym-provider"))
+
+    # 1. Fail closed on missing or invalid HMAC signature / replay window
+    secret = get_inbound_webhook_secret()
+    try:
+        adapter.verify_request(
+            headers=headers_dict,
+            raw_body=raw_body,
+            secret=secret,
+        )
+    except InboundAuthError as exc:
+        if "not configured" in str(exc).lower():
+            log.error("Inbound reply webhook rejected: webhook secret not configured")
+            raise HTTPException(status_code=503, detail="Inbound webhook not configured")
+        log.warning("Inbound reply webhook rejected: unauthorized (%s)", exc)
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    # 2. Parse provider payload cleanly
+    try:
+        inbound = adapter.parse_payload(headers=headers_dict, raw_body=raw_body)
+    except InboundPayloadTooLargeError as exc:
+        log.warning("Inbound reply webhook raw MIME exceeded limit: %s", exc)
+        raise HTTPException(status_code=413, detail="Inbound email exceeds raw MIME size limit")
+    except InboundPayloadError as exc:
+        log.warning("Inbound reply webhook malformed payload: %s", exc)
+        raise HTTPException(status_code=400, detail="Malformed inbound payload")
+
+    payload_hash = hashlib.sha256(raw_body).hexdigest()
+    rfc_msg_hash = (
+        hashlib.sha256(inbound.rfc_message_id.encode("utf-8")).hexdigest()
+        if inbound.rfc_message_id
+        else None
+    )
+
+    # 3. Resolve & validate cryptographic Reply-To routing token BEFORE creating/rejecting duplicates
+    candidate_tokens = extract_reply_tokens_from_addresses(inbound.recipient_candidates)
+    token_row, inbox, token_hash = await resolve_reply_routing_token(db, candidate_tokens)
+
+    canonical_dedupe_key = (
+        compute_canonical_inbound_dedupe_key(routing_token_hash=token_hash, inbound=inbound)
+        if token_hash
+        else None
+    )
+
+    # 4. Idempotency check across retries & partial-failure states
+    existing_row = (
+        await db.execute(
+            select(InboundWebhookEvent).where(
+                InboundWebhookEvent.provider == inbound.provider,
+                InboundWebhookEvent.external_event_id == inbound.external_event_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if existing_row is not None:
+        if existing_row.unibox_status == "delivered":
+            if existing_row.gmail_forward_status == "failed" and get_forward_provider_status().get("configured"):
+                if token_row is not None and inbox is not None:
+                    queued = await _enqueue_gmail_forward_if_needed(
+                        db,
+                        event_row=existing_row,
+                        inbox=inbox,
+                        background_tasks=background_tasks,
+                    )
+                    await db.commit()
+                    if queued:
+                        kick_durable_worker(background_tasks)
+                    return JSONResponse({"ok": True, "status": "duplicate", "gmail_forward_retry_queued": queued}, status_code=200)
+            return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
+        if token_row is None or inbox is None:
+            return JSONResponse({"ok": True, "status": "ignored"}, status_code=202)
+        event_row = existing_row
+    else:
+        # Check canonical message fingerprint / RFC Message-ID scoped to (inbox_id, routing_token_hash)
+        if inbox is not None and token_hash is not None:
+            dedupe_filters = []
+            if canonical_dedupe_key:
+                dedupe_filters.append(InboundWebhookEvent.canonical_dedupe_key == canonical_dedupe_key)
+            if rfc_msg_hash:
+                dedupe_filters.append(InboundWebhookEvent.rfc_message_id_hash == rfc_msg_hash)
+            if dedupe_filters:
+                prior_msg = (
+                    await db.execute(
+                        select(InboundWebhookEvent)
+                        .where(
+                            InboundWebhookEvent.inbox_id == inbox.id,
+                            InboundWebhookEvent.routing_token_hash == token_hash,
+                            or_(*dedupe_filters),
+                            InboundWebhookEvent.unibox_status == "delivered",
+                        )
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if prior_msg is not None:
+                    # Return duplicate if already delivered/pending everywhere, or relay is unconfigured;
+                    # if Gmail forward failed while relay IS configured, repair it without repeating Unibox.
+                    if prior_msg.gmail_forward_status in ("delivered", "disabled", "skipped", "pending") or not get_forward_provider_status().get("configured"):
+                        return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
+                    event_row = prior_msg
+                else:
+                    event_row = None
+            else:
+                event_row = None
+        else:
+            event_row = None
+
+    det_class = classify_deterministic_reply(inbound)
+
+    if event_row is None:
+        event_row = InboundWebhookEvent(
+            provider=inbound.provider,
+            external_event_id=inbound.external_event_id,
+            rfc_message_id_hash=rfc_msg_hash,
+            canonical_dedupe_key=canonical_dedupe_key,
+            rfc_message_id=(inbound.rfc_message_id or "")[:500] or None,
+            payload_hash=payload_hash,
+            routing_token_hash=token_hash,
+            reply_token_id=token_row.id if token_row is not None else None,
+            owner_id=inbox.owner_id if inbox is not None else None,
+            inbox_id=inbox.id if inbox is not None else None,
+            from_email=(inbound.from_email or "")[:320] or None,
+            recipient_email=(inbox.email or "")[:320] or None if inbox is not None else None,
+            subject=(inbound.subject or "")[:500] or None,
+            status="received",
+            classification=det_class or "reply",
+            unibox_status="pending",
+            gmail_forward_status="pending" if (inbox is not None and (inbox.provider or "").lower() == "gmail" and bool(getattr(inbox, "dual_delivery_enabled", True))) else "disabled",
+            received_at=utcnow(),
+        )
+        db.add(event_row)
+        try:
+            await db.flush()
+        except IntegrityError:
+            await db.rollback()
+            return JSONResponse({"ok": True, "status": "duplicate"}, status_code=200)
+
+    if token_row is None or inbox is None:
+        event_row.status = "ignored"
+        event_row.unibox_status = "ignored"
+        event_row.gmail_forward_status = "skipped"
+        event_row.error_detail = "unknown_or_inactive_routing_token"
+        event_row.processed_at = utcnow()
+        await db.commit()
+        return JSONResponse({"ok": True, "status": "ignored"}, status_code=202)
+
+    outbound_msg_id = await _resolve_outbound_message_id(db, token_row)
+    await _ensure_outbox_payload(
+        db,
+        event_row=event_row,
+        inbox=inbox,
+        inbound=inbound,
+        outbound_message_id=outbound_msg_id,
+    )
+
+    unibox_outcome: dict[str, Any] | None = None
+    unibox_needed = event_row.unibox_status != "delivered"
+    if unibox_needed:
+        try:
+            async with db.begin_nested():
+                unibox_outcome = await _process_unibox_inbound(
+                    db,
+                    event_row=event_row,
+                    token_row=token_row,
+                    inbox=inbox,
+                    inbound=inbound,
+                    det_class=det_class,
+                )
+            event_row.unibox_status = "delivered"
+            event_row.unibox_error = None
+            event_row.unibox_delivered_at = utcnow()
+        except Exception as exc:
+            log.exception("Unibox processing failed for inbound event_id=%s", event_row.id)
+            event_row.status = "failed"
+            event_row.unibox_status = "failed"
+            event_row.unibox_error = str(exc)[:500]
+            event_row.error_detail = f"unibox_failed: {str(exc)[:450]}"
+            await db.commit()
+            raise HTTPException(status_code=500, detail="Inbound Unibox processing failed")
+
+    gmail_queued = await _enqueue_gmail_forward_if_needed(
+        db,
+        event_row=event_row,
+        inbox=inbox,
+        background_tasks=background_tasks,
+    )
+
+    event_row.status = "processed"
+    event_row.processed_at = utcnow()
+    await db.commit()
+
+    if gmail_queued:
+        kick_durable_worker(background_tasks)
+
+    if unibox_outcome is not None:
+        await _publish_unibox_side_effects(
+            db,
+            background_tasks=background_tasks,
+            event_row=event_row,
+            inbox=inbox,
+            inbound=inbound,
+            det_class=det_class,
+            unibox_outcome=unibox_outcome,
+        )
+
     return JSONResponse(
         {
             "ok": True,
-            "status": "processed",
+            "status": "processed" if unibox_outcome is not None else "gmail_forward_retry_queued",
+            "event_id": event_row.id,
             "classification": event_row.classification,
-            "thread_id": thread_id,
+            "thread_id": unibox_outcome["thread_id"] if unibox_outcome is not None else None,
+            "unibox_status": event_row.unibox_status,
+            "gmail_forward_status": event_row.gmail_forward_status,
         },
         status_code=200,
     )
+
+
+class _RetryInboundRequest(BaseModel):
+    target: Literal["auto", "gmail", "unibox", "both"] = "auto"
+
+
+@admin_router.get("")
+async def list_admin_inbound_deliveries(
+    status: str = Query(default="all"),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """Inspect inbound reply dual-delivery telemetry and failed forwarding records."""
+    stmt = (
+        select(InboundWebhookEvent, InboundForwardOutbox.encrypted_payload)
+        .outerjoin(InboundForwardOutbox, InboundForwardOutbox.inbound_event_id == InboundWebhookEvent.id)
+        .order_by(desc(InboundWebhookEvent.received_at), desc(InboundWebhookEvent.id))
+        .limit(limit)
+    )
+    if status == "failed":
+        stmt = stmt.where(
+            or_(
+                InboundWebhookEvent.gmail_forward_status == "failed",
+                InboundWebhookEvent.unibox_status == "failed",
+            )
+        )
+    elif status == "pending":
+        stmt = stmt.where(
+            or_(
+                InboundWebhookEvent.gmail_forward_status == "pending",
+                InboundWebhookEvent.unibox_status == "pending",
+            )
+        )
+    elif status == "delivered":
+        stmt = stmt.where(
+            InboundWebhookEvent.unibox_status == "delivered",
+            InboundWebhookEvent.gmail_forward_status == "delivered",
+        )
+
+    rows = (await db.execute(stmt)).all()
+
+    failed_gmail = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.gmail_forward_status == "failed"
+            )
+        ) or 0
+    )
+    failed_unibox = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.unibox_status == "failed"
+            )
+        ) or 0
+    )
+    pending_gmail = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.gmail_forward_status == "pending"
+            )
+        ) or 0
+    )
+    delivered_both = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.unibox_status == "delivered",
+                InboundWebhookEvent.gmail_forward_status == "delivered",
+            )
+        ) or 0
+    )
+
+    items = [
+        {
+            "id": ev.id,
+            "provider": ev.provider,
+            "owner_id": ev.owner_id,
+            "inbox_id": ev.inbox_id,
+            "reply_token_id": ev.reply_token_id,
+            "rfc_message_id": ev.rfc_message_id,
+            "from_email": ev.from_email,
+            "recipient_email": ev.recipient_email,
+            "subject": ev.subject,
+            "classification": ev.classification,
+            "status": ev.status,
+            "unibox_status": ev.unibox_status,
+            "unibox_error": ev.unibox_error,
+            "unibox_delivered_at": ev.unibox_delivered_at.isoformat() + "Z" if ev.unibox_delivered_at else None,
+            "gmail_forward_status": ev.gmail_forward_status,
+            "gmail_forward_provider": ev.gmail_forward_provider,
+            "gmail_forward_attempts": ev.gmail_forward_attempts,
+            "gmail_forward_last_error": ev.gmail_forward_last_error,
+            "gmail_forwarded_at": ev.gmail_forwarded_at.isoformat() + "Z" if ev.gmail_forwarded_at else None,
+            "received_at": ev.received_at.isoformat() + "Z" if ev.received_at else None,
+            "has_outbox_payload": bool(enc_payload),
+        }
+        for ev, enc_payload in rows
+    ]
+
+    return {
+        "relay": get_forward_provider_status(),
+        "summary": {
+            "failed_gmail": failed_gmail,
+            "failed_unibox": failed_unibox,
+            "pending_gmail": pending_gmail,
+            "delivered_both": delivered_both,
+        },
+        "items": items,
+    }
+
+
+@admin_router.post("/{event_id}/retry")
+async def retry_admin_inbound_delivery(
+    event_id: int,
+    background_tasks: BackgroundTasks,
+    body: _RetryInboundRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """Retry only the failed destination(s) for an inbound reply event."""
+    target = (body.target if body else "auto")
+    ev = await db.get(InboundWebhookEvent, int(event_id))
+    if ev is None:
+        raise HTTPException(404, "Inbound delivery record not found")
+
+    inbox = await db.get(Inbox, ev.inbox_id) if ev.inbox_id else None
+    if inbox is None or getattr(inbox, "is_deleted", False):
+        raise HTTPException(409, "Target inbox is deleted or missing")
+
+    ob = (
+        await db.execute(select(InboundForwardOutbox).where(InboundForwardOutbox.inbound_event_id == ev.id))
+    ).scalar_one_or_none()
+
+    unibox_retried = False
+    unibox_post_commit = None
+    if target in ("auto", "unibox", "both") and ev.unibox_status != "delivered":
+        if ob is None or not ob.encrypted_payload:
+            raise HTTPException(409, "Cannot retry Unibox: encrypted outbox payload missing")
+        tok = await db.get(ReplyRoutingToken, ev.reply_token_id) if ev.reply_token_id else None
+        if tok is None:
+            raise HTTPException(409, "Cannot retry Unibox: reply routing token missing")
+
+        outbox_data = deserialize_outbox_payload(ob.encrypted_payload)
+        inbound = NormalizedInboundEmail(
+            provider=ev.provider,
+            external_event_id=ev.external_event_id,
+            recipient_candidates=list(outbox_data.get("recipient_candidates") or []),
+            from_email=str(outbox_data.get("from_email") or ""),
+            from_name=str(outbox_data.get("from_name") or ""),
+            subject=str(outbox_data.get("subject") or ""),
+            rfc_message_id=str(outbox_data.get("rfc_message_id") or ""),
+            in_reply_to=str(outbox_data.get("in_reply_to") or ""),
+            references=list(outbox_data.get("references") or []),
+            date_header=str(outbox_data.get("date_header") or ""),
+            text_body=str(outbox_data.get("text_body") or ""),
+            html_body=str(outbox_data.get("html_body") or ""),
+            raw_html_body=str(outbox_data.get("html_body") or ""),
+            raw_mime_b64=str(outbox_data.get("raw_mime_b64") or ""),
+        )
+        det_class = classify_deterministic_reply(inbound)
+        async with db.begin_nested():
+            outcome = await _process_unibox_inbound(
+                db,
+                event_row=ev,
+                token_row=tok,
+                inbox=inbox,
+                inbound=inbound,
+                det_class=det_class,
+            )
+        ev.unibox_status = "delivered"
+        ev.unibox_error = None
+        ev.unibox_delivered_at = utcnow()
+        ev.status = "processed"
+        ev.processed_at = utcnow()
+        unibox_retried = True
+        unibox_post_commit = (inbound, det_class, outcome)
+
+    gmail_retried = False
+    gmail_result = None
+    if target in ("auto", "gmail", "both") and ev.gmail_forward_status != "delivered":
+        gmail_result = await deliver_inbound_gmail_forward(db, ev.id)
+        gmail_retried = True
+
+    await db.commit()
+    if unibox_post_commit is not None:
+        inbound_obj, det_cls, out = unibox_post_commit
+        await _publish_unibox_side_effects(
+            db,
+            background_tasks=background_tasks,
+            event_row=ev,
+            inbox=inbox,
+            inbound=inbound_obj,
+            det_class=det_cls,
+            unibox_outcome=out,
+        )
+    return {
+        "ok": (ev.unibox_status == "delivered") and (gmail_result.ok if gmail_result is not None else ev.gmail_forward_status in ("delivered", "disabled", "skipped")),
+        "event_id": ev.id,
+        "unibox_retried": unibox_retried,
+        "gmail_retried": gmail_retried,
+        "unibox_status": ev.unibox_status,
+        "gmail_forward_status": ev.gmail_forward_status,
+        "gmail_forward_last_error": ev.gmail_forward_last_error,
+    }

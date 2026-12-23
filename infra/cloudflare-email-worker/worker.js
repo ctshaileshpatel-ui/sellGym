@@ -73,10 +73,16 @@ export default {
     const inReplyTo = message.headers.get("in-reply-to") || "";
     const references = message.headers.get("references") || "";
     const deliveredTo = message.headers.get("delivered-to") || "";
-    const eventId = msgId || `sha256-${await sha256Hex(rawBuf)}`;
+
+    // Scope event_id per recipient token so multi-recipient sends or reused Message-IDs
+    // never collide across different campaigns/tenants while still deduplicating retries.
+    const rcptLocal = String(message.to || "").split("@")[0].trim();
+    const tokenScope = rcptLocal ? rcptLocal.slice(-24) : "default";
+    const baseEventId = msgId || `sha256-${await sha256Hex(rawBuf)}`;
+    const scopedEventId = `${tokenScope}:${baseEventId}`.slice(0, 250);
 
     const payload = JSON.stringify({
-      event_id: eventId,
+      event_id: scopedEventId,
       from: message.from,
       to: message.to,
       envelope_to: message.to,

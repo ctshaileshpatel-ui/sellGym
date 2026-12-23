@@ -442,6 +442,7 @@ app.include_router(email_provider_router.router)
 
 # Public inbound reply webhook (HMAC-verified, provider-independent)
 app.include_router(inbound_router.router)
+app.include_router(inbound_router.admin_router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

@@ -2385,6 +2385,45 @@ export default function Inboxes() {
                             : <span className="text-gray-400">app default</span>}
                       </span>
                     </div>
+                    {selectedInbox.provider === 'gmail' && (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-gray-800">Dual Delivery (Unibox + Gmail)</span>
+                          <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                            selectedInbox.dual_delivery_status === 'active'
+                              ? 'bg-green-100 text-green-700'
+                              : selectedInbox.dual_delivery_status === 'disabled'
+                                ? 'bg-gray-100 text-gray-600'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {selectedInbox.dual_delivery_status === 'active'
+                              ? 'Active'
+                              : selectedInbox.dual_delivery_status === 'disabled'
+                                ? 'Disabled'
+                                : 'Relay Setup Needed'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 leading-snug">
+                          Prospect replies route to SellGym Unibox and forward automatically to <span className="font-mono">{selectedInbox.email}</span>.
+                        </p>
+                        <label className="flex items-center gap-2 pt-1 cursor-pointer text-xs text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={selectedInbox.dual_delivery_enabled !== false}
+                            onChange={async (e) => {
+                              const nextVal = e.target.checked;
+                              try {
+                                await api.patch(`/inboxes/${selectedInbox.id}`, { dual_delivery_enabled: nextVal });
+                                await load();
+                              } catch (err) {
+                                setMessage({ type: 'error', text: err.message });
+                              }
+                            }}
+                          />
+                          Deliver prospect replies to Gmail inbox
+                        </label>
+                      </div>
+                    )}
                     {selectedInbox.beacon_connected && selectedInbox.beacon_base_url && (
                       <p className="text-xs text-gray-500 break-all">{selectedInbox.beacon_base_url}</p>
                     )}
@@ -2737,8 +2776,8 @@ export default function Inboxes() {
               {form.provider === 'gmail' && (
                 <>
                   <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-2.5 text-xs text-teal-900">
-                    <span className="font-semibold">Send-Only Gmail Permission:</span>{' '}
-                    sellGym requests permission only to send emails from your Gmail address. Personal inbox messages are never read; prospect campaign replies route cleanly into Unibox via reply-to tracking.
+                    <span className="font-semibold">Send-Only Gmail Permission + Dual Delivery:</span>{' '}
+                    sellGym requests permission only to send emails from your Gmail address. Personal inbox messages are never read, and prospect replies are delivered automatically to both SellGym Unibox and your connected Gmail inbox.
                   </div>
                   {!oauthConfigured && (
                     <div className="text-red-600">

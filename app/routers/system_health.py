@@ -27,6 +27,7 @@ from app.models import (
     AppSetting,
     BackgroundJob,
     GmailAccount,
+    InboundWebhookEvent,
     Inbox,
     Office365Account,
     QueueIncident,
@@ -761,6 +762,68 @@ async def get_system_health(
 
     from app.queue_audit import read_audit_state
     from app.queue_mode import get_mode
+    from app.inbound_forwarder import get_forward_provider_status
+    from sqlalchemy import or_, desc
+
+    relay_status = get_forward_provider_status()
+    failed_gmail_deliveries = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.gmail_forward_status == "failed"
+            )
+        ) or 0
+    )
+    failed_unibox_deliveries = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.unibox_status == "failed"
+            )
+        ) or 0
+    )
+    pending_gmail_deliveries = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.gmail_forward_status == "pending"
+            )
+        ) or 0
+    )
+    delivered_both_count = int(
+        await db.scalar(
+            select(func.count(InboundWebhookEvent.id)).where(
+                InboundWebhookEvent.unibox_status == "delivered",
+                InboundWebhookEvent.gmail_forward_status == "delivered",
+            )
+        ) or 0
+    )
+    recent_failed_rows = (
+        await db.execute(
+            select(InboundWebhookEvent)
+            .where(
+                or_(
+                    InboundWebhookEvent.gmail_forward_status == "failed",
+                    InboundWebhookEvent.unibox_status == "failed",
+                )
+            )
+            .order_by(desc(InboundWebhookEvent.received_at), desc(InboundWebhookEvent.id))
+            .limit(10)
+        )
+    ).scalars().all()
+    recent_inbound_failures = [
+        {
+            "id": ev.id,
+            "inbox_id": ev.inbox_id,
+            "recipient_email": ev.recipient_email,
+            "from_email": ev.from_email,
+            "subject": ev.subject,
+            "unibox_status": ev.unibox_status,
+            "unibox_error": ev.unibox_error,
+            "gmail_forward_status": ev.gmail_forward_status,
+            "gmail_forward_attempts": ev.gmail_forward_attempts,
+            "gmail_forward_last_error": ev.gmail_forward_last_error,
+            "received_at": ev.received_at.isoformat() + "Z" if ev.received_at else None,
+        }
+        for ev in recent_failed_rows
+    ]
 
     audit_state = await read_audit_state(db)
     unresolved_incidents = int(
@@ -856,6 +919,14 @@ async def get_system_health(
             "inbound_reply_domain": (lambda: __import__("app.reply_routing", fromlist=["get_inbound_reply_domain"]).get_inbound_reply_domain())(),
             "initial_list_sync_in_progress": unibox_status.get("initial_list_sync_in_progress", False),
             "inflight_inbox_ids": unibox_status.get("inflight_inbox_ids", []),
+        },
+        "dual_delivery": {
+            "relay": relay_status,
+            "failed_gmail": failed_gmail_deliveries,
+            "failed_unibox": failed_unibox_deliveries,
+            "pending_gmail": pending_gmail_deliveries,
+            "delivered_both": delivered_both_count,
+            "recent_failures": recent_inbound_failures,
         },
         "ai_features": ai_features,
         "email_verification": {

@@ -185,6 +185,9 @@ async def check_gmail_permissions(
 
     accounts_data = []
     from app.gmail_tokens import derive_gmail_connection_state
+    from app.inbound_forwarder import get_forward_provider_status
+
+    relay_status = get_forward_provider_status()
 
     for ga, inbox in rows:
         # Parse the scopes stored in the database (space-separated)
@@ -242,11 +245,19 @@ async def check_gmail_permissions(
                 granted_set & (GMAIL_LEGACY_FULL_SCOPES | {GMAIL_READONLY_SCOPE})
             ),
             "can_refresh": bool(ga.refresh_token),
+            "dual_delivery_enabled": bool(getattr(inbox, "dual_delivery_enabled", True)),
+            "dual_delivery_status": (
+                "disabled"
+                if not bool(getattr(inbox, "dual_delivery_enabled", True))
+                else ("active" if relay_status.get("configured") else "relay_unconfigured")
+            ),
+            "dual_delivery_provider": relay_status.get("active_provider"),
             "connected_at": ga.created_at.isoformat() if ga.created_at else None,
         })
     
     return {
         "accounts": accounts_data,
+        "dual_delivery_relay": relay_status,
         "available_scopes": [
             {"scope": scope, **details}
             for scope, details in available_scopes.items()

@@ -1,5 +1,6 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { api } from '../api';
 import { useSystemHealth } from '../context/SystemHealthContext';
 import { useAppMode } from '../context/AppModeContext';
 import {
@@ -138,7 +139,7 @@ function OverallHeader({ status, loading, lastChecked, onRefresh, issueCount }) 
 
 /* ─── Individual check card ─────────────────────────────────────────────── */
 
-function CheckCard({ check, muted, onToggleMute }) {
+function CheckCard({ check, muted, onToggleMute, onRefresh }) {
   const isMuted = muted.has(check.id);
   const displayStatus = isMuted ? 'ok' : check.status;
   const col = statusColor(displayStatus);
@@ -217,7 +218,7 @@ function CheckCard({ check, muted, onToggleMute }) {
         ) : null}
 
         {/* Extra meta for specific checks */}
-        <CheckMeta check={check} />
+        <CheckMeta check={check} onRefresh={onRefresh} />
       </div>
     </div>
   );
@@ -249,8 +250,22 @@ function TokenStatusBadge({ status, connectionStatus, connectionLabel }) {
   return <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">{connectionLabel || map[effective] || 'Expired'}</span>;
 }
 
-function CheckMeta({ check }) {
+function CheckMeta({ check, onRefresh }) {
   const { isProduction } = useAppMode();
+  const [retryingId, setRetryingId] = useState(null);
+
+  const retryInboundEvent = async (eventId) => {
+    setRetryingId(eventId);
+    try {
+      await api.post(`/admin/inbound-deliveries/${eventId}/retry`, { target: 'auto' });
+      if (onRefresh) await onRefresh();
+    } catch {
+      /* refresh still shows latest error */
+      if (onRefresh) await onRefresh();
+    } finally {
+      setRetryingId(null);
+    }
+  };
   if (check.id === 'google_oauth' && check.meta.accounts?.length > 0) {
     return (
       <div className="mt-1 space-y-2 border-t border-gray-100 pt-2">
@@ -362,6 +377,49 @@ function CheckMeta({ check }) {
           <div className="flex items-center gap-1.5 text-xs text-blue-600">
             <RiRefreshLine size={13} className="animate-spin" />
             <span>Sync in progress for {check.meta.inflightIds.length} inbox{check.meta.inflightIds.length !== 1 ? 'es' : ''}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (check.id === 'dual_delivery') {
+    const failures = check.meta.recentFailures || [];
+    return (
+      <div className="mt-1 border-t border-gray-100 pt-2 space-y-2">
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-gray-500">Relay provider</span>
+          <span className="font-mono text-gray-700">{check.meta.relay?.active_provider || 'unconfigured'}</span>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-gray-500">Forward sender</span>
+          <span className="font-mono text-gray-700 truncate max-w-[180px]">{check.meta.relay?.from_address || '—'}</span>
+        </div>
+        {failures.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-red-600">Recent failed deliveries</p>
+            {failures.slice(0, 5).map(ev => (
+              <div key={ev.id} className="rounded border border-red-100 bg-red-50/50 p-2 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-gray-800 truncate">{ev.recipient_email || `Inbox #${ev.inbox_id}`}</span>
+                  <button
+                    type="button"
+                    disabled={retryingId === ev.id}
+                    onClick={() => retryInboundEvent(ev.id)}
+                    className="shrink-0 px-2 py-0.5 rounded bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {retryingId === ev.id ? 'Retrying…' : 'Retry'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-600 truncate">From: {ev.from_email || '—'} · {ev.subject || '(no subject)'}</p>
+                {ev.gmail_forward_last_error && (
+                  <p className="text-[11px] text-red-600 break-words">Gmail: {ev.gmail_forward_last_error}</p>
+                )}
+                {ev.unibox_error && (
+                  <p className="text-[11px] text-red-600 break-words">Unibox: {ev.unibox_error}</p>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -537,6 +595,7 @@ export default function SystemHealth() {
               check={check}
               muted={muted}
               onToggleMute={toggleMute}
+              onRefresh={refresh}
             />
           ))}
         </div>
