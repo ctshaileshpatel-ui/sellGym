@@ -22,6 +22,7 @@ const Settings = lazyWithRetry(() => import('./pages/Settings'));
 const Analytics = lazyWithRetry(() => import('./pages/Analytics'));
 const Unibox = lazyWithRetry(() => import('./pages/Unibox'));
 const DeliverabilityTips = lazyWithRetry(() => import('./pages/DeliverabilityTips'));
+const EmailStudio = lazyWithRetry(() => import('./pages/EmailStudio'));
 const SystemHealth = lazyWithRetry(() => import('./pages/SystemHealth'));
 const Leads = lazyWithRetry(() => import('./pages/Leads'));
 const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
@@ -100,6 +101,9 @@ function AppRoutes() {
                     <Route path="/campaigns" element={<Campaigns />} />
                     <Route path="/campaigns/add" element={<AddCampaign />} />
                     <Route path="/campaigns/:id" element={<CampaignDetail />} />
+                    <Route path="/studio" element={<EmailStudio />} />
+                    <Route path="/studio/templates" element={<EmailStudio />} />
+                    <Route path="/studio/signatures" element={<EmailStudio />} />
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
                     <Route path="/inboxes" element={<Inboxes />} />

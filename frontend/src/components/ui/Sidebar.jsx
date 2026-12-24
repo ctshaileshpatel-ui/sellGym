@@ -18,6 +18,7 @@ import {
   RiUserSettingsLine,
   RiMailCheckLine,
   RiCloseLine,
+  RiPaletteLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -28,6 +29,7 @@ import { useSystemHealth } from '../../context/SystemHealthContext';
 const links = [
   { to: '/analytics', label: 'Analytics', icon: <RiLineChartLine size={19} /> },
   { to: '/campaigns', label: 'Campaigns', icon: <RiSendPlaneLine size={19} /> },
+  { to: '/studio', label: 'Email Studio', icon: <RiPaletteLine size={19} /> },
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={19} /> },
@@ -213,6 +215,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, onMob
                     const active =
                       isActive ||
                       (l.to === '/analytics' && location.pathname === '/') ||
+                      (l.to === '/studio' && location.pathname.startsWith('/studio')) ||
                       (l.to.startsWith('/settings') && location.pathname === '/settings') ||
                       (l.to === '/admin/customers' && location.pathname.startsWith('/admin/customers'));
                     return `flex items-center py-2.5 rounded-xl px-2.5 text-sm transition-all duration-150 whitespace-nowrap !no-underline !hover:no-underline ${

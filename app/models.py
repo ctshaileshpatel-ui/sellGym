@@ -382,6 +382,16 @@ class Sequence(Base):
     sequence_type = Column(String(32), default="standard", nullable=False)  # standard | personalized
     fallback_subject = Column(String(512), nullable=True, default=None)  # fallback for personalized sequences
     fallback_body = Column(Text, nullable=True, default=None)  # fallback for personalized sequences
+    template_id = Column(
+        Integer, ForeignKey("email_template.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+    signature_id = Column(
+        Integer, ForeignKey("email_signature.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+    signature_mode = Column(String(24), nullable=False, default="default", server_default="none")
+    template_snapshot_json = Column(JSON, nullable=True, default=None)
+    signature_snapshot_json = Column(JSON, nullable=True, default=None)
+    studio_settings_json = Column(JSON, nullable=True, default=None)
     campaign = relationship("Campaign", back_populates="sequences")
     variants = relationship(
         "SequenceVariant",
@@ -1456,3 +1466,107 @@ WEBHOOK_EVENT_TYPES = [
     "token_expired",       # OAuth refresh or SMTP/IMAP login failed (see data.provider/error_type)
     "inbox.send_failing",  # An SMTP inbox failed to send repeatedly (see data.last_send_error)
 ]
+
+
+# ---------------------------------------------------------------------------
+# Email Design Studio models (Templates, Signatures, Assets)
+# ---------------------------------------------------------------------------
+
+
+class EmailTemplate(Base):
+    """System-provided or tenant-owned reusable email template."""
+
+    __tablename__ = "email_template"
+    __table_args__ = (
+        Index("ix_email_template_owner_cat", "owner_id", "category"),
+        Index("ix_email_template_system_slug", "is_system", "slug"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=True, index=True)
+    slug = Column(String(80), nullable=True, index=True)
+    name = Column(String(160), nullable=False)
+    category = Column(String(64), nullable=False, default="professional")
+    description = Column(Text, nullable=False, default="")
+    is_system = Column(Boolean, nullable=False, default=False)
+    thumbnail_key = Column(String(80), nullable=False, default="")
+    subject_default = Column(String(512), nullable=False, default="")
+    preview_text = Column(String(512), nullable=False, default="")
+    design_json = Column(JSON, nullable=False, default=dict)
+    html_template = Column(Text, nullable=False, default="")
+    text_template = Column(Text, nullable=False, default="")
+    has_animation = Column(Boolean, nullable=False, default=False)
+    animation_gif_url = Column(String(512), nullable=True, default=None)
+    is_favorite = Column(Boolean, nullable=False, default=False)
+    last_used_at = Column(DateTime, nullable=True, default=None)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class EmailTemplateFavorite(Base):
+    """Per-user favorites & recently-used tracking across system and custom templates."""
+
+    __tablename__ = "email_template_favorite"
+    __table_args__ = (
+        UniqueConstraint("user_id", "template_id", name="uq_user_email_template_fav"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    template_id = Column(Integer, ForeignKey("email_template.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_favorite = Column(Boolean, nullable=False, default=False)
+    last_used_at = Column(DateTime, nullable=True, default=None)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class EmailSignature(Base):
+    """Tenant-owned email signature created in the Signature Studio."""
+
+    __tablename__ = "email_signature"
+    __table_args__ = (
+        Index("ix_email_signature_owner_default", "owner_id", "is_default"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    layout_key = Column(String(64), nullable=False, default="classic_corporate")
+    is_default = Column(Boolean, nullable=False, default=False)
+    fields_json = Column(JSON, nullable=False, default=dict)
+    socials_json = Column(JSON, nullable=False, default=dict)
+    style_json = Column(JSON, nullable=False, default=dict)
+    rendered_html_cache = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class InboxSignatureAssignment(Base):
+    """Optional default signature assignment per connected inbox."""
+
+    __tablename__ = "inbox_signature_assignment"
+    __table_args__ = (
+        UniqueConstraint("inbox_id", name="uq_inbox_signature_assignment"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="CASCADE"), nullable=False, index=True)
+    signature_id = Column(Integer, ForeignKey("email_signature.id", ondelete="CASCADE"), nullable=False, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class StudioAsset(Base):
+    """Durable DB-stored image assets (profile photos, company logos, studio uploads)."""
+
+    __tablename__ = "studio_asset"
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    filename = Column(String(255), nullable=False, default="image.png")
+    content_type = Column(String(64), nullable=False, default="image/png")
+    byte_size = Column(Integer, nullable=False, default=0)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)

@@ -282,6 +282,12 @@ class SequenceCreate(BaseModel):
     sequence_type: str = "standard"  # standard | personalized
     fallback_subject: Optional[str] = None
     fallback_body: Optional[str] = None
+    template_id: Optional[int] = None
+    signature_id: Optional[int] = None
+    signature_mode: str = "default"  # default | specific | none
+    template_snapshot_json: Optional[dict[str, Any]] = None
+    signature_snapshot_json: Optional[dict[str, Any]] = None
+    studio_settings_json: Optional[dict[str, Any]] = None
 
 
 class SequenceUpdate(BaseModel):
@@ -293,6 +299,12 @@ class SequenceUpdate(BaseModel):
     sequence_type: Optional[str] = None
     fallback_subject: Optional[str] = None
     fallback_body: Optional[str] = None
+    template_id: Optional[int] = None
+    signature_id: Optional[int] = None
+    signature_mode: Optional[str] = None
+    template_snapshot_json: Optional[dict[str, Any]] = None
+    signature_snapshot_json: Optional[dict[str, Any]] = None
+    studio_settings_json: Optional[dict[str, Any]] = None
 
 
 class SequenceResponse(BaseModel):
@@ -307,6 +319,12 @@ class SequenceResponse(BaseModel):
     sequence_type: str = "standard"
     fallback_subject: Optional[str] = None
     fallback_body: Optional[str] = None
+    template_id: Optional[int] = None
+    signature_id: Optional[int] = None
+    signature_mode: str = "none"
+    template_snapshot_json: Optional[dict[str, Any]] = None
+    signature_snapshot_json: Optional[dict[str, Any]] = None
+    studio_settings_json: Optional[dict[str, Any]] = None
     variants: List["SequenceVariantResponse"] = []
 
 

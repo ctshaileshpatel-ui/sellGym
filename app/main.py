@@ -71,6 +71,7 @@ from app.routers import billing as billing_router
 from app.routers import admin_customers as admin_customers_router
 from app.routers import admin_email_marketing as admin_email_marketing_router
 from app.routers import inbound as inbound_router
+from app.routers import studio as studio_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -443,6 +444,10 @@ app.include_router(email_provider_router.router)
 # Public inbound reply webhook (HMAC-verified, provider-independent)
 app.include_router(inbound_router.router)
 app.include_router(inbound_router.admin_router, dependencies=_auth_deps)
+
+# Email Design Studio (public image media/assets + authenticated CRUD/preview/test)
+app.include_router(studio_router.public_router)
+app.include_router(studio_router.router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

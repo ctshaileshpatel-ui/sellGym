@@ -14,6 +14,7 @@ const ROUTES = [
   { key: 'featGmail', file: 'features/gmail-cold-email/index.html', path: '/features/gmail-cold-email', changefreq: 'weekly', priority: '0.9' },
   { key: 'featJitter', file: 'features/send-jitter/index.html', path: '/features/send-jitter', changefreq: 'weekly', priority: '0.9' },
   { key: 'featAutoStop', file: 'features/auto-stop-follow-ups/index.html', path: '/features/auto-stop-follow-ups', changefreq: 'weekly', priority: '0.9' },
+  { key: 'emailStudio', file: 'email-studio/index.html', path: '/email-studio', changefreq: 'weekly', priority: '0.95' },
   { key: 'ucAgencies', file: 'use-cases/b2b-agencies/index.html', path: '/use-cases/b2b-agencies', changefreq: 'weekly', priority: '0.85' },
   { key: 'ucFounders', file: 'use-cases/saas-founders/index.html', path: '/use-cases/saas-founders', changefreq: 'weekly', priority: '0.85' },
   { key: 'toolRoi', file: 'tools/cold-email-roi-calculator/index.html', path: '/tools/cold-email-roi-calculator', changefreq: 'weekly', priority: '0.85' },

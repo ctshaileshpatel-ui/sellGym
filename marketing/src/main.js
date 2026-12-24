@@ -1,8 +1,10 @@
 import './style.css';
 import { inject } from '@vercel/analytics';
+import { initEmailStudioShowcase } from './emailStudioShowcase';
 
 // Initialize Vercel Web Analytics
 inject();
+initEmailStudioShowcase();
 
 // 1. Mobile Navigation Drawer (works on homepage + auto-mounts on subpages)
 (function initMobileMenu() {

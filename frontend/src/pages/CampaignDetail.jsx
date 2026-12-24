@@ -8,6 +8,8 @@ import { FileUploadArea } from '../components/ui/FileUploadArea';
 import { Card } from '../components/ui/Card';
 import EmailContent from '../components/EmailContent';
 import DatePicker from '../components/ui/DatePicker';
+import StudioPreviewModal from '../components/studio/StudioPreviewModal';
+import StudioStepControls from '../components/studio/StudioStepControls';
 import {
   DayOfWeekSelector,
   SelectableRadioCard,
@@ -3645,7 +3647,11 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   const confirm     = useConfirm();
   const loadingCtrl = useLoading();
   const [pos, setPos] = useState(sequences.length);
-  const [form, setForm] = useState({ subject: '', body: '', wait_days_after_previous: 0, is_html: false, preview_text: '', sequence_type: 'standard', fallback_subject: '', fallback_body: '' });
+  const [form, setForm] = useState({ subject: '', body: '', wait_days_after_previous: 0, is_html: false, preview_text: '', sequence_type: 'standard', fallback_subject: '', fallback_body: '', template_id: null, signature_mode: 'default', signature_id: null, template_snapshot_json: null, signature_snapshot_json: null });
+  const [studioTemplates, setStudioTemplates] = useState([]);
+  const [studioSignatures, setStudioSignatures] = useState([]);
+  const [varWarnings, setVarWarnings] = useState(null);
+  const [studioPreviewData, setStudioPreviewData] = useState(null);
   const [msg,  setMsg]  = useState(null);
   const [editing,         setEditing]         = useState(null);
   const [originalEditing, setOriginalEditing] = useState(null);
@@ -3661,6 +3667,21 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   const [showVariantForm, setShowVariantForm] = useState(false);
   const [variantForm, setVariantForm] = useState({ label: '', subject: '', body: '', is_html: false, preview_text: '' });
 
+  useEffect(() => {
+    api.get('/studio/templates').then((r) => setStudioTemplates(r?.items || [])).catch(() => {});
+    api.get('/studio/signatures').then((r) => setStudioSignatures(r?.items || [])).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!campaignId || sequences.length === 0) {
+      setVarWarnings(null);
+      return;
+    }
+    api.post(`/campaigns/${campaignId}/check-variables`, {})
+      .then((res) => setVarWarnings(res))
+      .catch(() => {});
+  }, [campaignId, sequences.length, leads.length]);
+
   useEffect(() => { setPos(sequences.length); }, [sequences]);
   useEffect(() => {
     if (sequences.length > 0 && selectedIdx === null) setSelectedIdx(0);
@@ -3675,7 +3696,19 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   );
 
   const openEdit = (seq) => {
-    const copy = { ...seq, is_html: seq.is_html ?? false, preview_text: seq.preview_text ?? '', sequence_type: seq.sequence_type ?? 'standard', fallback_subject: seq.fallback_subject ?? '', fallback_body: seq.fallback_body ?? '' };
+    const copy = {
+      ...seq,
+      is_html: seq.is_html ?? false,
+      preview_text: seq.preview_text ?? '',
+      sequence_type: seq.sequence_type ?? 'standard',
+      fallback_subject: seq.fallback_subject ?? '',
+      fallback_body: seq.fallback_body ?? '',
+      template_id: seq.template_id ?? null,
+      signature_mode: seq.signature_mode ?? 'default',
+      signature_id: seq.signature_id ?? null,
+      template_snapshot_json: seq.template_snapshot_json ?? null,
+      signature_snapshot_json: seq.signature_snapshot_json ?? null,
+    };
     copy._previous_type = copy.sequence_type;
     setEditing(copy);
     setOriginalEditing(copy);
@@ -3700,7 +3733,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
     e.preventDefault();
     try {
       await api.post(`/campaigns/${campaignId}/sequences`, { ...form, position: pos });
-      setForm({ subject: '', body: '', wait_days_after_previous: 0, is_html: false, preview_text: '', sequence_type: 'standard', fallback_subject: '', fallback_body: '' });
+      setForm({ subject: '', body: '', wait_days_after_previous: 0, is_html: false, preview_text: '', sequence_type: 'standard', fallback_subject: '', fallback_body: '', template_id: null, signature_mode: 'default', signature_id: null, template_snapshot_json: null, signature_snapshot_json: null });
       setMsg({ type: 'success', text: 'Sequence added' });
       setShowAddForm(false);
       refresh();
@@ -3864,6 +3897,15 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
 
       {/* ── Right: Editor / Detail Panel ── */}
       <div className="flex-1 flex flex-col min-w-0">
+        {varWarnings?.warnings?.length > 0 && (
+          <div className="mx-6 mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex items-start justify-between gap-2">
+            <div>
+              <span className="font-bold">Personalization Fallback Active ({varWarnings.leads_affected}/{varWarnings.total_leads_checked} leads): </span>
+              <span>{varWarnings.warnings[0]}</span>
+            </div>
+            <button type="button" onClick={() => setVarWarnings(null)} className="text-amber-700 hover:text-amber-900 font-bold">×</button>
+          </div>
+        )}
         {editing && (
           <div className="flex-1 flex flex-col overflow-y-auto">
             <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
@@ -3873,7 +3915,28 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
               </div>
               <div className="flex gap-2">
                 {(editing.sequence_type || 'standard') !== 'personalized' && (
-                  <Button size="sm" variant="outline" onClick={() => { setPreviewSeq(editing); setPreviewVariant(null); setPreviewOverride(editing); }}>Preview</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setStudioPreviewData({
+                        title: `Preview Step #${editing.position + 1}`,
+                        subject: editing.subject || '',
+                        bodyHtml: editing.body || '',
+                        isHtml: Boolean(editing.is_html || editing.template_snapshot_json),
+                        previewText: editing.preview_text || '',
+                        templateId: editing.template_id || null,
+                        designJson: editing.template_snapshot_json || null,
+                        signatureMode: editing.signature_mode || 'default',
+                        signatureId: editing.signature_id || null,
+                        signatureData: editing.signature_snapshot_json || null,
+                        campaignId,
+                        sequenceId: editing.id,
+                      })
+                    }
+                  >
+                    Studio Preview
+                  </Button>
                 )}
                 <Button size="sm" variant="destructive" onClick={() => deleteSeq(editing)}>Delete</Button>
               </div>
@@ -3902,6 +3965,28 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                 </>
               ) : (
                 <>
+                  <StudioStepControls
+                    step={editing}
+                    onChange={updateEditing}
+                    templates={studioTemplates}
+                    signatures={studioSignatures}
+                    onOpenPreview={() =>
+                      setStudioPreviewData({
+                        title: `Preview Step #${editing.position + 1}`,
+                        subject: editing.subject || '',
+                        bodyHtml: editing.body || '',
+                        isHtml: Boolean(editing.is_html || editing.template_snapshot_json),
+                        previewText: editing.preview_text || '',
+                        templateId: editing.template_id || null,
+                        designJson: editing.template_snapshot_json || null,
+                        signatureMode: editing.signature_mode || 'default',
+                        signatureId: editing.signature_id || null,
+                        signatureData: editing.signature_snapshot_json || null,
+                        campaignId,
+                        sequenceId: editing.id,
+                      })
+                    }
+                  />
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
                     <input className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300" value={editing.subject || ''} onChange={e => updateEditing({ subject: e.target.value })} placeholder="Leave blank to reply in same thread" />
@@ -3974,7 +4059,28 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
               </div>
               <div className="flex gap-2">
                 {(selectedSeq.sequence_type || 'standard') !== 'personalized' && (
-                  <Button size="sm" variant="outline" onClick={() => { setPreviewSeq(selectedSeq); setPreviewOverride(null); }}>Preview</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setStudioPreviewData({
+                        title: `Step ${selectedSeq.position + 1} Studio Preview`,
+                        subject: selectedSeq.subject || '',
+                        bodyHtml: selectedSeq.body || '',
+                        isHtml: Boolean(selectedSeq.is_html || selectedSeq.template_snapshot_json),
+                        previewText: selectedSeq.preview_text || '',
+                        templateId: selectedSeq.template_id || null,
+                        designJson: selectedSeq.template_snapshot_json || null,
+                        signatureMode: selectedSeq.signature_mode || 'default',
+                        signatureId: selectedSeq.signature_id || null,
+                        signatureData: selectedSeq.signature_snapshot_json || null,
+                        campaignId,
+                        sequenceId: selectedSeq.id,
+                      })
+                    }
+                  >
+                    Studio Preview & Test
+                  </Button>
                 )}
                 <Button size="sm" variant="default" onClick={() => openEdit(selectedSeq)}>Edit</Button>
                 <Button size="sm" variant="destructive" onClick={() => deleteSeq(selectedSeq)}>Delete</Button>
@@ -4115,6 +4221,26 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                 </>
               ) : (
                 <>
+                  <StudioStepControls
+                    step={form}
+                    onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+                    templates={studioTemplates}
+                    signatures={studioSignatures}
+                    onOpenPreview={() =>
+                      setStudioPreviewData({
+                        title: `Draft Step #${sequences.length + 1} Preview`,
+                        subject: form.subject || '',
+                        bodyHtml: form.body || '',
+                        isHtml: Boolean(form.is_html || form.template_snapshot_json),
+                        previewText: form.preview_text || '',
+                        templateId: form.template_id || null,
+                        designJson: form.template_snapshot_json || null,
+                        signatureMode: form.signature_mode || 'default',
+                        signatureId: form.signature_id || null,
+                        signatureData: form.signature_snapshot_json || null,
+                      })
+                    }
+                  />
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
                     <input className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300" value={form.subject} onChange={e => setForm(f => ({ ...f, subject: e.target.value }))} placeholder="Leave blank to reply in same thread" />
@@ -4179,6 +4305,14 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
             </div>
           </div>
         </div>
+      )}
+
+      {studioPreviewData && (
+        <StudioPreviewModal
+          open={Boolean(studioPreviewData)}
+          onClose={() => setStudioPreviewData(null)}
+          {...studioPreviewData}
+        />
       )}
 
       {previewSeq && (

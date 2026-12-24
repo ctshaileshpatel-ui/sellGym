@@ -819,6 +819,79 @@ async def duplicate_campaign(campaign_id: int, db: AsyncSession = Depends(get_db
 
 
 # ---- Sequences ----
+async def _apply_sequence_studio_fields(
+    db: AsyncSession,
+    seq: Sequence,
+    data: Any,
+    campaign_owner_id: int | None,
+    *,
+    is_create: bool = False,
+) -> None:
+    """Persist template/signature links + snapshots cleanly on create/update."""
+    from app.models import EmailSignature, EmailTemplate
+    from app.studio_sanitizer import sanitize_studio_html
+
+    fields_set = getattr(data, "model_fields_set", set())
+
+    if is_create or "studio_settings_json" in fields_set:
+        if data.studio_settings_json is not None:
+            seq.studio_settings_json = data.studio_settings_json
+
+    if is_create or "template_id" in fields_set:
+        if data.template_id is None:
+            if "template_id" in fields_set:
+                seq.template_id = None
+        else:
+            tpl = await db.get(EmailTemplate, int(data.template_id))
+            if tpl is None or (
+                not tpl.is_system
+                and campaign_owner_id is not None
+                and tpl.owner_id != campaign_owner_id
+            ):
+                raise HTTPException(404, "Template not found")
+            seq.template_id = tpl.id
+            if data.template_snapshot_json is None and "template_snapshot_json" not in fields_set:
+                seq.template_snapshot_json = dict(tpl.design_json or {})
+
+    if is_create or "template_snapshot_json" in fields_set:
+        if data.template_snapshot_json is not None:
+            snap = dict(data.template_snapshot_json)
+            if isinstance(snap.get("body_html"), str):
+                snap["body_html"] = sanitize_studio_html(snap["body_html"])
+            seq.template_snapshot_json = snap
+        elif "template_snapshot_json" in fields_set and data.template_id is None:
+            seq.template_snapshot_json = None
+
+    if is_create or "signature_mode" in fields_set:
+        mode = (getattr(data, "signature_mode", None) or "default").strip().lower()
+        if mode not in ("default", "specific", "none"):
+            raise HTTPException(422, "signature_mode must be 'default', 'specific', or 'none'")
+        seq.signature_mode = mode
+
+    if is_create or "signature_id" in fields_set:
+        if data.signature_id is None:
+            if "signature_id" in fields_set:
+                seq.signature_id = None
+        else:
+            sig = await db.get(EmailSignature, int(data.signature_id))
+            if sig is None or (
+                campaign_owner_id is not None and sig.owner_id != campaign_owner_id
+            ):
+                raise HTTPException(404, "Signature not found")
+            seq.signature_id = sig.id
+            if data.signature_snapshot_json is None and "signature_snapshot_json" not in fields_set:
+                seq.signature_snapshot_json = {
+                    "layout_key": sig.layout_key,
+                    "fields_json": sig.fields_json,
+                    "socials_json": sig.socials_json,
+                    "style_json": sig.style_json,
+                }
+
+    if is_create or "signature_snapshot_json" in fields_set:
+        if data.signature_snapshot_json is not None:
+            seq.signature_snapshot_json = dict(data.signature_snapshot_json)
+
+
 @router.get("/{campaign_id}/sequences", response_model=list[SequenceResponse])
 async def list_sequences(campaign_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
@@ -839,7 +912,8 @@ async def create_sequence(
 ):
     # Verify campaign exists
     result = await db.execute(select(Campaign).where(Campaign.id == campaign_id))
-    if not result.scalar_one_or_none():
+    campaign = result.scalar_one_or_none()
+    if not campaign:
         raise HTTPException(404, "Campaign not found")
     seq = Sequence(
         campaign_id=campaign_id,
@@ -853,6 +927,7 @@ async def create_sequence(
         fallback_subject=data.fallback_subject,
         fallback_body=data.fallback_body,
     )
+    await _apply_sequence_studio_fields(db, seq, data, campaign.owner_id, is_create=True)
     db.add(seq)
     await db.flush()
     log.info("create_sequence: campaign=%s position=%s type=%s id=%s", campaign_id, data.position, seq.sequence_type, seq.id)
@@ -896,6 +971,7 @@ async def update_sequence(
     seq = result.scalar_one_or_none()
     if not seq:
         raise HTTPException(404, "Sequence not found")
+    camp_owner_id = await db.scalar(select(Campaign.owner_id).where(Campaign.id == campaign_id))
     if data.subject is not None:
         seq.subject = data.subject
     if data.body is not None:
@@ -904,6 +980,7 @@ async def update_sequence(
         seq.is_html = data.is_html
     if 'preview_text' in data.model_fields_set:
         seq.preview_text = data.preview_text
+    await _apply_sequence_studio_fields(db, seq, data, camp_owner_id, is_create=False)
     if data.sequence_type is not None:
         old_type = seq.sequence_type
         seq.sequence_type = data.sequence_type
@@ -1876,11 +1953,19 @@ async def write_custom_email(
 class PreviewRequest(BaseModel):
     sequence_id: int
     lead_id: int | None = None
-    variant_id: int | None = None  # If set, preview this A/B variant's content
-    # Optional unsaved-content overrides (used when previewing before saving)
+    variant_id: int | None = None
+    inbox_id: int | None = None
     subject_override: str | None = None
     body_override: str | None = None
     is_html_override: bool | None = None
+    preview_text_override: str | None = None
+    template_id: int | None = None
+    template_snapshot_json: dict | None = None
+    signature_id: int | None = None
+    signature_mode: str | None = None
+    signature_snapshot_json: dict | None = None
+    sample_overrides: dict | None = None
+    use_sample: bool = False
 
 
 @router.post("/{campaign_id}/preview")
@@ -1889,11 +1974,7 @@ async def preview_email(
     data: PreviewRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Render a sequence email for preview (with optional lead variable substitution).
-
-    Pass variant_id to preview a specific A/B variant's content instead of the
-    default sequence content.
-    """
+    """Render a sequence email for preview (with optional lead variable substitution)."""
     seq_result = await db.execute(
         select(Sequence).where(
             Sequence.id == data.sequence_id,
@@ -1909,11 +1990,10 @@ async def preview_email(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
 
-    # Resolve variant content when a variant_id is supplied.
-    # If unsaved overrides are provided, use them instead of the DB values.
     preview_body = data.body_override if data.body_override is not None else (seq.body or "")
     preview_subject = data.subject_override if data.subject_override is not None else (seq.subject or "")
     preview_is_html = data.is_html_override if data.is_html_override is not None else bool(seq.is_html)
+    preview_preheader = data.preview_text_override if data.preview_text_override is not None else (seq.preview_text or "")
     variant_label: str | None = None
     if data.variant_id is not None:
         from app.models import SequenceVariant
@@ -1927,31 +2007,77 @@ async def preview_email(
         if not variant:
             raise HTTPException(404, "Variant not found")
         preview_body = variant.body or ""
-        preview_subject = variant.subject or seq.subject or ""  # fallback to sequence subject
+        preview_subject = variant.subject or seq.subject or ""
         preview_is_html = bool(variant.is_html) if variant.is_html is not None else bool(seq.is_html)
+        preview_preheader = variant.preview_text or preview_preheader
         variant_label = variant.label or "Variant"
 
-    from app.sender import render_body, get_lead_data, RenderContext
+    from app.sender import RenderContext
+    from app.studio_engine import (
+        assemble_complete_email,
+        build_studio_lead_data,
+        render_signature_html,
+        resolve_sequence_studio_payload,
+    )
 
-    # Build substitution data – fall back to placeholder strings when no lead given.
-    lead_data: dict = {"name": "{{name}}", "email": "{{email}}"}
+    inbox: Inbox | None = None
+    if data.inbox_id is not None:
+        inbox = await db.get(Inbox, data.inbox_id)
+    if inbox is None:
+        inbox = (
+            await db.execute(
+                select(Inbox)
+                .join(CampaignInbox, Inbox.id == CampaignInbox.inbox_id)
+                .where(CampaignInbox.campaign_id == campaign_id)
+                .order_by(CampaignInbox.position, CampaignInbox.inbox_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    lead: Lead | None = None
     if data.lead_id:
-        lead_result = await db.execute(select(Lead).where(Lead.id == data.lead_id))
-        lead = lead_result.scalar_one_or_none()
-        if lead:
-            lead_data = get_lead_data(lead)
+        lead = (await db.execute(select(Lead).where(Lead.id == data.lead_id))).scalar_one_or_none()
 
-    render_ctx = RenderContext()  # same {{random: ...}} pick across subject + body
-    rendered_body = render_body(preview_body, lead_data, context=render_ctx)
-    rendered_subject = render_body(preview_subject, lead_data, context=render_ctx)
+    preserve_ph = lead is None and not data.use_sample
+    lead_data = build_studio_lead_data(
+        lead,
+        sender_name=(inbox.display_name if inbox else "") or "",
+        sender_email=(inbox.email if inbox else "") or "",
+        sample_overrides=data.sample_overrides,
+        use_sample=data.use_sample and lead is None,
+        preserve_placeholders=preserve_ph,
+    )
 
-    # Normalise HTML exactly as the send path does so the preview is identical
-    # to the delivered email.
-    if preview_is_html:
-        rendered_body = normalize_email_html(rendered_body)
+    design_json, sig_data = await resolve_sequence_studio_payload(
+        db,
+        owner_id=campaign.owner_id,
+        inbox_id=inbox.id if inbox else None,
+        seq=seq,
+        override_template_snapshot=data.template_snapshot_json,
+        override_template_id=data.template_id,
+        override_signature_mode=data.signature_mode,
+        override_signature_id=data.signature_id,
+        override_signature_snapshot=data.signature_snapshot_json,
+    )
+    if design_json is not None and data.is_html_override is None and seq.is_html is None:
+        preview_is_html = True
 
-    # For HTML sequences inject tracking with a placeholder log id so that
-    # tracking URLs look realistic (they won't resolve until a real send).
+    render_ctx = RenderContext()
+    assembled = assemble_complete_email(
+        subject=preview_subject,
+        body=preview_body,
+        is_html=preview_is_html,
+        preview_text=preview_preheader,
+        design_json=design_json,
+        signature_data=sig_data,
+        lead_data=lead_data,
+        context=render_ctx,
+        strict_missing=not preserve_ph,
+        preserve_placeholders=preserve_ph,
+    )
+    rendered_subject = assembled["subject"]
+    rendered_body = assembled["html_body"] if preview_is_html else assembled["text_body"]
+
     tracking_urls_note = None
     if preview_is_html and (campaign.track_clicks or campaign.track_opens):
         try:
@@ -1968,12 +2094,21 @@ async def preview_email(
                 )
                 tracking_urls_note = "Tracking URLs use placeholder log id=0 (preview only)"
         except Exception:
-            pass  # non-fatal; show untracked version
+            pass
 
+    sig_only_html, _ = render_signature_html(
+        sig_data,
+        lead_data=lead_data,
+        strict_missing=not preserve_ph,
+        preserve_placeholders=preserve_ph,
+    )
     return {
         "subject": rendered_subject,
         "body": rendered_body,
+        "text_body": assembled["text_body"],
         "is_html": preview_is_html,
+        "has_signature": assembled["has_signature"],
+        "signature_html": sig_only_html,
         "sequence_position": seq.position,
         "variant_label": variant_label,
         "tracking_note": tracking_urls_note,
@@ -1984,12 +2119,19 @@ class TestEmailRequest(BaseModel):
     sequence_id: int
     lead_id: int | None = None
     to_email: str
-    variant_id: int | None = None  # If set, send this A/B variant's content
-    # Optional unsaved-content overrides so a test email sent from the preview
-    # modal matches exactly what the preview showed.
+    variant_id: int | None = None
+    inbox_id: int | None = None
     subject_override: str | None = None
     body_override: str | None = None
     is_html_override: bool | None = None
+    preview_text_override: str | None = None
+    template_id: int | None = None
+    template_snapshot_json: dict | None = None
+    signature_id: int | None = None
+    signature_mode: str | None = None
+    signature_snapshot_json: dict | None = None
+    sample_overrides: dict | None = None
+    use_sample: bool = False
 
 
 @router.post("/{campaign_id}/send-test")
@@ -1998,7 +2140,7 @@ async def send_test_email(
     data: TestEmailRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Send a rendered test email to the specified address using the campaign's first inbox."""
+    """Send a rendered test email to the specified address using the campaign's inbox."""
     import asyncio
 
     seq_result = await db.execute(
@@ -2016,25 +2158,27 @@ async def send_test_email(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
 
-    # Get the first inbox for this campaign
-    inbox_res = await db.execute(
-        select(Inbox)
-        .join(CampaignInbox, Inbox.id == CampaignInbox.inbox_id)
-        .where(CampaignInbox.campaign_id == campaign_id)
-        .order_by(CampaignInbox.position, CampaignInbox.inbox_id)
-        .limit(1)
-    )
-    inbox = inbox_res.scalar_one_or_none()
+    inbox = None
+    if data.inbox_id is not None:
+        cand_inb = await db.get(Inbox, data.inbox_id)
+        if cand_inb and (campaign.owner_id is None or cand_inb.owner_id == campaign.owner_id):
+            inbox = cand_inb
+    if inbox is None:
+        inbox_res = await db.execute(
+            select(Inbox)
+            .join(CampaignInbox, Inbox.id == CampaignInbox.inbox_id)
+            .where(CampaignInbox.campaign_id == campaign_id)
+            .order_by(CampaignInbox.position, CampaignInbox.inbox_id)
+            .limit(1)
+        )
+        inbox = inbox_res.scalar_one_or_none()
     if not inbox:
         raise HTTPException(400, "No inboxes configured for this campaign")
 
-    # Resolve the content to send.  Unsaved overrides (passed when the preview
-    # modal is open on an unsaved edit) are applied first; an explicit variant
-    # selection still wins — mirroring the preview endpoint so the test email
-    # is identical to what was previewed.
     send_body = data.body_override if data.body_override is not None else (seq.body or "")
     send_subject = data.subject_override if data.subject_override is not None else (seq.subject or "(no subject)")
     send_is_html = data.is_html_override if data.is_html_override is not None else bool(seq.is_html)
+    send_preheader = data.preview_text_override if data.preview_text_override is not None else (seq.preview_text or "")
     if data.variant_id is not None:
         from app.models import SequenceVariant
         var_result = await db.execute(
@@ -2048,24 +2192,61 @@ async def send_test_email(
             send_body = variant.body or ""
             send_subject = variant.subject or seq.subject or "(no subject)"
             send_is_html = bool(variant.is_html) if variant.is_html is not None else bool(seq.is_html)
+            send_preheader = variant.preview_text or send_preheader
 
-    from app.sender import render_body, get_lead_data, RenderContext
+    from app.sender import RenderContext
+    from app.studio_engine import (
+        assemble_complete_email,
+        build_studio_lead_data,
+        resolve_sequence_studio_payload,
+    )
 
-    lead_data: dict = {"name": "Test User", "email": data.to_email}
+    lead: Lead | None = None
     if data.lead_id:
-        lead_result = await db.execute(select(Lead).where(Lead.id == data.lead_id))
-        lead = lead_result.scalar_one_or_none()
-        if lead:
-            lead_data = get_lead_data(lead)
+        lead = (await db.execute(select(Lead).where(Lead.id == data.lead_id))).scalar_one_or_none()
 
-    render_ctx = RenderContext()  # same {{random: ...}} pick across subject + body
-    rendered_body = render_body(send_body, lead_data, context=render_ctx)
-    rendered_subject = render_body(send_subject, lead_data, context=render_ctx)
+    lead_data = build_studio_lead_data(
+        lead,
+        sender_name=inbox.display_name or "",
+        sender_email=inbox.email or "",
+        sample_overrides=data.sample_overrides,
+        use_sample=bool(data.use_sample) and lead is None,
+        preserve_placeholders=False,
+    )
+    if lead is None and not data.use_sample and not data.sample_overrides:
+        lead_data.setdefault("name", "Test User")
+        lead_data.setdefault("first_name", "Test")
+        lead_data["email"] = data.to_email
 
-    # Normalise HTML exactly as the real send path does so the test email is
-    # identical to the delivered email and to the preview.
-    if send_is_html:
-        rendered_body = normalize_email_html(rendered_body)
+    design_json, sig_data = await resolve_sequence_studio_payload(
+        db,
+        owner_id=campaign.owner_id,
+        inbox_id=inbox.id,
+        seq=seq,
+        override_template_snapshot=data.template_snapshot_json,
+        override_template_id=data.template_id,
+        override_signature_mode=data.signature_mode,
+        override_signature_id=data.signature_id,
+        override_signature_snapshot=data.signature_snapshot_json,
+    )
+    if design_json is not None and data.is_html_override is None and seq.is_html is None:
+        send_is_html = True
+
+    render_ctx = RenderContext()
+    assembled = assemble_complete_email(
+        subject=send_subject,
+        body=send_body,
+        is_html=send_is_html,
+        preview_text=send_preheader,
+        design_json=design_json,
+        signature_data=sig_data,
+        lead_data=lead_data,
+        context=render_ctx,
+        strict_missing=True,
+        preserve_placeholders=False,
+    )
+    rendered_subject = assembled["subject"]
+    rendered_body = assembled["html_body"] if send_is_html else assembled["text_body"]
 
     # Load provider credentials keyed by inbox_id — the queue/send-job paths do
     # the same. GmailAccount/Office365Account have no ``email`` column, so the
@@ -2136,6 +2317,43 @@ async def send_test_email(
         campaign_id, data.sequence_id, data.to_email, inbox.email,
     )
     return {"ok": True, "message_id": result.message_id}
+
+
+@router.post("/{campaign_id}/check-variables")
+async def check_campaign_variables(
+    campaign_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Inspect sequence templates/signatures against enrolled leads to warn about
+    missing personalization fields before campaign launch.
+    """
+    from app.studio_engine import detect_missing_variables
+
+    campaign = ensure_owner(
+        (await db.execute(select(Campaign).where(Campaign.id == campaign_id))).scalar_one_or_none(),
+        user,
+        "Campaign not found",
+    )
+    seqs = (
+        await db.execute(
+            select(Sequence).where(Sequence.campaign_id == campaign.id).order_by(Sequence.position)
+        )
+    ).scalars().all()
+    lead_rows = (
+        await db.execute(
+            select(Lead)
+            .join(CampaignLead, CampaignLead.lead_id == Lead.id)
+            .where(CampaignLead.campaign_id == campaign.id, Lead.status == "active")
+            .limit(500)
+        )
+    ).scalars().all()
+    return detect_missing_variables(
+        seqs,
+        lead_rows,
+        sender_name=user.full_name or user.username or "",
+        sender_email=user.email or "",
+    )
 
 
 def _queue_row(slot: QueueSlot, lead: Lead, inbox: Inbox, tz: str | None) -> dict:

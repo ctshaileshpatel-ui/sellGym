@@ -302,6 +302,88 @@ async def _update_enrollment_after_send(session: AsyncSession, cl: CampaignLead,
         cl.enrollment_status = "completed"
 
 
+async def _render_campaign_step_content(
+    session: AsyncSession,
+    *,
+    campaign: Campaign,
+    inbox: Inbox,
+    sequence: Sequence,
+    lead: Lead,
+    raw_subject: str,
+    raw_body: str,
+    is_html: bool,
+    preview_text: str | None,
+    unsub_url: str,
+    render_ctx: RenderContext,
+) -> tuple[str, str, str, str]:
+    """Centralized Email Design Studio rendering for live sends & follow-ups.
+
+    Returns ``(subject, logged_body, send_body, from_name, lead_data)``.
+    Legacy campaigns with ``signature_mode == 'none'`` and no template snapshot
+    continue preserving backward compatibility while benefiting from derived
+    aliases and strict missing-placeholder protection.
+    """
+    from app.studio_engine import (
+        assemble_complete_email,
+        build_studio_lead_data,
+        resolve_sequence_studio_payload,
+    )
+
+    lead_data = build_studio_lead_data(
+        lead,
+        sender_name=inbox.display_name or "",
+        sender_email=inbox.email or "",
+        unsubscribe_link=unsub_url,
+        use_sample=False,
+        preserve_placeholders=False,
+    )
+    design_json, sig_data = await resolve_sequence_studio_payload(
+        session,
+        owner_id=campaign.owner_id,
+        inbox_id=inbox.id,
+        seq=sequence,
+    )
+    from_name = render_body(inbox.display_name or "", lead_data, context=render_ctx)
+
+    if design_json is not None or sig_data is not None:
+        assembled = assemble_complete_email(
+            subject=raw_subject,
+            body=raw_body,
+            is_html=is_html,
+            preview_text=preview_text or "",
+            design_json=design_json,
+            signature_data=sig_data,
+            lead_data=lead_data,
+            context=render_ctx,
+            strict_missing=True,
+            preserve_placeholders=False,
+        )
+        subj = assembled["subject"]
+        html_or_txt = assembled["html_body"] if is_html else assembled["text_body"]
+        # logged_body is kept without preheader when tracking/logging, or full HTML cleanly
+        return subj, html_or_txt, html_or_txt, from_name, lead_data
+
+    # Fast path for standard legacy sequences: apply render_body + missing-var safeguard
+    from app.studio_engine import render_studio_text
+
+    subj = render_studio_text(raw_subject, lead_data, context=render_ctx, strict_missing=True)
+    rendered_body = render_studio_text(raw_body, lead_data, context=render_ctx, strict_missing=True, is_html=is_html)
+    if is_html:
+        rendered_body = normalize_email_html(rendered_body)
+    logged_body = rendered_body
+    send_body = rendered_body
+    if is_html and preview_text:
+        rendered_preview = render_studio_text(preview_text, lead_data, context=render_ctx, strict_missing=True)
+        if rendered_preview:
+            preheader = (
+                '<div style="display:none !important; visibility:hidden; '
+                'font-size:1px; overflow:hidden; max-height:0; mso-hide:all;">'
+                f"{rendered_preview}</div>"
+            )
+            send_body = preheader + rendered_body
+    return subj, logged_body, send_body, from_name, lead_data
+
+
 async def _emit_campaign_lifecycle_notifications(
     session: AsyncSession,
     campaign: Campaign,
@@ -962,28 +1044,21 @@ async def run_send_job():
 
                 unsub_url = f"{inbox_tracking_base}/u/{unsub_row.token}"
 
-                # Build lead data dict with built-in unsubscribe_link variable
-                lead_data = get_lead_data(lead)
-                lead_data["unsubscribe_link"] = unsub_url
-
-                body = render_body(seq_body, lead_data, context=render_ctx)
-                if is_html:
-                    # Inline the editor's block spacing so every mail client
-                    # renders the message exactly as previewed.
-                    body = normalize_email_html(body)
-                logged_body = body  # exact rendered body persisted on EmailLog
-                # Inject hidden preheader so email clients show the custom preview text.
-                if is_html and seq_preview_text:
-                    rendered_preview = render_body(seq_preview_text, lead_data, context=render_ctx)
-                    preheader = (
-                        '<div style="display:none !important; visibility:hidden; '
-                        'font-size:1px; overflow:hidden; max-height:0; mso-hide:all;">'
-                        f'{rendered_preview}</div>'
-                    )
-                    body = preheader + body
+                # Build lead data + render subject, body, template & signature cleanly
+                subject, logged_body, body, from_name, lead_data = await _render_campaign_step_content(
+                    session,
+                    campaign=campaign,
+                    inbox=inbox,
+                    sequence=sequence,
+                    lead=lead,
+                    raw_subject=subject,
+                    raw_body=seq_body,
+                    is_html=is_html,
+                    preview_text=seq_preview_text,
+                    unsub_url=unsub_url,
+                    render_ctx=render_ctx,
+                )
                 from_addr = inbox.email
-                # Render lead variables in the sender name too (e.g. "Jane at Acme")
-                from_name = render_body(inbox.display_name or "", lead_data, context=render_ctx)
 
                 # ── phase 1: pre-create EmailLog to get an ID for tracking ──
                 email_log_entry = EmailLog(
@@ -2016,27 +2091,20 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             await session.flush()
 
         unsub_url = f"{inbox_tracking_base}/u/{unsub_row.token}"
-        lead_data = get_lead_data(lead)
-        lead_data["unsubscribe_link"] = unsub_url
-
-        body = render_body(seq_body, lead_data, context=render_ctx)
-        if is_html:
-            # Inline the editor's block spacing so every mail client renders
-            # the message exactly as previewed.
-            body = normalize_email_html(body)
-        logged_body = body  # exact rendered body persisted on EmailLog
-        if is_html and seq_preview_text:
-            rendered_preview = render_body(seq_preview_text, lead_data, context=render_ctx)
-            preheader = (
-                '<div style="display:none !important; visibility:hidden; '
-                'font-size:1px; overflow:hidden; max-height:0; mso-hide:all;">'
-                f"{rendered_preview}</div>"
-            )
-            body = preheader + body
-
+        subject, logged_body, body, from_name, lead_data = await _render_campaign_step_content(
+            session,
+            campaign=campaign,
+            inbox=inbox,
+            sequence=sequence,
+            lead=lead,
+            raw_subject=subject,
+            raw_body=seq_body,
+            is_html=is_html,
+            preview_text=seq_preview_text,
+            unsub_url=unsub_url,
+            render_ctx=render_ctx,
+        )
         from_addr = inbox.email
-        # Render lead variables in the sender name too (e.g. "Jane at Acme")
-        from_name = render_body(inbox.display_name or "", lead_data, context=render_ctx)
 
         # ── Pre-create EmailLog to get an ID for tracking ─────────────────
         email_log_entry = EmailLog(

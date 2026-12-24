@@ -157,6 +157,7 @@ def _log_gmail_call(
 
 
 _RANDOM_PREFIX_RE = re.compile(r"^\s*random\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
+_FIELD_FALLBACK_RE = re.compile(r"^\s*(\w+)\s*\|\s*(.+?)\s*$", re.DOTALL)
 _FIELD_NAME_RE = re.compile(r"^\s*(\w+)\s*$")
 _MAX_RENDER_DEPTH = 10
 
@@ -260,6 +261,16 @@ def _resolve_token(
             return chosen
         return _render_text(chosen, lead_data, context, depth + 1)
 
+    field_fb_match = _FIELD_FALLBACK_RE.match(raw)
+    if field_fb_match:
+        key = field_fb_match.group(1)
+        fallback_raw = field_fb_match.group(2)
+        if key in lead_data and str(lead_data[key] or "").strip():
+            return str(lead_data[key])
+        if depth >= _MAX_RENDER_DEPTH:
+            return fallback_raw
+        return _render_text(fallback_raw, lead_data, context, depth + 1)
+
     field_match = _FIELD_NAME_RE.match(raw)
     if field_match:
         key = field_match.group(1)
@@ -330,9 +341,31 @@ def render_body(
 
 def get_lead_data(lead) -> Dict[str, Any]:
     """Build dict for template substitution from a Lead model."""
-    data = {"name": lead.name or "", "email": lead.email or ""}
+    full_name = (getattr(lead, "name", None) or "").strip()
+    data: Dict[str, Any] = {"name": getattr(lead, "name", None) or "", "email": getattr(lead, "email", None) or ""}
     if getattr(lead, "custom_data", None) and isinstance(lead.custom_data, dict):
         data.update(lead.custom_data)
+
+    # Derive standard SellGym personalization aliases without overwriting explicit values
+    parts = full_name.split(None, 1)
+    first_derived = parts[0] if parts else ""
+    last_derived = parts[1] if len(parts) > 1 else ""
+    if "first_name" not in data and first_derived:
+        data["first_name"] = first_derived
+    if "last_name" not in data and last_derived:
+        data["last_name"] = last_derived
+    if not data.get("name") and data.get("first_name"):
+        data["name"] = " ".join(
+            p for p in (str(data.get("first_name", "")).strip(), str(data.get("last_name", "")).strip()) if p
+        )
+    if "company_name" not in data and data.get("company"):
+        data["company_name"] = str(data["company"])
+    if "company" not in data and data.get("company_name"):
+        data["company"] = str(data["company_name"])
+    if "job_title" not in data and data.get("title"):
+        data["job_title"] = str(data["title"])
+    if "title" not in data and data.get("job_title"):
+        data["title"] = str(data["job_title"])
     return data
 
 

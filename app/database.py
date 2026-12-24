@@ -730,6 +730,90 @@ async def _run_migrations(conn) -> None:
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_email_click_clicked_at ON email_click (clicked_at)",
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_campaign_lead_camp_status ON campaign_lead (campaign_id, enrollment_status)",
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_background_job_status_run_at ON background_job (status, run_at)",
+        # 2026-12-24: Email Design Studio (Templates, Favorites, Signatures, Assets, Sequence associations)
+        """
+        CREATE TABLE IF NOT EXISTS email_template (
+            id SERIAL PRIMARY KEY,
+            public_id VARCHAR(36) NOT NULL UNIQUE,
+            owner_id INTEGER NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            slug VARCHAR(80) NULL,
+            name VARCHAR(160) NOT NULL,
+            category VARCHAR(64) NOT NULL DEFAULT 'professional',
+            description TEXT NOT NULL DEFAULT '',
+            is_system BOOLEAN NOT NULL DEFAULT FALSE,
+            thumbnail_key VARCHAR(80) NOT NULL DEFAULT '',
+            subject_default VARCHAR(512) NOT NULL DEFAULT '',
+            preview_text VARCHAR(512) NOT NULL DEFAULT '',
+            design_json JSONB NOT NULL DEFAULT '{}',
+            html_template TEXT NOT NULL DEFAULT '',
+            text_template TEXT NOT NULL DEFAULT '',
+            has_animation BOOLEAN NOT NULL DEFAULT FALSE,
+            animation_gif_url VARCHAR(512) NULL,
+            is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
+            last_used_at TIMESTAMP WITHOUT TIME ZONE NULL,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_email_template_owner_cat ON email_template (owner_id, category)",
+        "CREATE INDEX IF NOT EXISTS ix_email_template_system_slug ON email_template (is_system, slug)",
+        """
+        CREATE TABLE IF NOT EXISTS email_template_favorite (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            template_id INTEGER NOT NULL REFERENCES email_template(id) ON DELETE CASCADE,
+            is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
+            last_used_at TIMESTAMP WITHOUT TIME ZONE NULL,
+            updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            UNIQUE (user_id, template_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_email_template_fav_user ON email_template_favorite (user_id)",
+        """
+        CREATE TABLE IF NOT EXISTS email_signature (
+            id SERIAL PRIMARY KEY,
+            public_id VARCHAR(36) NOT NULL UNIQUE,
+            owner_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            name VARCHAR(160) NOT NULL,
+            layout_key VARCHAR(64) NOT NULL DEFAULT 'classic_corporate',
+            is_default BOOLEAN NOT NULL DEFAULT FALSE,
+            fields_json JSONB NOT NULL DEFAULT '{}',
+            socials_json JSONB NOT NULL DEFAULT '{}',
+            style_json JSONB NOT NULL DEFAULT '{}',
+            rendered_html_cache TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_email_signature_owner_default ON email_signature (owner_id, is_default)",
+        """
+        CREATE TABLE IF NOT EXISTS inbox_signature_assignment (
+            id SERIAL PRIMARY KEY,
+            owner_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            inbox_id INTEGER NOT NULL UNIQUE REFERENCES inbox(id) ON DELETE CASCADE,
+            signature_id INTEGER NOT NULL REFERENCES email_signature(id) ON DELETE CASCADE,
+            updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS studio_asset (
+            id SERIAL PRIMARY KEY,
+            public_id VARCHAR(36) NOT NULL UNIQUE,
+            owner_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            filename VARCHAR(255) NOT NULL DEFAULT 'image.png',
+            content_type VARCHAR(64) NOT NULL DEFAULT 'image/png',
+            byte_size INTEGER NOT NULL DEFAULT 0,
+            data BYTEA NOT NULL,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_studio_asset_owner ON studio_asset (owner_id)",
+        "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS template_id INTEGER NULL REFERENCES email_template(id) ON DELETE SET NULL",
+        "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS signature_id INTEGER NULL REFERENCES email_signature(id) ON DELETE SET NULL",
+        "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS signature_mode VARCHAR(24) NOT NULL DEFAULT 'none'",
+        "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS template_snapshot_json JSONB NULL",
+        "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS signature_snapshot_json JSONB NULL",
+        "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS studio_settings_json JSONB NULL",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)
