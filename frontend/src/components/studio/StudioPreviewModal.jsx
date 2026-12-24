@@ -53,6 +53,19 @@ ${origin ? `<base href="${origin}/" />` : ''}
   img { max-width: 100%; height: auto; }
   table { max-width: 100%; }
   a { word-break: break-word; }
+  @media only screen and (max-width: 600px) {
+    .sg-col {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      padding-left: 0 !important;
+      padding-right: 0 !important;
+      margin-bottom: 14px !important;
+    }
+    .sg-mobile-pad {
+      padding: 20px 16px !important;
+    }
+  }
 </style>
 </head>
 <body>${bodyInner}</body>

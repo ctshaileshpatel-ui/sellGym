@@ -339,8 +339,19 @@ def main() -> int:
             },
         )
 
-        # Copy animated GIFs cleanly
-        for gif_name in ("animated-motion-hero.gif", "animated-event-banner.gif"):
+        # Clear stale template & animated captures cleanly before fresh run
+        for folder in (TEMPLATES_DIR, ANIMATED_DIR):
+            if folder.exists():
+                for old_f in folder.iterdir():
+                    if old_f.is_file():
+                        old_f.unlink()
+        ANIMATED_DIR.mkdir(parents=True, exist_ok=True)
+        for gif_name in (
+            "visual-split-editorial.gif",
+            "visual-image-banner.gif",
+            "visual-color-blocks.gif",
+            "visual-creative-illustration.gif",
+        ):
             src = ROOT / "app" / "static_studio" / "media" / gif_name
             if src.exists():
                 dst = ANIMATED_DIR / gif_name
@@ -377,8 +388,8 @@ def main() -> int:
             w, h, b = _save_webp(page.screenshot(full_page=False), STUDIO_UI_DIR / "templates-gallery.webp")
             captured_files.append({"path": "studio-ui/templates-gallery.webp", "w": w, "h": h, "bytes": b})
 
-            # Studio UI 2: Creative & Illustrated filter
-            page.click("button:has-text('Creative & Illustrated')")
+            # Studio UI 2: Visual & Creative filter
+            page.click("button:has-text('Visual & Creative')")
             page.wait_for_timeout(450)
             w, h, b = _save_webp(page.screenshot(full_page=False), STUDIO_UI_DIR / "templates-category-creative.webp")
             captured_files.append({"path": "studio-ui/templates-category-creative.webp", "w": w, "h": h, "bytes": b})
@@ -421,9 +432,14 @@ def main() -> int:
                 w, h, b = _save_webp(render_page.screenshot(full_page=True), TEMPLATES_DIR / f"{slug}-email.webp", max_width=780)
                 captured_files.append({"path": f"templates/{slug}-email.webp", "w": w, "h": h, "bytes": b})
 
-                # View 2: Standalone Mobile 390x844 Render
+                # View 2: Standalone Mobile 390x844 Render (+ assert zero horizontal overflow)
                 mobile_page.set_content(doc_html, wait_until="networkidle")
                 mobile_page.wait_for_timeout(300)
+                overflow = mobile_page.evaluate(
+                    "() => document.documentElement.scrollWidth - window.innerWidth"
+                )
+                if overflow > 4:
+                    console_errors.append(f"Mobile horizontal overflow ({overflow}px) on template {slug}")
                 w, h, b = _save_webp(mobile_page.screenshot(full_page=False), TEMPLATES_DIR / f"{slug}-mobile.webp", max_width=440)
                 captured_files.append({"path": f"templates/{slug}-mobile.webp", "w": w, "h": h, "bytes": b})
 
@@ -439,7 +455,7 @@ def main() -> int:
                 # View 4: Inside SellGym Email Customizer Editor (1440x1000)
                 edit_btns = page.locator("button:has-text('Customize')")
                 edit_btns.nth(idx).click()
-                page.wait_for_selector("text=Visual Layout Controls", timeout=8000)
+                page.wait_for_selector("text=Design Structure", timeout=8000)
                 page.wait_for_timeout(350)
                 if idx == 3:
                     # Capture studio-ui screenshot highlighting Variable Picker & Editor
@@ -451,7 +467,9 @@ def main() -> int:
                 page.wait_for_timeout(200)
 
             # Switch to Signature Studio Tab
-            page.click("button:has-text('Signature Studio')")
+            page.evaluate("document.querySelector('main > div')?.scrollTo(0, 0); window.scrollTo(0, 0)")
+            page.wait_for_timeout(200)
+            page.click("button:has-text('Signatures (')")
             page.wait_for_selector("text=Your Branded Signatures", timeout=8000)
             page.wait_for_timeout(600)
 

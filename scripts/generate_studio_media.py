@@ -1,4 +1,5 @@
-"""Generate lightweight, crisp visual assets (PNG + animated GIFs + @2x social icons)
+"""Generate lightweight, crisp, completely TEXT-FREE art-directed studio artwork
+(PNG + animated GIFs with complete Frame-1 static fallbacks + @2x social icons)
 for SellGym's Email Design Studio.
 
 Run once to regenerate ``app/static_studio/media`` assets committed cleanly to git
@@ -13,16 +14,20 @@ from PIL import Image, ImageDraw, ImageFont
 OUT_DIR = Path(__file__).resolve().parent.parent / "app" / "static_studio" / "media"
 SOCIAL_DIR = OUT_DIR / "social"
 
-NAVY = (6, 32, 86)
-NAVY_DEEP = (4, 20, 56)
-SAPPHIRE = (11, 47, 112)
-LIME = (132, 245, 0)
-EMERALD = (16, 185, 129)
-SKY = (14, 165, 233)
-CORAL = (249, 115, 22)
-SLATE_LIGHT = (241, 245, 249)
-SLATE_MID = (100, 116, 139)
-WHITE = (255, 255, 255)
+# Universal curated editorial palettes (zero brand lock-in)
+STONE_LIGHT = (246, 243, 238)
+STONE_MID = (229, 222, 212)
+SAGE_DARK = (31, 58, 52)
+SAGE_MID = (74, 114, 102)
+SAGE_SOFT = (182, 204, 195)
+TERRACOTTA = (204, 107, 73)
+AMBER_GOLD = (232, 179, 92)
+INK_CHARCOAL = (24, 28, 36)
+SLATE_BLUE = (48, 72, 112)
+COBALT = (38, 89, 214)
+COBALT_SOFT = (165, 196, 248)
+CREAM = (252, 250, 246)
+ROSE_CLAY = (218, 152, 134)
 
 
 def _font(size: int, bold: bool = False) -> ImageFont.ImageFont:
@@ -49,262 +54,262 @@ def _lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) ->
     )
 
 
-def _gradient_bg(w: int, h: int, c1: tuple[int, int, int], c2: tuple[int, int, int], horizontal: bool = True) -> Image.Image:
+def _gradient_bg(w: int, h: int, c1: tuple[int, int, int], c2: tuple[int, int, int], angle: float = 0.28) -> Image.Image:
     img = Image.new("RGB", (w, h))
     px = img.load()
+    wx = max(0.0, min(1.0, 1.0 - angle))
+    wy = 1.0 - wx
     for y in range(h):
+        yn = y / max(1, h - 1)
         for x in range(w):
-            t = (x / max(1, w - 1)) * 0.72 + (y / max(1, h - 1)) * 0.28 if horizontal else y / max(1, h - 1)
-            px[x, y] = _lerp_color(c1, c2, t)
+            xn = x / max(1, w - 1)
+            px[x, y] = _lerp_color(c1, c2, xn * wx + yn * wy)
     return img
 
 
-def build_hero_saas_product_card() -> None:
-    w, h = 1120, 460
-    img = _gradient_bg(w, h, NAVY_DEEP, SAPPHIRE)
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    # Subtle dot matrix accent
-    for gx in range(40, w, 44):
-        for gy in range(36, h, 44):
-            draw.ellipse((gx - 2, gy - 2, gx + 2, gy + 2), fill=(255, 255, 255, 20))
-
-    # Glowing orb accents
-    draw.ellipse((780, -100, 1220, 340), fill=(132, 245, 0, 28))
-    draw.ellipse((-80, 220, 280, 560), fill=(14, 165, 233, 35))
-
-    # Floating UI mockup window
-    draw.rounded_rectangle((70, 54, 1050, 408), radius=24, fill=(255, 255, 255, 252))
-    draw.rounded_rectangle((70, 54, 1050, 114), radius=24, fill=(248, 250, 252, 255))
-    draw.rectangle((70, 90, 1050, 114), fill=(248, 250, 252, 255))
-    draw.line((70, 114, 1050, 114), fill=(226, 232, 240, 255), width=2)
-
-    # Traffic lights + url pill
-    for idx, col in enumerate(((244, 63, 94), (251, 191, 36), (16, 185, 129))):
-        cx = 104 + idx * 20
-        draw.ellipse((cx - 6, 78, cx + 6, 90), fill=col)
-    draw.rounded_rectangle((190, 72, 540, 98), radius=12, fill=(226, 232, 240, 180))
-    draw.text((208, 77), "app.sellgym.in  /  pipeline-velocity", fill=SLATE_MID, font=_font(14, True))
-
-    # Left column KPIs inside mockup
-    draw.text((110, 140), "ACTIVE SEQUENCE HEALTH", fill=SLATE_MID, font=_font(14, True))
-    draw.text((110, 166), "54.8% Open  ·  7.2% Reply", fill=NAVY, font=_font(28, True))
-
-    # Stat pills
-    cards = [
-        ("Primary Inbox", "98.4%", EMERALD),
-        ("Auto-Stopped", "142 leads", SKY),
-        ("Meetings Booked", "29 this wk", NAVY),
+def _save_truecolor_gif(
+    rgb_frames: list[Image.Image],
+    png_path: Path,
+    gif_path: Path,
+    *,
+    duration: int = 135,
+    colors: int = 128,
+) -> None:
+    """Save crisp Frame-0 PNG fallback and palette-locked GIF with exact true colors across all frames."""
+    rgb_frames[0].save(png_path, optimize=True)
+    w, h = rgb_frames[0].size
+    strip = Image.new("RGB", (w, h * len(rgb_frames)))
+    for idx, frame in enumerate(rgb_frames):
+        strip.paste(frame, (0, idx * h))
+    master_pal = strip.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    pal_frames = [
+        frame.quantize(palette=master_pal, dither=Image.Dither.NONE)
+        for frame in rgb_frames
     ]
-    for i, (lbl, val, acc) in enumerate(cards):
-        x0 = 110 + i * 205
-        draw.rounded_rectangle((x0, 224, x0 + 188, 306), radius=14, fill=(248, 250, 252, 255), outline=(226, 232, 240, 255), width=2)
-        draw.rounded_rectangle((x0 + 16, 242, x0 + 24, 288), radius=4, fill=acc)
-        draw.text((x0 + 36, 242), lbl, fill=SLATE_MID, font=_font(13, False))
-        draw.text((x0 + 36, 264), val, fill=NAVY, font=_font(20, True))
-
-    # Mini spark bars bottom left
-    draw.rounded_rectangle((110, 326, 710, 382), radius=12, fill=(241, 245, 249, 255))
-    draw.text((128, 344), "Human-paced send window active  ·  Jitter 45s-180s", fill=NAVY, font=_font(15, True))
-    draw.rounded_rectangle((592, 338, 694, 370), radius=10, fill=LIME)
-    draw.text((612, 345), "ON TRACK", fill=NAVY, font=_font(13, True))
-
-    # Right mini velocity chart
-    draw.rounded_rectangle((742, 140, 1012, 382), radius=16, fill=(6, 32, 86, 255))
-    draw.text((764, 162), "Weekly Conversions", fill=(203, 213, 225, 255), font=_font(14, True))
-    draw.text((764, 186), "+38% MoM", fill=LIME, font=_font(26, True))
-    heights = [38, 56, 48, 72, 92, 114, 128]
-    for idx, bh in enumerate(heights):
-        bx = 766 + idx * 32
-        col = LIME if idx >= 5 else (56, 189, 248, 220)
-        draw.rounded_rectangle((bx, 356 - bh, bx + 20, 356), radius=6, fill=col)
-
-    img.resize((560, 230), Image.Resampling.LANCZOS).save(OUT_DIR / "hero-saas-product-card.png", optimize=True)
-
-
-def build_creative_illustration() -> None:
-    w, h = 1120, 480
-    img = _gradient_bg(w, h, (255, 247, 237), (239, 246, 255))
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    # Sculptural overlapping geometric shapes
-    draw.ellipse((680, -40, 1160, 440), fill=(254, 215, 170, 140))
-    draw.ellipse((740, 90, 1080, 430), fill=(191, 219, 254, 180))
-    draw.rounded_rectangle((620, 76, 1020, 396), radius=32, fill=(6, 32, 86, 255))
-
-    # Crisp envelope + flight arc artwork inside right illustration panel
-    pts = []
-    for step in range(36):
-        t = step / 35.0
-        px = 655 + t * 305
-        py = 310 - math.sin(t * math.pi) * 145 - t * 65
-        pts.append((px, py))
-    for idx in range(0, len(pts) - 1, 2):
-        draw.line([pts[idx], pts[idx + 1]], fill=LIME, width=5)
-
-    # Stylized isometric card / envelope
-    draw.rounded_rectangle((700, 176, 940, 332), radius=18, fill=(255, 255, 255, 255))
-    draw.polygon([(706, 182), (820, 266), (934, 182)], outline=NAVY, width=6)
-    draw.line((706, 324, 782, 246), fill=(148, 163, 184, 255), width=4)
-    draw.line((934, 324, 858, 246), fill=(148, 163, 184, 255), width=4)
-    draw.ellipse((894, 144, 954, 204), fill=LIME, outline=NAVY, width=5)
-    draw.line((912, 174, 922, 185), fill=NAVY, width=5)
-    draw.line((922, 185, 938, 164), fill=NAVY, width=5)
-
-    # Left editorial badge & visual story anchor
-    draw.rounded_rectangle((64, 78, 262, 114), radius=18, fill=NAVY)
-    draw.text((84, 87), "CREATIVE DISPATCH", fill=LIME, font=_font(15, True))
-    draw.text((64, 136), "Craft Outreach", fill=NAVY, font=_font(54, True))
-    draw.text((64, 198), "People Remember.", fill=CORAL, font=_font(54, True))
-    draw.text((64, 276), "Human storytelling, custom graphics,\nand zero spammy bloat.", fill=SLATE_MID, font=_font(24, False))
-
-    # Mini pill strip
-    draw.rounded_rectangle((64, 366, 224, 404), radius=12, fill=(255, 255, 255, 240), outline=(226, 232, 240, 255), width=2)
-    draw.text((84, 376), "Curated Notes", fill=NAVY, font=_font(16, True))
-    draw.rounded_rectangle((240, 366, 424, 404), radius=12, fill=(255, 255, 255, 240), outline=(226, 232, 240, 255), width=2)
-    draw.text((260, 376), "High-Craft Layout", fill=NAVY, font=_font(16, True))
-
-    img.resize((560, 240), Image.Resampling.LANCZOS).save(OUT_DIR / "illustration-creative-studio.png", optimize=True)
-
-
-def build_gradient_abstract() -> None:
-    w, h = 1120, 440
-    img = _gradient_bg(w, h, (10, 25, 68), (22, 78, 152))
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    # Abstract luminous ribbons and spheres
-    draw.ellipse((-90, -110, 420, 390), fill=(14, 165, 233, 65))
-    draw.ellipse((680, -80, 1220, 460), fill=(16, 185, 129, 65))
-    draw.ellipse((820, 110, 1100, 390), fill=(132, 245, 0, 50))
-    for i in range(6):
-        y0 = 40 + i * 56
-        draw.arc((-60, y0, 1180, y0 + 280), start=185, end=355, fill=(255, 255, 255, 24 + i * 6), width=3)
-
-    # Glass badge + headline (readable first look)
-    draw.rounded_rectangle((68, 72, 294, 110), radius=18, fill=(255, 255, 255, 26), outline=(132, 245, 0, 160), width=2)
-    draw.text((90, 81), "NEXT-GEN WORKFLOWS", fill=LIME, font=_font(14, True))
-    draw.text((68, 134), "Designed to Stand Out\nin Every Primary Inbox.", fill=WHITE, font=_font(48, True))
-    draw.text((68, 262), "Architectural gradient composition with clean\nmobile-ready structure underneath.", fill=(203, 213, 225, 255), font=_font(22, False))
-
-    # Crisp glass stat chips
-    draw.rounded_rectangle((68, 342, 260, 390), radius=14, fill=(255, 255, 255, 24))
-    draw.text((88, 356), "Table-Safe CSS", fill=WHITE, font=_font(16, True))
-    draw.rounded_rectangle((276, 342, 488, 390), radius=14, fill=(255, 255, 255, 24))
-    draw.text((298, 356), "Dark-Mode Tuned", fill=WHITE, font=_font(16, True))
-
-    img.resize((560, 220), Image.Resampling.LANCZOS).save(OUT_DIR / "illustration-gradient-abstract.png", optimize=True)
-
-
-def build_infographic_chart() -> None:
-    w, h = 1120, 420
-    img = _gradient_bg(w, h, (248, 250, 252), (241, 245, 249))
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    draw.rounded_rectangle((24, 24, w - 24, h - 24), radius=26, fill=WHITE, outline=(226, 232, 240, 255), width=3)
-    draw.text((60, 54), "OUTREACH BENCHMARK COMPARISON", fill=SAPPHIRE, font=_font(15, True))
-    draw.text((60, 80), "Structured Sequences vs. One-Off Cold Blasts", fill=NAVY, font=_font(30, True))
-
-    # Horizontal infographic comparison bars
-    rows = [
-        ("5-Step Personalized + Jitter", 0.86, "54% Open  |  7.4% Reply", NAVY, LIME),
-        ("2-Step Basic Follow-Up", 0.54, "36% Open  |  3.1% Reply", (59, 130, 246), (147, 197, 253)),
-        ("Single Unpaced Blast", 0.24, "19% Open  |  0.9% Reply", (148, 163, 184), (203, 213, 225)),
-    ]
-    for i, (label, frac, metric, bar_col, tip_col) in enumerate(rows):
-        y = 148 + i * 82
-        draw.text((60, y), label, fill=NAVY, font=_font(18, True))
-        draw.text((760, y), metric, fill=SLATE_MID, font=_font(17, True))
-        track_x0, track_x1 = 60, 1052
-        draw.rounded_rectangle((track_x0, y + 32, track_x1, y + 58), radius=12, fill=(241, 245, 249, 255))
-        fill_w = int((track_x1 - track_x0) * frac)
-        draw.rounded_rectangle((track_x0, y + 32, track_x0 + fill_w, y + 58), radius=12, fill=bar_col)
-        draw.ellipse((track_x0 + fill_w - 22, y + 34, track_x0 + fill_w - 4, y + 56), fill=tip_col)
-
-    img.resize((560, 210), Image.Resampling.LANCZOS).save(OUT_DIR / "illustration-infographic-chart.png", optimize=True)
-
-
-def build_animated_motion_hero() -> None:
-    """12-frame smooth kinetic waveform + status pulse GIF.
-    Frame 0 contains complete hero heading and readable message.
-    """
-    w, h = 580, 220
-    frames: list[Image.Image] = []
-    n_frames = 12
-    for f in range(n_frames):
-        phase = (f / n_frames) * 2 * math.pi
-        img = _gradient_bg(w, h, NAVY_DEEP, (12, 52, 128))
-        draw = ImageDraw.Draw(img, "RGBA")
-
-        # Animated subtle glow ring + active live badge pulse
-        pulse_r = 6 + 3 * math.sin(phase)
-        draw.rounded_rectangle((28, 26, 178, 52), radius=13, fill=(255, 255, 255, 24))
-        draw.ellipse((42 - pulse_r / 2, 39 - pulse_r / 2, 42 + pulse_r / 2, 39 + pulse_r / 2), fill=LIME)
-        draw.text((54, 31), "LIVE PIPELINE SYNC", fill=LIME, font=_font(11, True))
-
-        draw.text((28, 66), "Momentum That Lands\nin the Primary Inbox.", fill=WHITE, font=_font(26, True))
-        draw.text((28, 136), "Timed follow-ups, instant reply stop,\nand verified brand delivery.", fill=(203, 213, 225, 255), font=_font(13, False))
-
-        # Kinetic equalizer / trajectory bars on right
-        for b in range(7):
-            bx = 356 + b * 28
-            bh = int(38 + 34 * (0.5 + 0.5 * math.sin(phase - b * 0.65)))
-            col = LIME if b % 2 == 0 else SKY
-            draw.rounded_rectangle((bx, 176 - bh, bx + 16, 176), radius=5, fill=col)
-
-        # Moving progress highlight bar at bottom
-        bar_x = int(28 + ((f / n_frames) * 180))
-        draw.rounded_rectangle((28, 192, 552, 198), radius=3, fill=(255, 255, 255, 28))
-        draw.rounded_rectangle((bar_x, 192, min(552, bar_x + 140), 198), radius=3, fill=LIME)
-
-        frames.append(img.convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
-
-    # Save crisp static Frame 0 fallback + optimized animated GIF
-    frames[0].convert("RGB").save(OUT_DIR / "animated-motion-hero.png", optimize=True)
-    frames[0].save(
-        OUT_DIR / "animated-motion-hero.gif",
+    pal_frames[0].save(
+        gif_path,
         save_all=True,
-        append_images=frames[1:],
-        duration=110,
+        append_images=pal_frames[1:],
+        duration=duration,
         loop=0,
-        optimize=True,
+        optimize=False,
     )
 
 
-def build_animated_event_banner() -> None:
-    """10-frame subtle spotlight shimmer GIF for Event & Announcement."""
-    w, h = 580, 210
+def build_split_visual() -> None:
+    """Template 03 (Split Visual): Clean architectural arch & botanical minimal art (PNG + subtle GIF)."""
+    w, h = 520, 620
     frames: list[Image.Image] = []
-    n_frames = 10
-    for f in range(n_frames):
-        t = f / n_frames
-        img = _gradient_bg(w, h, (15, 23, 42), (30, 58, 138))
+    for i in range(14):
+        t = i / 14.0
+        shift_y = int(round(math.sin(t * 2 * math.pi) * 8))
+        shift_x = int(round(math.cos(t * 2 * math.pi) * 6))
+
+        base = _gradient_bg(w, h, (239, 234, 226), (221, 212, 198), angle=0.55).convert("RGBA")
+        draw = ImageDraw.Draw(base, "RGBA")
+
+        # Soft background sun halo
+        draw.ellipse((240 + shift_x, 70 + shift_y, 470 + shift_x, 300 + shift_y), fill=(232, 179, 92, 190))
+
+        # Architectural deep sage doorway arch
+        draw.rounded_rectangle((78, 130, 382, 580), radius=152, fill=(31, 58, 52, 255))
+        draw.rectangle((78, 340, 382, 580), fill=(31, 58, 52, 255))
+
+        # Inner layered stone arch
+        draw.rounded_rectangle((128, 200, 332, 580), radius=102, fill=(74, 114, 102, 255))
+        draw.rectangle((128, 360, 332, 580), fill=(74, 114, 102, 255))
+
+        # Foreground warm terracotta pedestal & floating sculptural sphere
+        draw.rounded_rectangle((164, 388, 434, 548), radius=28, fill=(204, 107, 73, 255))
+        draw.ellipse((238 - shift_x, 265 + shift_y, 342 - shift_x, 369 + shift_y), fill=(252, 250, 246, 245))
+
+        # Minimalist curved horizon linework
+        draw.arc((36, 410, 484, 710), start=195, end=345, fill=(24, 28, 36, 95), width=3)
+        draw.ellipse((410, 485 - shift_y, 438, 513 - shift_y), fill=(31, 58, 52, 220))
+
+        frames.append(base.convert("RGB"))
+
+    _save_truecolor_gif(
+        frames,
+        OUT_DIR / "visual-split-editorial.png",
+        OUT_DIR / "visual-split-editorial.gif",
+        duration=140,
+        colors=128,
+    )
+
+
+def build_image_banner() -> None:
+    """Template 04 (Image Banner): Panoramic atmospheric studio horizon (PNG + subtle GIF, 0 text)."""
+    w, h = 640, 260
+    frames: list[Image.Image] = []
+    for i in range(16):
+        t = i / 16.0
+        orb_dx = int(round(math.sin(t * 2 * math.pi) * 10))
+        wave_dy = int(round(math.cos(t * 2 * math.pi) * 6))
+
+        base = _gradient_bg(w, h, (25, 42, 74), (67, 104, 146), angle=0.65).convert("RGBA")
+        draw = ImageDraw.Draw(base, "RGBA")
+
+        # Soft celestial orb
+        draw.ellipse((425 + orb_dx, 26, 545 + orb_dx, 146), fill=(248, 214, 152, 225))
+        draw.ellipse((405 + orb_dx, 6, 565 + orb_dx, 166), fill=(248, 214, 152, 42))
+
+        # Back undulating ridge
+        poly1 = [(-20, h)]
+        for x in range(-20, w + 40, 20):
+            y = 148 + int(22 * math.sin(x * 0.011 + 0.5)) + wave_dy
+            poly1.append((x, y))
+        poly1.append((w + 20, h))
+        draw.polygon(poly1, fill=(44, 77, 118, 255))
+
+        # Mid sage-teal ridge
+        poly2 = [(-20, h)]
+        for x in range(-20, w + 40, 20):
+            y = 178 + int(18 * math.cos(x * 0.014 + 1.1)) - wave_dy // 2
+            poly2.append((x, y))
+        poly2.append((w + 20, h))
+        draw.polygon(poly2, fill=(58, 121, 128, 255))
+
+        # Foreground warm sand dunes silhouette
+        poly3 = [(-20, h)]
+        for x in range(-20, w + 40, 20):
+            y = 212 + int(14 * math.sin(x * 0.016 + 2.2))
+            poly3.append((x, y))
+        poly3.append((w + 20, h))
+        draw.polygon(poly3, fill=(226, 189, 146, 255))
+
+        frames.append(base.convert("RGB"))
+
+    _save_truecolor_gif(
+        frames,
+        OUT_DIR / "visual-image-banner.png",
+        OUT_DIR / "visual-image-banner.gif",
+        duration=135,
+        colors=128,
+    )
+
+
+def build_editorial_accent() -> None:
+    """Template 05 (Editorial): Optional subtle architectural fine-line monochrome strip (0 text)."""
+    w, h = 600, 170
+    img = _gradient_bg(w, h, (248, 246, 241), (241, 237, 229), angle=0.2).convert("RGBA")
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    # Minimalist fine architectural study (zero copy)
+    draw.rectangle((24, 24, 576, 146), outline=(28, 28, 30, 50), width=1)
+    for x in range(44, 240, 26):
+        draw.line((x, 24, x, 146), fill=(28, 28, 30, 30), width=1)
+    draw.arc((250, 30, 410, 190), start=180, end=360, fill=(28, 28, 30, 190), width=2)
+    draw.arc((285, 58, 375, 148), start=180, end=360, fill=(176, 98, 66, 210), width=2)
+    draw.ellipse((448, 52, 514, 118), fill=(28, 28, 30, 220))
+    draw.ellipse((474, 72, 540, 138), outline=(176, 98, 66, 230), width=2)
+
+    img.convert("RGB").save(OUT_DIR / "visual-editorial-accent.png", optimize=True)
+
+
+def build_modular_and_columns() -> None:
+    """Template 06 (Modular Cards) & Template 07 (Dual Column): Balanced geometric thumbnails (0 text)."""
+    # Modular tile (560x260)
+    img = _gradient_bg(560, 260, (241, 245, 249), (226, 232, 240), angle=0.4).convert("RGBA")
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rounded_rectangle((34, 34, 234, 226), radius=24, fill=(38, 89, 214, 235))
+    d.ellipse((150, 48, 310, 208), fill=(16, 185, 129, 210))
+    d.rounded_rectangle((340, 56, 522, 204), radius=22, fill=(255, 255, 255, 245))
+    d.ellipse((386, 86, 476, 176), fill=(232, 179, 92, 230))
+    img.convert("RGB").save(OUT_DIR / "visual-module-card.png", optimize=True)
+
+    # Dual Column Left (480x300)
+    left = _gradient_bg(480, 300, (238, 242, 255), (224, 231, 255), angle=0.5).convert("RGBA")
+    dl = ImageDraw.Draw(left, "RGBA")
+    dl.ellipse((80, 42, 250, 212), fill=(55, 92, 219, 235))
+    dl.rounded_rectangle((196, 94, 404, 254), radius=26, fill=(255, 255, 255, 245))
+    dl.ellipse((254, 126, 346, 218), fill=(14, 165, 233, 220))
+    dl.line((68, 254, 412, 254), fill=(30, 41, 59, 60), width=3)
+    left.convert("RGB").save(OUT_DIR / "visual-column-left.png", optimize=True)
+
+    # Dual Column Right (480x300)
+    right = _gradient_bg(480, 300, (254, 243, 235), (253, 230, 216), angle=0.5).convert("RGBA")
+    dr = ImageDraw.Draw(right, "RGBA")
+    dr.rounded_rectangle((76, 48, 280, 248), radius=26, fill=(204, 107, 73, 235))
+    dr.ellipse((212, 66, 396, 250), fill=(31, 58, 52, 235))
+    dr.ellipse((256, 110, 352, 206), fill=(252, 250, 246, 245))
+    dr.line((68, 254, 412, 254), fill=(30, 41, 59, 60), width=3)
+    right.convert("RGB").save(OUT_DIR / "visual-column-right.png", optimize=True)
+
+
+def build_color_blocks_media() -> None:
+    """Template 08 (Color Blocks): Expressive Bauhaus geometric composition (GIF + static Frame-0 PNG, 0 text)."""
+    w, h = 600, 220
+    frames: list[Image.Image] = []
+    for i in range(14):
+        t = i / 14.0
+        bob = int(round(math.sin(t * 2 * math.pi) * 8))
+        slide = int(round(math.cos(t * 2 * math.pi) * 10))
+
+        img = Image.new("RGBA", (w, h), (249, 247, 242, 255))
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Subtle moving spotlight arc inside banner (starts past frame 0 left edge cleanly)
-        sx = int(120 + t * 480)
-        draw.polygon([(sx, 0), (sx + 76, 0), (sx + 16, h), (sx - 60, h)], fill=(132, 245, 0, 18))
+        # Asymmetric modular grid blocks
+        draw.rounded_rectangle((18, 18, 214, 202), radius=18, fill=(28, 78, 216, 255))
+        draw.rounded_rectangle((228, 18, 416, 104), radius=16, fill=(234, 179, 8, 255))
+        draw.rounded_rectangle((228, 118, 416, 202), radius=16, fill=(24, 28, 36, 255))
+        draw.rounded_rectangle((430, 18, 582, 202), radius=18, fill=(217, 95, 67, 255))
 
-        # Concentric crest on right
-        ring_alpha = int(45 + 35 * math.sin(t * 2 * math.pi))
-        draw.ellipse((410, 32, 538, 160), outline=(132, 245, 0, ring_alpha + 80), width=3)
-        draw.ellipse((430, 52, 518, 140), fill=(132, 245, 0, 36), outline=LIME, width=2)
-        draw.text((454, 79), "VIP", fill=LIME, font=_font(24, True))
+        # Geometric accents inside blocks (animated smoothly, Frame 0 centered)
+        draw.ellipse((56 + slide // 2, 54 + bob, 176 + slide // 2, 174 + bob), fill=(249, 247, 242, 245))
+        draw.ellipse((86 + slide // 2, 84 + bob, 146 + slide // 2, 144 + bob), fill=(217, 95, 67, 255))
 
-        draw.rounded_rectangle((28, 26, 192, 52), radius=13, fill=LIME)
-        draw.text((42, 31), "EXECUTIVE INVITATION", fill=NAVY, font=_font(11, True))
-        draw.text((28, 66), "Product Briefing &\nLive Q&A Session", fill=WHITE, font=_font(27, True))
-        draw.text((28, 144), "Save your seat for an interactive walkthrough\nwith our engineering & growth leadership.", fill=(203, 213, 225, 255), font=_font(13, False))
+        draw.ellipse((298 + slide, 36, 346 + slide, 84), fill=(24, 28, 36, 245))
+        draw.rounded_rectangle((260 - slide, 144, 384 - slide, 176), radius=16, fill=(249, 247, 242, 235))
 
-        frames.append(img.convert("P", palette=Image.Palette.ADAPTIVE, colors=64))
+        draw.pieslice((454, 48 - bob // 2, 558, 152 - bob // 2), start=270, end=90, fill=(254, 243, 199, 245))
+        draw.ellipse((492, 142 + bob // 2, 526, 176 + bob // 2), fill=(28, 78, 216, 255))
 
-    frames[0].convert("RGB").save(OUT_DIR / "animated-event-banner.png", optimize=True)
-    frames[0].save(
-        OUT_DIR / "animated-event-banner.gif",
-        save_all=True,
-        append_images=frames[1:],
+        frames.append(img.convert("RGB"))
+
+    _save_truecolor_gif(
+        frames,
+        OUT_DIR / "visual-color-blocks.png",
+        OUT_DIR / "visual-color-blocks.gif",
         duration=130,
-        loop=0,
-        optimize=True,
+        colors=64,
+    )
+
+
+def build_creative_illustration_media() -> None:
+    """Template 10 (Creative Illustration): Original layered studio abstract artwork (GIF + Frame-0 PNG, 0 text)."""
+    w, h = 620, 320
+    frames: list[Image.Image] = []
+    for i in range(16):
+        t = i / 16.0
+        dy = int(round(math.sin(t * 2 * math.pi) * 7))
+        dx = int(round(math.cos(t * 2 * math.pi) * 7))
+
+        img = _gradient_bg(w, h, (251, 246, 239), (242, 232, 219), angle=0.45).convert("RGBA")
+        draw = ImageDraw.Draw(img, "RGBA")
+
+        # Soft botanical/paper-cut studio shapes in balanced diagonal rhythm
+        draw.ellipse((48, 34, 272, 258), fill=(244, 196, 148, 210))
+        draw.rounded_rectangle((310, 42, 566, 274), radius=116, fill=(38, 86, 82, 235))
+
+        # Midground layered petal / wave forms
+        draw.ellipse((150 + dx, 68 - dy, 356 + dx, 274 - dy), fill=(217, 102, 74, 230))
+        draw.ellipse((238 - dx, 110 + dy, 386 - dx, 258 + dy), fill=(252, 249, 244, 245))
+
+        # Foreground celestial accents & fine balance arc
+        draw.ellipse((426 + dx // 2, 76 + dy, 514 + dx // 2, 164 + dy), fill=(238, 185, 86, 250))
+        draw.arc((84, 30, 540, 298), start=190, end=340, fill=(28, 38, 46, 150), width=3)
+        draw.ellipse((124, 188 - dy, 154, 218 - dy), fill=(38, 86, 82, 240))
+        draw.ellipse((492 - dx, 214, 526 - dx, 248), fill=(217, 102, 74, 235))
+
+        frames.append(img.convert("RGB"))
+
+    _save_truecolor_gif(
+        frames,
+        OUT_DIR / "visual-creative-illustration.png",
+        OUT_DIR / "visual-creative-illustration.gif",
+        duration=135,
+        colors=128,
     )
 
 
@@ -341,7 +346,6 @@ def build_social_icons() -> None:
             d.ellipse((17, 10, 31, 38), outline=color, width=2)
             d.line((10, 24, 38, 24), fill=color, width=2)
         else:
-            # custom link chain
             d.rounded_rectangle((10, 18, 26, 30), radius=6, outline=color, width=3)
             d.rounded_rectangle((22, 18, 38, 30), radius=6, outline=color, width=3)
         return img
@@ -362,14 +366,32 @@ def build_social_icons() -> None:
         _draw_glyph(n, (6, 32, 86, 255)).save(SOCIAL_DIR / f"{n}-dark.png", optimize=True)
 
 
+def cleanup_legacy_media() -> None:
+    """Remove legacy promotional artwork files that contained hardcoded marketing text."""
+    for legacy_name in (
+        "hero-saas-card.png",
+        "creative-illustration.png",
+        "gradient-abstract.png",
+        "infographic-chart.png",
+        "animated-motion-hero.png",
+        "animated-motion-hero.gif",
+        "animated-event-banner.png",
+        "animated-event-banner.gif",
+    ):
+        p = OUT_DIR / legacy_name
+        if p.exists():
+            p.unlink()
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    build_hero_saas_product_card()
-    build_creative_illustration()
-    build_gradient_abstract()
-    build_infographic_chart()
-    build_animated_motion_hero()
-    build_animated_event_banner()
+    cleanup_legacy_media()
+    build_split_visual()
+    build_image_banner()
+    build_editorial_accent()
+    build_modular_and_columns()
+    build_color_blocks_media()
+    build_creative_illustration_media()
     build_social_icons()
     for p in sorted(OUT_DIR.rglob("*")):
         if p.is_file():

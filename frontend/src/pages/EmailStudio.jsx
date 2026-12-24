@@ -317,25 +317,34 @@ export default function EmailStudio() {
       });
     } else {
       setTplForm({
-        name: 'My Custom Pitch Template',
-        category: 'sales_outreach',
-        description: 'Custom reusable outreach layout',
-        subject_default: 'Quick question for {{company_name}}, {{first_name}}',
-        preview_text: 'Tailored outreach idea for {{company_name}}.',
+        name: 'My Custom Template',
+        category: 'minimal_editorial',
+        description: 'Custom reusable layout',
+        subject_default: '[Subject line]',
+        preview_text: '[Preview text]',
         design_json: {
-          layout_key: 'executive_minimal',
-          primary_color: '#062056',
-          accent_color: '#84f500',
-          bg_color: '#f8fafc',
+          layout_key: 'pure_minimal',
+          primary_color: '#111827',
+          accent_color: '#6b7280',
+          bg_color: '#fafafa',
           card_bg: '#ffffff',
-          text_color: '#1e293b',
-          headline: 'Idea for {{company_name}}',
-          subheadline: 'Prepared for {{first_name}}',
-          cta_label: 'Explore Details ->',
-          cta_url: 'https://www.sellgym.in',
-          spacing: 'comfortable',
+          text_color: '#1f2937',
+          text_align: 'left',
+          show_logo: true,
+          logo_text: '[Logo]',
+          logo_position: 'left',
+          headline: '[Heading]',
+          show_subheadline: true,
+          subheadline: '[Subheading]',
+          show_divider: true,
+          divider_color: '#e5e7eb',
+          show_cta: true,
+          cta_label: '[Button label]',
+          cta_url: 'https://example.com',
+          footer_text: '[Footer note]',
+          spacing: 'airy',
         },
-        body_html: '<p>Hi {{first_name}},</p><p>Write your custom outreach message here...</p>',
+        body_html: '<p>[Write your text]</p><p>[Write your text]</p>',
       });
     }
   };
@@ -572,7 +581,7 @@ export default function EmailStudio() {
                 Craft Memorable Emails &amp; Branded Signatures
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                10 client-tested email templates (including animated motion banners &amp; visual infographics) and 10 modular signature designs engineered for Gmail, Outlook, and mobile.
+                10 universal, design-first email templates (minimal, editorial, modular, dual-column, visual &amp; motion) and 10 modular signature layouts engineered for Gmail, Outlook, and mobile.
               </p>
             </div>
 
@@ -620,9 +629,9 @@ export default function EmailStudio() {
                     ? meta.categories
                     : [
                         { key: 'all', label: 'All Designs' },
-                        { key: 'professional', label: 'Professional & Business' },
-                        { key: 'sales_outreach', label: 'Sales & Outreach' },
-                        { key: 'creative_illustrated', label: 'Creative & Illustrated' },
+                        { key: 'minimal_editorial', label: 'Minimal & Editorial' },
+                        { key: 'structured_modular', label: 'Brand & Modular' },
+                        { key: 'visual_creative', label: 'Visual & Creative' },
                       ]
                   ).map((c) => (
                     <button
@@ -720,9 +729,9 @@ export default function EmailStudio() {
                             Animated GIF
                           </span>
                         )}
-                        {!tpl.has_animation && tpl.category === 'creative_illustrated' && (
+                        {!tpl.has_animation && tpl.category === 'visual_creative' && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-amber-400 text-slate-900 shadow-xs">
-                            Illustrated
+                            Visual
                           </span>
                         )}
                       </div>
@@ -1420,9 +1429,21 @@ export default function EmailStudio() {
                     onChange={(e) => setTplForm((p) => ({ ...p, category: e.target.value }))}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
                   >
-                    <option value="professional">Professional &amp; Business</option>
-                    <option value="sales_outreach">Sales &amp; Outreach</option>
-                    <option value="creative_illustrated">Creative &amp; Illustrated</option>
+                    {(meta.categories || []).filter((c) => c.key !== 'all').length > 0 ? (
+                      meta.categories
+                        .filter((c) => c.key !== 'all')
+                        .map((c) => (
+                          <option key={c.key} value={c.key}>
+                            {c.label}
+                          </option>
+                        ))
+                    ) : (
+                      <>
+                        <option value="minimal_editorial">Minimal &amp; Editorial</option>
+                        <option value="structured_modular">Brand &amp; Modular</option>
+                        <option value="visual_creative">Visual &amp; Creative</option>
+                      </>
+                    )}
                   </select>
                 </div>
                 <div>

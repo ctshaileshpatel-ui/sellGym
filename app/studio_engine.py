@@ -691,42 +691,473 @@ def _cta_button_table(label: str, url: str, bg: str, fg: str = "#ffffff", radius
     )
 
 
+def _contrast_fg(hex_color: str, dark: str = "#111827", light: str = "#ffffff") -> str:
+    h = sanitize_hex_color(hex_color, "#111827").lstrip("#")
+    if len(h) != 6:
+        return light
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    return dark if lum > 0.62 else light
+
+
+def _logo_block_html(
+    d: dict[str, Any],
+    *,
+    base_url: str = "",
+    head_font: str = "Arial, Helvetica, sans-serif",
+    fg_color: str = "#111827",
+    border_color: str = "#cbd5e1",
+    pad_bottom: str = "18px",
+) -> str:
+    if not bool(d.get("show_logo", False)):
+        return ""
+    logo_url = _safe_url_for_render(d.get("logo_url"), default="", base_url=base_url)
+    logo_text = str(d.get("logo_text") or "").strip()
+    if not logo_url and not logo_text:
+        return ""
+    pos = str(d.get("logo_position") or "left").strip().lower()
+    if pos not in ("left", "center", "right"):
+        pos = "left"
+    inner = (
+        f'<img src="{_esc(logo_url)}" alt="{_esc(logo_text or "Logo")}" '
+        f'style="max-height:36px;width:auto;max-width:168px;display:inline-block;border:0;vertical-align:middle;" />'
+        if logo_url
+        else (
+            f'<span style="display:inline-block;font-family:{head_font};font-size:12px;font-weight:bold;'
+            f'letter-spacing:0.8px;color:{fg_color};border:1px solid {border_color};padding:5px 11px;border-radius:4px;">'
+            f'{_esc(logo_text)}</span>'
+        )
+    )
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        f'style="margin:0 0 {pad_bottom} 0;"><tr><td align="{pos}">{inner}</td></tr></table>'
+    )
+
+
 def render_template_html(
     design_json: dict[str, Any] | None,
     *,
     body_override_html: str | None = None,
     base_url: str = "",
 ) -> str:
-    """Compile a structured ``design_json`` (from any of the 10 Email Templates)
-    into compact, table-safe, inline-styled HTML with ``<!--SELLGYM_SIGNATURE_SLOT-->``.
+    """Compile a structured ``design_json`` into responsive, table-safe, inline-styled HTML
+    with ``<!--SELLGYM_SIGNATURE_SLOT-->``. Supports all 10 universal studio layouts plus legacy custom templates.
     """
     d = design_json or {}
-    layout = str(d.get("layout_key") or "executive_minimal").strip().lower()
-    primary = sanitize_hex_color(d.get("primary_color"), "#062056")
-    accent = sanitize_hex_color(d.get("accent_color"), "#84f500")
+    layout = str(d.get("layout_key") or "pure_minimal").strip().lower()
+    primary = sanitize_hex_color(d.get("primary_color"), "#111827")
+    accent = sanitize_hex_color(d.get("accent_color"), "#6b7280")
     bg_color = sanitize_hex_color(d.get("bg_color"), "#f8fafc")
     card_bg = sanitize_hex_color(d.get("card_bg"), "#ffffff")
     text_color = sanitize_hex_color(d.get("text_color"), "#1e293b")
-    head_font = (d.get("font_family") or "Arial, Helvetica, sans-serif").replace('"', "'")
-    body_font = (d.get("body_font") or "Arial, Helvetica, sans-serif").replace('"', "'")
-    pad_y = {"compact": "20px", "comfortable": "28px", "airy": "34px"}.get(str(d.get("spacing") or "comfortable"), "28px")
+    head_font = (d.get("font_family") or "-apple-system, 'Segoe UI', Roboto, Arial, sans-serif").replace('"', "'")
+    body_font = (d.get("body_font") or "-apple-system, 'Segoe UI', Roboto, Arial, sans-serif").replace('"', "'")
+    pad_y = {"compact": "20px", "comfortable": "28px", "airy": "38px"}.get(str(d.get("spacing") or "comfortable"), "28px")
+    text_align = str(d.get("text_align") or "left").strip().lower()
+    if text_align not in ("left", "center", "right"):
+        text_align = "left"
 
     kicker = _esc(d.get("kicker") or "")
     headline = _esc(d.get("headline") or "")
-    subheadline = _esc(d.get("subheadline") or "")
+    show_subheadline = bool(d.get("show_subheadline", True))
+    subheadline = _esc(d.get("subheadline") or "") if show_subheadline else ""
     footer_text = _esc(d.get("footer_text") or "")
     cta_label = str(d.get("cta_label") or "").strip()
-    cta_url = str(d.get("cta_url") or "https://www.sellgym.in").strip()
+    cta_url = str(d.get("cta_url") or "https://example.com").strip()
     show_cta = bool(d.get("show_cta", True)) and bool(cta_label)
-    hero_src = _safe_url_for_render(d.get("hero_image"), default="", base_url=base_url)
-    hero_alt = _esc(d.get("hero_alt") or d.get("headline") or "SellGym visual header")
+
+    show_hero = bool(d.get("show_hero_image", True))
+    raw_hero = (
+        (d.get("animated_gif_url") or d.get("hero_image"))
+        if bool(d.get("use_animated_gif", False)) and (d.get("animated_gif_url") or d.get("hero_image"))
+        else (d.get("hero_image") or d.get("static_fallback_image"))
+    )
+    if d.get("use_animated_gif") is False and d.get("static_fallback_image") and str(d.get("hero_image") or "").lower().endswith(".gif"):
+        raw_hero = d.get("static_fallback_image")
+    hero_src = _safe_url_for_render(raw_hero, default="", base_url=base_url) if show_hero else ""
+    hero_alt = _esc(d.get("hero_alt") or "[Image]")
 
     raw_inner_html = body_override_html if body_override_html is not None else (d.get("body_html") or "")
     inner_html = sanitize_studio_html(raw_inner_html)
-    # Ensure paragraphs look clean in every mail client without waiting for outer CSS
-    inner_styled = f'<div style="font-family:{body_font};font-size:15px;line-height:1.65;color:{text_color};">{inner_html}</div>'
+    inner_styled = f'<div style="font-family:{body_font};font-size:15px;line-height:1.7;color:{text_color};text-align:{text_align};">{inner_html}</div>'
 
-    if layout == "executive_minimal":
+    def _align_cta(btn_html: str) -> str:
+        if not btn_html:
+            return ""
+        return (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
+            f'<tr><td align="{text_align}">{btn_html}</td></tr></table>'
+        )
+
+    def _secondary_block() -> str:
+        if not bool(d.get("show_secondary_section", False)):
+            return ""
+        sec_h = _esc(d.get("secondary_heading") or "")
+        sec_body = sanitize_studio_html(d.get("secondary_body_html") or "")
+        if not sec_h and not sec_body:
+            return ""
+        return (
+            f'<div style="margin-top:22px;padding-top:18px;border-top:1px solid #e2e8f0;text-align:{text_align};">'
+            f'{f"<h2 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:16px;font-weight:bold;color:{primary};\">{sec_h}</h2>" if sec_h else ""}'
+            f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.65;color:{text_color};\">{sec_body}</div>" if sec_body else ""}'
+            f'</div>'
+        )
+
+    card = ""
+
+    # ------------------------------------------------------------------
+    # NEW 10 UNIVERSAL ART-DIRECTED TEMPLATES
+    # ------------------------------------------------------------------
+    if layout == "pure_minimal":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#e5e7eb", pad_bottom="24px")
+        show_div = bool(d.get("show_divider", True))
+        div_col = sanitize_hex_color(d.get("divider_color"), "#e5e7eb")
+        div_px = max(1, min(4, int(d.get("divider_thickness") or 1)))
+        divider = f'<div style="margin:24px 0 8px 0;border-top:{div_px}px solid {div_col};font-size:0;line-height:0;">&nbsp;</div>' if show_div else ""
+        btn = _cta_button_table(cta_label, cta_url, primary, _contrast_fg(primary), "3px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;background-color:{card_bg};">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 36px;text-align:{text_align};">'
+            f'{logo_html}'
+            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:28px;font-weight:700;line-height:1.25;letter-spacing:-0.3px;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 24px 0;font-family:{body_font};font-size:15px;line-height:1.5;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{divider}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:26px;font-family:{body_font};font-size:11px;line-height:1.5;color:#9ca3af;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "brand_header":
+        header_pad = {"compact": "18px 28px", "medium": "28px 28px", "tall": "44px 28px"}.get(str(d.get("header_height") or "medium"), "28px 28px")
+        hdr_fg = sanitize_hex_color(d.get("header_text_color"), _contrast_fg(primary))
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=hdr_fg, border_color=hdr_fg, pad_bottom="0")
+        hdr_pos = str(d.get("logo_position") or "left").strip().lower()
+        if hdr_pos not in ("left", "center", "right"):
+            hdr_pos = "left"
+        hdr_txt = _esc(d.get("header_text") or "") if bool(d.get("show_header_text", True)) else ""
+        hdr_txt_html = f'<div style="margin-top:8px;font-family:{body_font};font-size:12px;letter-spacing:0.6px;color:{hdr_fg};opacity:0.88;text-align:{hdr_pos};">{hdr_txt}</div>' if hdr_txt else ""
+        btn = _cta_button_table(cta_label, cta_url, accent, _contrast_fg(accent), "6px") if show_cta else ""
+        show_fdiv = bool(d.get("show_footer_divider", True))
+        fdiv_col = sanitize_hex_color(d.get("divider_color"), "#e2e8f0")
+        f_border = f"border-top:1px solid {fdiv_col};padding-top:14px;" if show_fdiv else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">'
+            f'<tr><td style="background-color:{primary};padding:{header_pad};text-align:{hdr_pos};">{logo_html}{hdr_txt_html}</td></tr>'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">'
+            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.25;color:{text_color};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:24px;{f_border}font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "split_visual":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#d6d3d1", pad_bottom="18px")
+        img_panel = (
+            f'<img src="{_esc(hero_src)}" alt="{hero_alt}" width="242" '
+            f'style="width:100%;max-width:242px;height:auto;border-radius:10px;display:block;border:0;" />'
+            if hero_src
+            else f'<div style="background-color:{bg_color};border:1px dashed #cbd5e1;border-radius:10px;padding:48px 16px;text-align:center;font-size:12px;color:#64748b;">[Image]</div>'
+        )
+        split_hero = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:8px;">'
+            f'<tr><td style="font-size:0;text-align:left;vertical-align:top;">'
+            f'<div class="sg-col" style="display:inline-block;width:100%;max-width:288px;vertical-align:top;padding-right:16px;box-sizing:border-box;font-size:15px;">'
+            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.22;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 14px 0;font-family:{body_font};font-size:14px;line-height:1.5;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}'
+            f'</div>'
+            f'<div class="sg-col" style="display:inline-block;width:100%;max-width:248px;vertical-align:top;box-sizing:border-box;font-size:14px;">'
+            f'{img_panel}'
+            f'</div>'
+            f'</td></tr></table>'
+        )
+        btn = _cta_button_table(cta_label, cta_url, primary, _contrast_fg(primary), "6px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;border-radius:12px;overflow:hidden;">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
+            f'{logo_html}{split_hero}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "image_banner":
+        banner_h = max(120, min(360, int(d.get("banner_height") or 220)))
+        banner_pos = str(d.get("banner_position") or "below_header").strip().lower()
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#cbd5e1", pad_bottom="0")
+        banner_row = (
+            f'<tr><td style="padding:0;line-height:0;background-color:{primary};">'
+            f'<img src="{_esc(hero_src)}" alt="{hero_alt}" width="600" '
+            f'style="width:100%;max-width:600px;height:auto;max-height:{banner_h}px;object-fit:cover;display:block;border:0;" />'
+            f'</td></tr>'
+            if hero_src else ""
+        )
+        hdr_row = f'<tr><td style="padding:18px 28px 14px 28px;">{logo_html}</td></tr>' if logo_html else ""
+        top_rows = (banner_row + hdr_row) if banner_pos == "top" else (hdr_row + banner_row)
+        btn = _cta_button_table(cta_label, cta_url, primary, _contrast_fg(primary), "6px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">'
+            f'{top_rows}'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">'
+            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "editorial":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#d6d3d1", pad_bottom="10px")
+        show_hl = bool(d.get("show_header_label", True))
+        hdr_label = _esc(d.get("header_label") or "") if show_hl else ""
+        div_col = sanitize_hex_color(d.get("divider_color"), "#292524")
+        div_px = max(1, min(4, int(d.get("divider_thickness") or 1)))
+        top_rule = f'<div style="border-top:{div_px}px solid {div_col};margin:10px 0 22px 0;font-size:0;line-height:0;">&nbsp;</div>' if bool(d.get("show_divider", True)) else ""
+        bot_rule = f'<div style="border-top:{div_px}px solid #e7e5e4;margin:22px 0 14px 0;font-size:0;line-height:0;">&nbsp;</div>' if bool(d.get("show_divider", True)) else ""
+        show_quote = bool(d.get("show_quote", True))
+        quote_txt = _esc(d.get("quote_callout") or "")
+        quote_html = (
+            f'<div style="margin:22px 0;padding:12px 18px;border-left:2px solid {accent};'
+            f'font-family:{head_font};font-size:17px;font-style:italic;line-height:1.5;color:{primary};text-align:left;">'
+            f'{quote_txt}</div>'
+            if show_quote and quote_txt else ""
+        )
+        sec_img_url = _safe_url_for_render(d.get("secondary_image"), default="", base_url=base_url) if bool(d.get("show_secondary_image", True)) else ""
+        sec_img_alt = _esc(d.get("secondary_image_alt") or "[Image]")
+        sec_img_html = (
+            f'<div style="margin:18px 0 6px 0;"><img src="{_esc(sec_img_url)}" alt="{sec_img_alt}" width="536" '
+            f'style="width:100%;max-width:536px;height:auto;border-radius:4px;display:block;border:0;" /></div>'
+            if sec_img_url else ""
+        )
+        btn = _cta_button_table(cta_label, cta_url, primary, _contrast_fg(primary), "2px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 32px;text-align:{text_align};">'
+            f'{logo_html}'
+            f'{f"<div style=\"font-family:{body_font};font-size:11px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:{accent};\">{hdr_label}</div>" if hdr_label else ""}'
+            f'{top_rule}'
+            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:30px;font-weight:700;line-height:1.2;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 20px 0;font-family:{head_font};font-size:16px;font-style:italic;color:#57534e;\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{quote_html}{sec_img_html}{bot_rule}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:20px;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "modular_cards":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#cbd5e1", pad_bottom="14px")
+        mods = [m for m in (d.get("modules") or []) if isinstance(m, dict)]
+        mod_layout = str(d.get("modules_layout") or "stack").strip().lower()
+        mod_fragments: list[str] = []
+        for mod in mods:
+            m_bg = sanitize_hex_color(mod.get("bg_color"), "#f8fafc")
+            m_pad = max(10, min(36, int(mod.get("padding") or 20)))
+            m_head = _esc(mod.get("heading") or "")
+            m_body = sanitize_studio_html(mod.get("body_html") or "")
+            m_img = _safe_url_for_render(mod.get("image_url"), default="", base_url=base_url)
+            m_cta_label = str(mod.get("cta_label") or "").strip()
+            m_cta_url = str(mod.get("cta_url") or "https://example.com").strip()
+            m_cta = _cta_button_table(m_cta_label, m_cta_url, primary, _contrast_fg(primary), "6px") if m_cta_label else ""
+            m_img_html = (
+                f'<img src="{_esc(m_img)}" alt="{m_head or "[Image]"}" '
+                f'style="width:100%;max-width:500px;height:auto;border-radius:6px;display:block;border:0;margin-bottom:12px;" />'
+                if m_img else ""
+            )
+            box = (
+                f'<div style="background-color:{m_bg};border:1px solid #e2e8f0;border-radius:10px;padding:{m_pad}px;text-align:left;">'
+                f'{m_img_html}'
+                f'{f"<h3 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:16px;font-weight:700;color:{primary};\">{m_head}</h3>" if m_head else ""}'
+                f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.6;color:{text_color};\">{m_body}</div>" if m_body else ""}'
+                f'{m_cta}</div>'
+            )
+            if mod_layout == "grid":
+                mod_fragments.append(
+                    f'<div class="sg-col" style="display:inline-block;width:100%;max-width:262px;vertical-align:top;padding:0 6px 12px 6px;box-sizing:border-box;font-size:14px;">{box}</div>'
+                )
+            else:
+                mod_fragments.append(f'<div style="margin-bottom:12px;">{box}</div>')
+        if mod_layout == "grid" and mod_fragments:
+            mods_html = (
+                f'<div style="margin:18px -6px 6px -6px;font-size:0;text-align:left;">{"".join(mod_fragments)}</div>'
+            )
+        else:
+            mods_html = f'<div style="margin:18px 0 6px 0;">{"".join(mod_fragments)}</div>' if mod_fragments else ""
+        btn = _cta_button_table(cta_label, cta_url, primary, _contrast_fg(primary), "6px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
+            f'{logo_html}'
+            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 14px 0;font-family:{body_font};font-size:14px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{mods_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "dual_column":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#cbd5e1", pad_bottom="14px")
+
+        def _render_col(col_obj: dict[str, Any] | None) -> str:
+            c = col_obj if isinstance(col_obj, dict) else {}
+            c_bg = sanitize_hex_color(c.get("bg_color"), "#f8fafc")
+            c_align = str(c.get("text_align") or "left").strip().lower()
+            if c_align not in ("left", "center", "right"):
+                c_align = "left"
+            c_img = _safe_url_for_render(c.get("image_url"), default="", base_url=base_url) if bool(c.get("show_image", True)) else ""
+            c_head = _esc(c.get("heading") or "")
+            c_body = sanitize_studio_html(c.get("body_html") or "")
+            c_cta_lbl = str(c.get("cta_label") or "").strip()
+            c_cta_u = str(c.get("cta_url") or "https://example.com").strip()
+            c_cta = _cta_button_table(c_cta_lbl, c_cta_u, accent, _contrast_fg(accent), "6px") if bool(c.get("show_cta", True)) and c_cta_lbl else ""
+            c_cta_wrap = f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="{c_align}">{c_cta}</td></tr></table>' if c_cta else ""
+            img_tag = (
+                f'<img src="{_esc(c_img)}" alt="{c_head or "[Image]"}" '
+                f'style="width:100%;max-width:228px;height:auto;border-radius:8px;display:block;border:0;margin-bottom:12px;" />'
+                if c_img else ""
+            )
+            return (
+                f'<div class="sg-col" style="display:inline-block;width:100%;max-width:262px;vertical-align:top;padding:0 6px 12px 6px;box-sizing:border-box;font-size:14px;">'
+                f'<div style="background-color:{c_bg};border:1px solid #e2e8f0;border-radius:10px;padding:16px;text-align:{c_align};">'
+                f'{img_tag}'
+                f'{f"<h3 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:16px;font-weight:700;color:{primary};\">{c_head}</h3>" if c_head else ""}'
+                f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.55;color:{text_color};\">{c_body}</div>" if c_body else ""}'
+                f'{c_cta_wrap}</div></div>'
+            )
+
+        cols_html = (
+            f'<div style="margin:18px -6px 6px -6px;font-size:0;text-align:center;">'
+            f'{_render_col(d.get("left_col"))}{_render_col(d.get("right_col"))}'
+            f'</div>'
+        )
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
+            f'{logo_html}'
+            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 12px 0;font-family:{body_font};font-size:14px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{cols_html}{_secondary_block()}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "color_blocks":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#d6d3d1", pad_bottom="14px")
+        raw_blocks = [b for b in (d.get("blocks") or []) if isinstance(b, dict)]
+        while len(raw_blocks) < 4:
+            raw_blocks.append({"color": accent})
+        b_cols = [sanitize_hex_color(b.get("color"), "#1d4ed8") for b in raw_blocks[:4]]
+        arr = str(d.get("block_arrangement") or "asymmetric").strip().lower()
+        if arr == "stacked":
+            geo_header = (
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-radius:10px;overflow:hidden;">'
+                f'<tr><td height="22" style="background-color:{b_cols[0]};line-height:22px;font-size:0;">&nbsp;</td></tr>'
+                f'<tr><td height="14" style="background-color:{b_cols[1]};line-height:14px;font-size:0;">&nbsp;</td></tr>'
+                f'<tr><td height="18" style="background-color:{b_cols[2]};line-height:18px;font-size:0;">&nbsp;</td></tr>'
+                f'</table>'
+            )
+        elif arr == "framed_grid":
+            geo_header = (
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="6" border="0">'
+                f'<tr>'
+                f'<td width="25%" height="26" style="background-color:{b_cols[0]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'<td width="25%" height="26" style="background-color:{b_cols[1]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'<td width="25%" height="26" style="background-color:{b_cols[2]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'<td width="25%" height="26" style="background-color:{b_cols[3]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'</tr></table>'
+            )
+        else:
+            geo_header = (
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="6" border="0">'
+                f'<tr>'
+                f'<td width="58%" height="24" style="background-color:{b_cols[0]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'<td width="42%" height="24" style="background-color:{b_cols[1]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'</tr>'
+                f'<tr>'
+                f'<td width="40%" height="18" style="background-color:{b_cols[2]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'<td width="60%" height="18" style="background-color:{b_cols[3]};border-radius:6px;font-size:0;">&nbsp;</td>'
+                f'</tr></table>'
+            )
+        art_html = (
+            f'<div style="margin:12px 0 18px 0;"><img src="{_esc(hero_src)}" alt="{hero_alt}" width="544" '
+            f'style="width:100%;max-width:544px;height:auto;border-radius:10px;display:block;border:0;" /></div>'
+            if hero_src else ""
+        )
+        contrast_html = ""
+        if bool(d.get("show_contrast_block", True)):
+            c_bg = sanitize_hex_color(d.get("contrast_bg"), "#181c24")
+            c_fg = sanitize_hex_color(d.get("contrast_text_color"), _contrast_fg(c_bg))
+            c_head = _esc(d.get("contrast_heading") or "")
+            c_body = sanitize_studio_html(d.get("contrast_body_html") or "")
+            if c_head or c_body:
+                contrast_html = (
+                    f'<div style="margin:20px 0 8px 0;padding:20px 22px;background-color:{c_bg};border-radius:10px;color:{c_fg};text-align:{text_align};">'
+                    f'{f"<h2 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:17px;font-weight:700;color:{c_fg};\">{c_head}</h2>" if c_head else ""}'
+                    f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.6;color:{c_fg};\">{c_body}</div>" if c_body else ""}'
+                    f'</div>'
+                )
+        btn = _cta_button_table(cta_label, cta_url, b_cols[0], _contrast_fg(b_cols[0]), "6px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border-radius:12px;overflow:hidden;">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
+            f'{logo_html}{geo_header}{art_html}'
+            f'{f"<h1 style=\"margin:8px 0 8px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.22;color:{text_color};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 16px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{contrast_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:11px;color:#6b7280;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "framed_message":
+        bdr_col = sanitize_hex_color(d.get("border_color"), "#292524")
+        bdr_w = max(1, min(6, int(d.get("border_width") or 1)))
+        in_pad = max(20, min(60, int(d.get("inner_padding") or 40)))
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color=bdr_col, pad_bottom="20px")
+        show_div = bool(d.get("show_divider", True))
+        div_col = sanitize_hex_color(d.get("divider_color"), "#d6d3d1")
+        div_px = max(1, min(4, int(d.get("divider_thickness") or 1)))
+        divider = f'<div style="margin:22px auto 12px auto;border-top:{div_px}px solid {div_col};font-size:0;line-height:0;">&nbsp;</div>' if show_div else ""
+        btn = _cta_button_table(cta_label, cta_url, primary, _contrast_fg(primary), "2px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;background-color:{card_bg};border:{bdr_w}px solid {bdr_col};">'
+            f'<tr><td class="sg-mobile-pad" style="padding:{in_pad}px;text-align:{text_align};">'
+            f'{logo_html}'
+            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 20px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{divider}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:24px;font-family:{body_font};font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    elif layout == "creative_illustration":
+        logo_html = _logo_block_html(d, base_url=base_url, head_font=head_font, fg_color=primary, border_color="#d6d3d1", pad_bottom="14px")
+        hero_row = (
+            f'<tr><td style="padding:0;line-height:0;background-color:{bg_color};">'
+            f'<img src="{_esc(hero_src)}" alt="{hero_alt}" width="600" '
+            f'style="width:100%;max-width:600px;height:auto;display:block;border:0;" /></td></tr>'
+            if hero_src else ""
+        )
+        sec_img_url = _safe_url_for_render(d.get("secondary_image"), default="", base_url=base_url) if bool(d.get("show_secondary_image", False)) else ""
+        sec_img_alt = _esc(d.get("secondary_image_alt") or "[Image]")
+        sec_img_html = (
+            f'<div style="margin:18px 0 8px 0;"><img src="{_esc(sec_img_url)}" alt="{sec_img_alt}" width="536" '
+            f'style="width:100%;max-width:536px;height:auto;border-radius:8px;display:block;border:0;" /></div>'
+            if sec_img_url else ""
+        )
+        btn = _cta_button_table(cta_label, cta_url, accent, _contrast_fg(accent), "8px") if show_cta else ""
+        card = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;border-radius:14px;overflow:hidden;">'
+            f'{f"<tr><td style=\"padding:16px 28px 12px 28px;\">{logo_html}</td></tr>" if logo_html else ""}'
+            f'{hero_row}'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">'
+            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
+            f'{f"<p style=\"margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'{inner_styled}{sec_img_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
+            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'</td></tr></table>'
+        )
+
+    # ------------------------------------------------------------------
+    # LEGACY LAYOUT KEYS (Preserved for existing user custom templates/snapshots)
+    # ------------------------------------------------------------------
+    elif layout == "executive_minimal":
         cta = (
             f'<p style="margin:18px 0 6px 0;"><a href="{_esc(_safe_url_for_render(cta_url))}" target="_blank" rel="noopener noreferrer" '
             f'style="color:{primary};font-weight:bold;text-decoration:underline;font-family:{body_font};font-size:14px;">{_esc(cta_label)}</a></p>'
@@ -1213,13 +1644,20 @@ async def resolve_sequence_studio_payload(
 
 
 async def sync_system_templates(db: AsyncSession, *, base_url: str = "") -> int:
-    """Idempotently ensure the 10 system Email Templates exist and stay current."""
+    """Idempotently ensure the 10 system Email Templates exist and migrate stale legacy system slugs."""
     existing_rows = (
         await db.execute(select(EmailTemplate).where(EmailTemplate.is_system.is_(True)))
     ).scalars().all()
     by_slug = {t.slug: t for t in existing_rows if t.slug}
+    target_slugs = {spec["slug"] for spec in SYSTEM_EMAIL_TEMPLATES}
 
     changed = 0
+    # Cleanly remove stale built-in system slugs only (never touch is_system=False user templates)
+    for row in existing_rows:
+        if row.slug not in target_slugs:
+            await db.delete(row)
+            changed += 1
+
     for spec in SYSTEM_EMAIL_TEMPLATES:
         slug = spec["slug"]
         compiled_html = render_template_html(spec["design_json"], base_url=base_url)

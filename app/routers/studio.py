@@ -37,6 +37,7 @@ from app.studio_catalog import (
     SAMPLE_PREVIEW_LEAD,
     SOCIAL_PLATFORMS,
     SUPPORTED_PERSONALIZATION_VARIABLES,
+    SYSTEM_EMAIL_TEMPLATES,
     SYSTEM_SIGNATURE_LAYOUTS,
     TEMPLATE_CATEGORIES,
 )
@@ -83,25 +84,21 @@ def _request_base_url(request: Request | None = None) -> str:
 
 
 _SEED_LOCK = asyncio.Lock()
+_EXPECTED_SYSTEM_SLUGS: list[str] = [s["slug"] for s in SYSTEM_EMAIL_TEMPLATES]
+_SYSTEM_ORDER_MAP: dict[str, int] = {slug: idx for idx, slug in enumerate(_EXPECTED_SYSTEM_SLUGS)}
 
 
 async def _ensure_system_templates_seeded(db: AsyncSession, base_url: str = "") -> None:
-    cnt = int(
-        await db.scalar(
-            select(func.count(EmailTemplate.id)).where(EmailTemplate.is_system.is_(True))
-        )
-        or 0
+    existing_slugs = set(
+        (await db.execute(select(EmailTemplate.slug).where(EmailTemplate.is_system.is_(True)))).scalars().all()
     )
-    if cnt >= 10:
+    if existing_slugs == set(_EXPECTED_SYSTEM_SLUGS):
         return
     async with _SEED_LOCK:
-        cnt2 = int(
-            await db.scalar(
-                select(func.count(EmailTemplate.id)).where(EmailTemplate.is_system.is_(True))
-            )
-            or 0
+        existing_slugs_2 = set(
+            (await db.execute(select(EmailTemplate.slug).where(EmailTemplate.is_system.is_(True)))).scalars().all()
         )
-        if cnt2 < 10:
+        if existing_slugs_2 != set(_EXPECTED_SYSTEM_SLUGS):
             await sync_system_templates(db, base_url=base_url)
 
 
@@ -109,14 +106,36 @@ def _sanitize_design_json(design_json: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(design_json, dict):
         return {}
     cleaned = dict(design_json)
-    if isinstance(cleaned.get("body_html"), str):
-        cleaned["body_html"] = sanitize_studio_html(cleaned["body_html"])
-    if isinstance(cleaned.get("cta_url"), str) and cleaned["cta_url"].strip():
-        cleaned["cta_url"] = validate_safe_url(cleaned["cta_url"], allow_relative=True)
-    if isinstance(cleaned.get("hero_image"), str) and cleaned["hero_image"].strip():
-        cleaned["hero_image"] = validate_safe_url(cleaned["hero_image"], allow_relative=True)
-    if isinstance(cleaned.get("static_fallback_image"), str) and cleaned["static_fallback_image"].strip():
-        cleaned["static_fallback_image"] = validate_safe_url(cleaned["static_fallback_image"], allow_relative=True)
+    for html_key in ("body_html", "secondary_body_html", "contrast_body_html"):
+        if isinstance(cleaned.get(html_key), str):
+            cleaned[html_key] = sanitize_studio_html(cleaned[html_key])
+    for url_key in ("cta_url", "hero_image", "static_fallback_image", "animated_gif_url", "secondary_image", "logo_url"):
+        val = cleaned.get(url_key)
+        if isinstance(val, str) and val.strip():
+            cleaned[url_key] = validate_safe_url(val, allow_relative=True)
+    if isinstance(cleaned.get("modules"), list):
+        safe_mods: list[dict[str, Any]] = []
+        for mod in cleaned["modules"][:20]:
+            if not isinstance(mod, dict):
+                continue
+            m = dict(mod)
+            if isinstance(m.get("body_html"), str):
+                m["body_html"] = sanitize_studio_html(m["body_html"])
+            for u_k in ("image_url", "cta_url"):
+                if isinstance(m.get(u_k), str) and m[u_k].strip():
+                    m[u_k] = validate_safe_url(m[u_k], allow_relative=True)
+            safe_mods.append(m)
+        cleaned["modules"] = safe_mods
+    for col_key in ("left_col", "right_col"):
+        col = cleaned.get(col_key)
+        if isinstance(col, dict):
+            c = dict(col)
+            if isinstance(c.get("body_html"), str):
+                c["body_html"] = sanitize_studio_html(c["body_html"])
+            for u_k in ("image_url", "cta_url"):
+                if isinstance(c.get(u_k), str) and c[u_k].strip():
+                    c[u_k] = validate_safe_url(c[u_k], allow_relative=True)
+            cleaned[col_key] = c
     return cleaned
 
 
@@ -404,6 +423,12 @@ async def list_templates(
     if category and category != "all":
         stmt = stmt.where(EmailTemplate.category == category)
     rows = (await db.execute(stmt.order_by(EmailTemplate.is_system.desc(), EmailTemplate.id.asc()))).scalars().all()
+    rows.sort(
+        key=lambda t: (
+            0 if t.is_system else 1,
+            _SYSTEM_ORDER_MAP.get(t.slug or "", 999) if t.is_system else (t.id or 0),
+        )
+    )
 
     fav_rows = (
         await db.execute(select(EmailTemplateFavorite).where(EmailTemplateFavorite.user_id == user.id))

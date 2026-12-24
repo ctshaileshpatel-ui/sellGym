@@ -93,24 +93,46 @@ def test_10_system_templates_distinct_and_accessible(client):
     assert len(items) == 10
     assert len(SYSTEM_EMAIL_TEMPLATES) == 10
 
-    animated_or_illustrated = [t for t in items if t["has_animation"] or t["category"] == "creative_illustrated"]
-    assert len(animated_or_illustrated) >= 5
+    expected_slugs = [
+        "pure-minimal",
+        "brand-header",
+        "split-visual",
+        "image-banner",
+        "editorial",
+        "modular-cards",
+        "dual-column",
+        "color-blocks",
+        "framed-message",
+        "creative-illustration",
+    ]
+    assert [t["slug"] for t in items] == expected_slugs
 
+    animated_templates = [t for t in items if t["has_animation"]]
+    assert len(animated_templates) == 4
+    for t in animated_templates:
+        dj = t["design_json"]
+        assert dj.get("static_fallback_image")
+        assert dj.get("animated_gif_url")
+
+    # Ensure zero hardcoded sales/promotional/fake SaaS copy inside default system templates
+    forbidden_copy = ("northstar", "sellgym", "54.8%", "qualified calls", "issue no.", "executive briefing")
     rendered_set = set()
     for t in items:
+        combined_text = f"{t['subject_default']} {t['design_json']}".lower()
+        for bad in forbidden_copy:
+            assert bad not in combined_text, f"Unexpected hardcoded copy {bad!r} in {t['slug']}"
         html = render_template_html(t["design_json"], base_url="https://app.sellgym.in")
         assert "<script" not in html.lower()
         assert "<table" in html.lower()
-        # Images must carry descriptive alt text for images-off readability
         if "<img " in html.lower():
             assert 'alt="' in html.lower()
         rendered_set.add(html)
     assert len(rendered_set) == 10
 
-    # Category filter & search
-    res_sales = client.get("/api/studio/templates?category=sales_outreach", headers=hdr)
-    assert res_sales.status_code == 200
-    assert len(res_sales.json()["items"]) == 2
+    # Category filters match 3 + 3 + 4 = 10
+    assert len(client.get("/api/studio/templates?category=minimal_editorial", headers=hdr).json()["items"]) == 3
+    assert len(client.get("/api/studio/templates?category=structured_modular", headers=hdr).json()["items"]) == 3
+    assert len(client.get("/api/studio/templates?category=visual_creative", headers=hdr).json()["items"]) == 4
 
     # Favorite & Recent tracking
     tpl_id = items[0]["id"]
@@ -124,6 +146,35 @@ def test_10_system_templates_distinct_and_accessible(client):
 
     res_favs = client.get("/api/studio/templates?favorites_only=true", headers=hdr)
     assert [i["id"] for i in res_favs.json()["items"]] == [tpl_id]
+
+    # Verify nested module/column XSS & unsafe URL sanitization
+    bad_nested = client.post(
+        "/api/studio/templates",
+        json={
+            "name": "Bad Nested Module",
+            "category": "structured_modular",
+            "design_json": {
+                "layout_key": "modular_cards",
+                "modules": [{"heading": "M1", "cta_url": "javascript:alert(1)", "body_html": "<p>ok</p>"}],
+            },
+        },
+        headers=hdr,
+    )
+    assert bad_nested.status_code == 422
+
+    bad_col = client.post(
+        "/api/studio/templates",
+        json={
+            "name": "Bad Dual Col",
+            "category": "structured_modular",
+            "design_json": {
+                "layout_key": "dual_column",
+                "left_col": {"heading": "L1", "image_url": "javascript:alert(2)"},
+            },
+        },
+        headers=hdr,
+    )
+    assert bad_col.status_code == 422
 
 
 def test_10_signature_layouts_and_social_controls():
@@ -142,8 +193,8 @@ def test_10_signature_layouts_and_social_controls():
         "custom_text": "ISO-27001 ready workflow",
         "cta_label": "Book a 15-min Walkthrough",
         "cta_url": "https://www.sellgym.in/demo",
-        "photo_url": "/api/studio/public/media/hero-saas-product-card.png",
-        "logo_url": "/api/studio/public/media/illustration-gradient-abstract.png",
+        "photo_url": "/api/studio/public/media/visual-split-editorial.png",
+        "logo_url": "/api/studio/public/media/visual-editorial-accent.png",
     }
     socials = {
         p["key"]: {"enabled": True, "url": f"https://example.com/{p['key']}"}
@@ -317,7 +368,7 @@ def test_sanitizer_image_validation_and_tenant_isolation(client):
     # Create private custom template & signature under Tenant A
     tpl_a = client.post(
         "/api/studio/templates",
-        json={"name": "Tenant A Pitch", "category": "sales_outreach", "design_json": SYSTEM_EMAIL_TEMPLATES[0]["design_json"]},
+        json={"name": "Tenant A Pitch", "category": "minimal_editorial", "design_json": SYSTEM_EMAIL_TEMPLATES[0]["design_json"]},
         headers=hdr_a,
     )
     assert tpl_a.status_code == 201

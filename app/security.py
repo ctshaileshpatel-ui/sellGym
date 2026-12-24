@@ -394,7 +394,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "default-src 'self'; "
             "script-src 'self' https://unpkg.com https://static.cloudflareinsights.com https://checkout.razorpay.com; "
             "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; "
+            "img-src 'self' data: https:; "
             "connect-src 'self' https://cloudflareinsights.com https://api.razorpay.com https://lumberjack.razorpay.com; "
             "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
             "font-src 'self'; "
