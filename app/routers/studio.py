@@ -82,6 +82,9 @@ def _request_base_url(request: Request | None = None) -> str:
     return ""
 
 
+_SEED_LOCK = asyncio.Lock()
+
+
 async def _ensure_system_templates_seeded(db: AsyncSession, base_url: str = "") -> None:
     cnt = int(
         await db.scalar(
@@ -89,8 +92,17 @@ async def _ensure_system_templates_seeded(db: AsyncSession, base_url: str = "") 
         )
         or 0
     )
-    if cnt < 10:
-        await sync_system_templates(db, base_url=base_url)
+    if cnt >= 10:
+        return
+    async with _SEED_LOCK:
+        cnt2 = int(
+            await db.scalar(
+                select(func.count(EmailTemplate.id)).where(EmailTemplate.is_system.is_(True))
+            )
+            or 0
+        )
+        if cnt2 < 10:
+            await sync_system_templates(db, base_url=base_url)
 
 
 def _sanitize_design_json(design_json: dict[str, Any] | None) -> dict[str, Any]:

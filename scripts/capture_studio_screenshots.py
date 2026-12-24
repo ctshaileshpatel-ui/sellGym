@@ -458,12 +458,12 @@ def main() -> int:
             w, h, b = _save_webp(page.screenshot(full_page=False), STUDIO_UI_DIR / "signature-studio-gallery.webp")
             captured_files.append({"path": "studio-ui/signature-studio-gallery.webp", "w": w, "h": h, "bytes": b})
 
-            # Scroll down to capture Social Icons Configurator + Live Preview
-            page.evaluate("window.scrollTo(0, 720)")
+            # Scroll to capture Social Icons Configurator + Live Preview
+            page.evaluate("document.querySelector('main > div')?.scrollTo(0, 720); window.scrollTo(0, 720)")
             page.wait_for_timeout(450)
             w, h, b = _save_webp(page.screenshot(full_page=False), STUDIO_UI_DIR / "signature-social-builder.webp")
             captured_files.append({"path": "studio-ui/signature-social-builder.webp", "w": w, "h": h, "bytes": b})
-            page.evaluate("window.scrollTo(0, 0)")
+            page.evaluate("document.querySelector('main > div')?.scrollTo(0, 0); window.scrollTo(0, 0)")
             page.wait_for_timeout(300)
 
             # Capture all 10 Signature Designs (Preview + Editor)
@@ -484,11 +484,11 @@ def main() -> int:
                 edit_sig_btns = page.locator("button:has-text('Edit Design')")
                 edit_sig_btns.nth(idx).click()
                 page.wait_for_timeout(450)
-                page.evaluate("window.scrollTo(0, 380)")
+                page.evaluate("document.querySelector('main > div')?.scrollTo(0, 420); window.scrollTo(0, 420)")
                 page.wait_for_timeout(400)
                 w, h, b = _save_webp(page.screenshot(full_page=False), SIGNATURES_DIR / f"{lkey}-editor.webp")
                 captured_files.append({"path": f"signatures/{lkey}-editor.webp", "w": w, "h": h, "bytes": b})
-                page.evaluate("window.scrollTo(0, 0)")
+                page.evaluate("document.querySelector('main > div')?.scrollTo(0, 0); window.scrollTo(0, 0)")
                 page.wait_for_timeout(200)
 
             # 3. Campaign Composer Integration Screenshots

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   RiComputerLine,
   RiSmartphoneLine,
@@ -24,6 +25,7 @@ const DEFAULT_SAMPLE = {
 };
 
 function buildEmailSrcDoc(htmlContent, { darkMode = false, isHtml = true } = {}) {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const bg = darkMode ? '#0f172a' : '#f1f5f9';
   const fg = darkMode ? '#e2e8f0' : '#0f172a';
   const bodyInner = isHtml
@@ -33,7 +35,6 @@ function buildEmailSrcDoc(htmlContent, { darkMode = false, isHtml = true } = {})
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')}</pre>`;
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -60,6 +61,8 @@ ${origin ? `<base href="${origin}/" />` : ''}
 
 /**
  * Interactive Studio Preview + Live Personalization + Send Test Email Modal.
+ * Rendered via Portal onto document.body so parent CSS transforms/scroll containers
+ * never trap or misalign fixed viewport positioning.
  */
 export default function StudioPreviewModal({
   open,
@@ -97,6 +100,15 @@ export default function StudioPreviewModal({
   useEffect(() => {
     setViewMode(initialMode);
   }, [initialMode, open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (inboxes && inboxes.length > 0) {
@@ -257,20 +269,28 @@ export default function StudioPreviewModal({
     }
   };
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-[9995] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6"
+    >
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-[#06183D] text-white">
-          <div className="min-w-0">
-            <h3 className="text-base font-semibold truncate">{title}</h3>
-            <p className="text-xs text-slate-300 truncate">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3 bg-[#06183D] text-white">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm sm:text-base font-semibold truncate">{title}</h3>
+            <p className="text-[11px] sm:text-xs text-slate-300 truncate">
               Subject: <span className="text-white font-medium">{previewData?.subject || subject || '(No subject)'}</span>
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowSampleControls((v) => !v)}
@@ -281,7 +301,8 @@ export default function StudioPreviewModal({
               }`}
             >
               <RiUser3Line className="inline mr-1" size={14} />
-              Sample Lead
+              <span className="hidden xs:inline">Sample Lead</span>
+              <span className="xs:hidden">Lead</span>
             </button>
             <button
               type="button"
@@ -295,8 +316,8 @@ export default function StudioPreviewModal({
         </div>
 
         {/* Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 bg-slate-50 border-b border-slate-200">
-          <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200">
+          <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 overflow-x-auto max-w-full">
             {[
               { id: 'combined', label: 'Combined Email' },
               { id: 'template', label: 'Template Only' },
@@ -306,7 +327,7 @@ export default function StudioPreviewModal({
                 key={m.id}
                 type="button"
                 onClick={() => setViewMode(m.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition whitespace-nowrap ${
                   viewMode === m.id
                     ? 'bg-[#062056] text-white'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -317,12 +338,12 @@ export default function StudioPreviewModal({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
               <button
                 type="button"
                 onClick={() => setViewport('desktop')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 whitespace-nowrap ${
                   viewport === 'desktop' ? 'bg-[#062056] text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -331,7 +352,7 @@ export default function StudioPreviewModal({
               <button
                 type="button"
                 onClick={() => setViewport('mobile')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 whitespace-nowrap ${
                   viewport === 'mobile' ? 'bg-[#062056] text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -343,7 +364,7 @@ export default function StudioPreviewModal({
               type="button"
               onClick={() => setDarkAppearance((v) => !v)}
               title="Toggle light/dark mail background check"
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-1 whitespace-nowrap"
             >
               {darkAppearance ? <RiSunLine size={14} className="text-amber-500" /> : <RiMoonLine size={14} />}
               {darkAppearance ? 'Light View' : 'Dark View'}
@@ -353,7 +374,7 @@ export default function StudioPreviewModal({
 
         {/* Sample Lead Personalization Drawer */}
         {showSampleControls && (
-          <div className="px-5 py-3 bg-emerald-50/60 border-b border-emerald-200/80 grid grid-cols-2 sm:grid-cols-6 gap-2">
+          <div className="shrink-0 px-4 sm:px-5 py-3 bg-emerald-50/70 border-b border-emerald-200/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 max-h-40 overflow-y-auto">
             {[
               ['first_name', 'First Name'],
               ['last_name', 'Last Name'],
@@ -375,12 +396,16 @@ export default function StudioPreviewModal({
           </div>
         )}
 
-        {/* Email Iframe Canvas */}
-        <div className={`flex-1 overflow-auto p-4 sm:p-6 flex justify-center ${darkAppearance ? 'bg-slate-900' : 'bg-slate-100'}`}>
+        {/* Scrollable Email Iframe Canvas */}
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto p-3 sm:p-5 flex justify-center items-start ${
+            darkAppearance ? 'bg-slate-900' : 'bg-slate-100'
+          }`}
+        >
           <div
-            className={`transition-all duration-200 bg-white rounded-xl shadow-lg border overflow-hidden ${
+            className={`transition-all duration-200 bg-white rounded-xl shadow-lg border overflow-hidden shrink-0 ${
               viewport === 'mobile'
-                ? 'w-[390px] border-slate-300 ring-4 ring-slate-800/10'
+                ? 'w-full max-w-[390px] border-slate-300 ring-4 ring-slate-800/10'
                 : 'w-full max-w-[720px] border-slate-200'
             }`}
           >
@@ -393,23 +418,23 @@ export default function StudioPreviewModal({
               title="SellGym Studio Email Preview"
               sandbox="allow-same-origin"
               srcDoc={srcDoc}
-              className="w-full min-h-[470px] h-[540px] border-0 bg-transparent"
+              className="w-full h-[55dvh] min-h-[360px] max-h-[640px] border-0 bg-transparent block"
             />
           </div>
         </div>
 
         {/* Send Test Email Footer */}
-        <div className="px-5 py-3 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0 px-4 sm:px-5 py-3 bg-white border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
             <span className="text-xs font-semibold text-slate-700 flex items-center gap-1 whitespace-nowrap">
               <RiMailCheckLine size={15} className="text-emerald-600" />
-              Send Test Email:
+              Send Test:
             </span>
             {inboxList.length > 0 && (
               <select
                 value={selectedInboxId}
                 onChange={(e) => setSelectedInboxId(e.target.value)}
-                className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 text-slate-700 max-w-[200px]"
+                className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-slate-50 text-slate-700 max-w-full sm:max-w-[190px]"
               >
                 {inboxList.map((ib) => (
                   <option key={ib.id} value={ib.id}>
@@ -424,7 +449,7 @@ export default function StudioPreviewModal({
               onChange={(e) => setTestEmail(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendTest()}
               placeholder="recipient@yourdomain.com"
-              className="flex-1 min-w-[180px] border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:ring-2 focus:ring-emerald-500/30"
+              className="flex-1 min-w-[150px] border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:ring-2 focus:ring-emerald-500/30"
             />
             <Button
               size="sm"
@@ -436,11 +461,11 @@ export default function StudioPreviewModal({
             </Button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
             {testResult && (
-              <span className={`text-xs font-medium flex items-center gap-1 ${testResult.ok ? 'text-emerald-600' : 'text-rose-600'}`}>
-                {testResult.ok && <RiCheckLine size={14} />}
-                {testResult.msg}
+              <span className={`text-xs font-medium flex items-center gap-1 truncate max-w-[260px] ${testResult.ok ? 'text-emerald-600' : 'text-rose-600'}`}>
+                {testResult.ok && <RiCheckLine size={14} className="shrink-0" />}
+                <span className="truncate">{testResult.msg}</span>
               </span>
             )}
             <Button size="sm" variant="outline" onClick={onClose}>
@@ -449,6 +474,7 @@ export default function StudioPreviewModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
