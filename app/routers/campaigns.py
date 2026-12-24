@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import String, case, cast, delete, func, or_, select
 from sqlalchemy.orm import selectinload
 from datetime import date
-from typing import Annotated, List, Literal
+from typing import Annotated, Any, List, Literal
 
 from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import get_db
