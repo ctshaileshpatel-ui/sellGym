@@ -10,6 +10,7 @@ import SplashScreen from './components/SplashScreen';
 import { DarkModeProvider } from './context/DarkModeContext';
 import { SystemHealthProvider } from './context/SystemHealthContext';
 import { NotificationsProvider } from './context/NotificationsContext';
+import { ENABLE_EMAIL_STUDIO } from './config/features';
 
 // Route-level code splitting with retry protection keeps initial paint fast
 // and recovers cleanly from stale deploy chunks without blank screens.
@@ -101,9 +102,9 @@ function AppRoutes() {
                     <Route path="/campaigns" element={<Campaigns />} />
                     <Route path="/campaigns/add" element={<AddCampaign />} />
                     <Route path="/campaigns/:id" element={<CampaignDetail />} />
-                    <Route path="/studio" element={<EmailStudio />} />
-                    <Route path="/studio/templates" element={<EmailStudio />} />
-                    <Route path="/studio/signatures" element={<EmailStudio />} />
+                    <Route path="/studio" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
+                    <Route path="/studio/templates" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
+                    <Route path="/studio/signatures" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
                     <Route path="/inboxes" element={<Inboxes />} />

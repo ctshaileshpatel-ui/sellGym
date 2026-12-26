@@ -25,11 +25,14 @@ import { useUniboxNotifications } from '../../context/UniboxNotificationsContext
 import { useNotifications } from '../../context/NotificationsContext';
 import { useOnboarding } from '../../context/OnboardingContext';
 import { useSystemHealth } from '../../context/SystemHealthContext';
+import { ENABLE_EMAIL_STUDIO } from '../../config/features';
 
 const links = [
   { to: '/analytics', label: 'Analytics', icon: <RiLineChartLine size={19} /> },
   { to: '/campaigns', label: 'Campaigns', icon: <RiSendPlaneLine size={19} /> },
-  { to: '/studio', label: 'Email Studio', icon: <RiPaletteLine size={19} /> },
+  ...(ENABLE_EMAIL_STUDIO
+    ? [{ to: '/studio', label: 'Email Studio', icon: <RiPaletteLine size={19} /> }]
+    : []),
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={19} /> },

@@ -5,6 +5,16 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/email-studio",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/email-studio/(.*)",
+      "destination": "/",
+      "permanent": false
+    },
+    {
       "source": "/verify/receipt/:token",
       "destination": "https://app.sellgym.in/verify/receipt/:token",
       "permanent": false

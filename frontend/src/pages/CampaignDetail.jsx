@@ -10,6 +10,7 @@ import EmailContent from '../components/EmailContent';
 import DatePicker from '../components/ui/DatePicker';
 import StudioPreviewModal from '../components/studio/StudioPreviewModal';
 import StudioStepControls from '../components/studio/StudioStepControls';
+import { ENABLE_EMAIL_STUDIO } from '../config/features';
 import {
   DayOfWeekSelector,
   SelectableRadioCard,
@@ -3668,6 +3669,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   const [variantForm, setVariantForm] = useState({ label: '', subject: '', body: '', is_html: false, preview_text: '' });
 
   useEffect(() => {
+    if (!ENABLE_EMAIL_STUDIO) return;
     api.get('/studio/templates').then((r) => setStudioTemplates(r?.items || [])).catch(() => {});
     api.get('/studio/signatures').then((r) => setStudioSignatures(r?.items || [])).catch(() => {});
   }, []);
@@ -3914,7 +3916,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                 <p className="text-xs text-gray-400">Modify the email content and timing</p>
               </div>
               <div className="flex gap-2">
-                {(editing.sequence_type || 'standard') !== 'personalized' && (
+                {ENABLE_EMAIL_STUDIO && (editing.sequence_type || 'standard') !== 'personalized' && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -3965,28 +3967,30 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                 </>
               ) : (
                 <>
-                  <StudioStepControls
-                    step={editing}
-                    onChange={updateEditing}
-                    templates={studioTemplates}
-                    signatures={studioSignatures}
-                    onOpenPreview={() =>
-                      setStudioPreviewData({
-                        title: `Preview Step #${editing.position + 1}`,
-                        subject: editing.subject || '',
-                        bodyHtml: editing.body || '',
-                        isHtml: Boolean(editing.is_html || editing.template_snapshot_json),
-                        previewText: editing.preview_text || '',
-                        templateId: editing.template_id || null,
-                        designJson: editing.template_snapshot_json || null,
-                        signatureMode: editing.signature_mode || 'default',
-                        signatureId: editing.signature_id || null,
-                        signatureData: editing.signature_snapshot_json || null,
-                        campaignId,
-                        sequenceId: editing.id,
-                      })
-                    }
-                  />
+                  {ENABLE_EMAIL_STUDIO && (
+                    <StudioStepControls
+                      step={editing}
+                      onChange={updateEditing}
+                      templates={studioTemplates}
+                      signatures={studioSignatures}
+                      onOpenPreview={() =>
+                        setStudioPreviewData({
+                          title: `Preview Step #${editing.position + 1}`,
+                          subject: editing.subject || '',
+                          bodyHtml: editing.body || '',
+                          isHtml: Boolean(editing.is_html || editing.template_snapshot_json),
+                          previewText: editing.preview_text || '',
+                          templateId: editing.template_id || null,
+                          designJson: editing.template_snapshot_json || null,
+                          signatureMode: editing.signature_mode || 'default',
+                          signatureId: editing.signature_id || null,
+                          signatureData: editing.signature_snapshot_json || null,
+                          campaignId,
+                          sequenceId: editing.id,
+                        })
+                      }
+                    />
+                  )}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
                     <input className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300" value={editing.subject || ''} onChange={e => updateEditing({ subject: e.target.value })} placeholder="Leave blank to reply in same thread" />
@@ -4058,7 +4062,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                 <p className="text-xs text-gray-400">{selectedSeq.wait_days_after_previous}d wait{selectedSeq.is_html ? ' · HTML' : ' · Plain text'}{' · Day ' + getCumulativeDay(selectedIdx)}</p>
               </div>
               <div className="flex gap-2">
-                {(selectedSeq.sequence_type || 'standard') !== 'personalized' && (
+                {ENABLE_EMAIL_STUDIO && (selectedSeq.sequence_type || 'standard') !== 'personalized' && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -4221,26 +4225,28 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                 </>
               ) : (
                 <>
-                  <StudioStepControls
-                    step={form}
-                    onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
-                    templates={studioTemplates}
-                    signatures={studioSignatures}
-                    onOpenPreview={() =>
-                      setStudioPreviewData({
-                        title: `Draft Step #${sequences.length + 1} Preview`,
-                        subject: form.subject || '',
-                        bodyHtml: form.body || '',
-                        isHtml: Boolean(form.is_html || form.template_snapshot_json),
-                        previewText: form.preview_text || '',
-                        templateId: form.template_id || null,
-                        designJson: form.template_snapshot_json || null,
-                        signatureMode: form.signature_mode || 'default',
-                        signatureId: form.signature_id || null,
-                        signatureData: form.signature_snapshot_json || null,
-                      })
-                    }
-                  />
+                  {ENABLE_EMAIL_STUDIO && (
+                    <StudioStepControls
+                      step={form}
+                      onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+                      templates={studioTemplates}
+                      signatures={studioSignatures}
+                      onOpenPreview={() =>
+                        setStudioPreviewData({
+                          title: `Draft Step #${sequences.length + 1} Preview`,
+                          subject: form.subject || '',
+                          bodyHtml: form.body || '',
+                          isHtml: Boolean(form.is_html || form.template_snapshot_json),
+                          previewText: form.preview_text || '',
+                          templateId: form.template_id || null,
+                          designJson: form.template_snapshot_json || null,
+                          signatureMode: form.signature_mode || 'default',
+                          signatureId: form.signature_id || null,
+                          signatureData: form.signature_snapshot_json || null,
+                        })
+                      }
+                    />
+                  )}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
                     <input className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300" value={form.subject} onChange={e => setForm(f => ({ ...f, subject: e.target.value }))} placeholder="Leave blank to reply in same thread" />
@@ -4307,7 +4313,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
         </div>
       )}
 
-      {studioPreviewData && (
+      {ENABLE_EMAIL_STUDIO && studioPreviewData && (
         <StudioPreviewModal
           open={Boolean(studioPreviewData)}
           onClose={() => setStudioPreviewData(null)}
