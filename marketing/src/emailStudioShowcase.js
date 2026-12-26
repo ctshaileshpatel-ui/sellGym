@@ -307,7 +307,7 @@ export function initEmailStudioShowcase() {
   if (previewImg && tplSelect) {
     let device = 'desktop';
     const syncInteractive = () => {
-      const slug = tplSelect.value || 'premium-sales-pitch';
+      const slug = tplSelect.value || 'pure-minimal';
       if (device === 'mobile') {
         previewImg.src = `/marketing/email-studio/templates/${slug}-mobile.webp`;
         previewImg.className = 'mx-auto max-h-[460px] rounded-2xl shadow-xl border-4 border-slate-800 bg-white';

@@ -159,7 +159,7 @@ export default function Billing() {
               await checkSetup();
               await loadBilling();
             } catch (err) {
-              setErrorMsg(err.message || 'Payment verification failed. Contact ct.shaileshpatel@gmail.com.');
+              setErrorMsg(err.message || 'Payment verification failed. Contact sellgym.support@gmail.com.');
             } finally {
               setBusyTier(null);
             }
@@ -210,10 +210,10 @@ export default function Billing() {
           </p>
         </div>
         <a
-          href="mailto:ct.shaileshpatel@gmail.com?subject=sellGym%20Billing%20Support"
+          href="mailto:sellgym.support@gmail.com?subject=sellGym%20Billing%20Support"
           className="text-xs font-medium text-slate-600 hover:text-[#062056] border border-slate-200 rounded-lg px-3 py-2 bg-white shadow-sm no-underline hover:no-underline"
         >
-          Billing Support: ct.shaileshpatel@gmail.com
+          Billing Support: sellgym.support@gmail.com
         </a>
       </div>
 

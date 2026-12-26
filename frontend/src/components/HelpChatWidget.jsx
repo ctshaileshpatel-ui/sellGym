@@ -30,7 +30,7 @@ const KNOWLEDGE_BASE = [
   {
     match: /price|pricing|plan|trial|billing|support|help|yearly|monthly/i,
     answer:
-      'sellGym starts with a 30-day free trial for 1 inbox, then $20.99/mo or $209.90/yr (save 2 months) for up to 5 inboxes. Email ct.shaileshpatel@gmail.com for support.',
+      'sellGym starts with a 30-day free trial for 1 inbox, then $20.99/mo or $209.90/yr (save 2 months) for up to 5 inboxes. Email sellgym.support@gmail.com for support.',
     action: { label: 'Open Billing & Plans', to: '/billing' },
   },
 ];
@@ -69,7 +69,7 @@ export default function HelpChatWidget() {
       ? { from: 'bot', text: hit.answer, action: hit.action }
       : {
           from: 'bot',
-          text: 'Check our Deliverability & Email Writing Guide inside the app, or reach support anytime at ct.shaileshpatel@gmail.com.',
+          text: 'Check our Deliverability & Email Writing Guide inside the app, or reach support anytime at sellgym.support@gmail.com.',
           action: { label: 'Open Email Guide', to: '/deliverability-tips' },
         };
     setMessages(prev => [...prev, { from: 'user', text: clean }, reply]);

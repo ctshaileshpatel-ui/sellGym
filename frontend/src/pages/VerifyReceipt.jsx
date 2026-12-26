@@ -196,8 +196,8 @@ export default function VerifyReceipt() {
             </div>
             <div className="text-center text-xs text-slate-500">
               Need assistance? Email{' '}
-              <a href="mailto:ct.shaileshpatel@gmail.com" className="font-semibold text-[#062056]">
-                ct.shaileshpatel@gmail.com
+              <a href="mailto:sellgym.support@gmail.com" className="font-semibold text-[#062056]">
+                sellgym.support@gmail.com
               </a>
             </div>
           </div>

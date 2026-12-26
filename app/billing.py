@@ -42,7 +42,7 @@ from app.settings_manager import settings
 
 log = logging.getLogger("quickly.billing")
 
-SUPPORT_EMAIL = "ct.shaileshpatel@gmail.com"
+SUPPORT_EMAIL = "sellgym.support@gmail.com"
 
 PLAN_CONFIG: dict[str, dict[str, Any]] = {
     "trial": {
