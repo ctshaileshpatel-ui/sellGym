@@ -82,7 +82,7 @@
           "offers": {
             "@type": "AggregateOffer",
             "lowPrice": "0",
-            "highPrice": "209.90",
+            "highPrice": "490.00",
             "priceCurrency": "USD"
           }
         },
@@ -134,7 +134,7 @@
               "name": "Is there a free plan to get started?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. Every new workspace starts with a 30-day free trial for 1 connected inbox with zero credit card required. Once the trial ends, upgrade anytime in USD to Pro Monthly ($20.99/mo) or Pro Yearly ($209.90/yr — save 2 months) for up to 5 connected inboxes."
+                "text": "Yes. Every new workspace starts with a 14-day free trial (2 connected inboxes, 500 emails total, 500 active contacts, zero credit card required). Once your trial ends or you outgrow it, upgrade in USD to Solo ($20.99/mo or $209/yr for 5 inboxes, 7,500 emails/mo, 2,500 contacts) or Agency ($49/mo or $490/yr for 10 inboxes, 25,000 emails/mo, 10,000 contacts)."
               }
             }
           ]
@@ -1003,123 +1003,161 @@
     <!-- Pricing Section -->
     <section id="pricing" class="py-20 bg-slate-50 border-t border-slate-200/80">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div class="text-center max-w-2xl mx-auto mb-10 reveal">
+        <div class="text-center max-w-2xl mx-auto mb-8 reveal">
           <span class="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest text-[#0B2F70]">
             <img src="/assets/brand/stickers/sticker-weight-plate.svg" alt="" width="24" height="24" loading="lazy" aria-hidden="true" class="w-6 h-6" />
             Simple USD Pricing
           </span>
           <h2 class="text-3xl sm:text-4xl font-extrabold text-[#062056] mt-2">
-            30-Day Free Trial. Scale to 5 Inboxes From $20.99/mo.
+            14-Day Free Trial. Scale to 10 Inboxes Without Per-Seat Taxes.
           </h2>
           <p class="text-sm text-slate-600 mt-3">
-            Start with 1 inbox free for 30 days with zero credit card. Upgrade seamlessly to Pro Monthly or Pro Yearly (2 months free) whenever you are ready to scale.
+            Start with 2 connected inboxes, 500 emails, and 500 active contacts free for 14 days — no credit card required. Upgrade to Solo or Agency (save 2 months with yearly billing) whenever you grow.
           </p>
+
+          <!-- Billing Cycle Switch -->
+          <div class="mt-6 inline-flex items-center rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm" role="group" aria-label="Billing interval">
+            <button
+              type="button"
+              id="pricing-toggle-monthly"
+              data-pricing-toggle="monthly"
+              aria-pressed="false"
+              class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-[#062056] transition-colors"
+            >
+              Monthly Billing
+            </button>
+            <button
+              type="button"
+              id="pricing-toggle-yearly"
+              data-pricing-toggle="yearly"
+              aria-pressed="true"
+              class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-[#062056] text-white transition-colors flex items-center gap-2"
+            >
+              <span>Yearly Billing</span>
+              <span class="rounded-full bg-[#84F500] px-2 py-0.5 text-[10px] font-extrabold text-[#062056]">Save 2 Months</span>
+            </button>
+          </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-10 pt-4 max-w-5xl mx-auto items-stretch">
-          <!-- 1-Month Free Trial -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-10 pt-4 max-w-6xl mx-auto items-stretch">
+          <!-- 14-Day Free Trial -->
           <div class="glass-panel rounded-3xl p-7 flex flex-col justify-between reveal">
             <div>
-              <span class="inline-block rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">1-Month Free Trial</span>
-              <h3 class="text-xl font-extrabold text-[#062056]">Starter Trial</h3>
-              <p class="text-sm text-slate-500 mt-1">30 full days free for 1 connected email inbox.</p>
+              <span class="inline-block rounded-full bg-lime-100 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">14-Day Free Trial</span>
+              <h3 class="text-xl font-extrabold text-[#062056]">Free Trial</h3>
+              <p class="text-sm text-slate-500 mt-1">14 full days free with 2 connected email inboxes.</p>
               <div class="mt-6 flex items-baseline gap-1">
                 <span class="text-4xl font-extrabold text-[#062056]">$0</span>
-                <span class="text-sm font-medium text-slate-500">/ 30 days</span>
+                <span class="text-sm font-medium text-slate-500">/ 14 days</span>
               </div>
-              <p class="text-xs text-slate-500 mt-1">1 inbox included · no card required upfront</p>
+              <p class="text-xs text-slate-500 mt-1">No credit card required upfront</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-700">
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> 1 Connected Inbox (Gmail / SMTP / API)</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Multi-step follow-ups &amp; send jitter included</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>2</strong> Connected Inboxes (Gmail / O365 / SMTP / API)</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>500</strong> Total Emails during trial</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>500</strong> Active Contacts</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Multi-step follow-ups &amp; human send jitter</li>
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Auto-stop on reply &amp; live Unibox sync</li>
-                <li class="flex items-center gap-2 text-slate-500"><span class="text-slate-400 font-bold">—</span> Limited to 30 days &amp; 1 inbox</li>
               </ul>
             </div>
             <a
               href="https://app.sellgym.in/signup?plan=trial"
               class="mt-8 w-full text-center rounded-2xl border-2 border-[#062056] py-3.5 text-sm font-extrabold text-[#062056] hover:bg-[#062056] hover:text-white transition-colors"
             >
-              Start 30-Day Free Trial
+              Start 14-Day Free Trial
             </a>
           </div>
 
-          <!-- Pro Monthly ($20.99/mo for 5 Inboxes) -->
+          <!-- Solo Plan ($20.99/mo or $209/yr) -->
           <div class="glass-panel rounded-3xl p-7 flex flex-col justify-between reveal">
             <div>
               <span class="inline-block rounded-full bg-slate-200 text-[#062056] px-3 py-1 text-xs font-extrabold mb-3">5 Inboxes Included</span>
-              <h3 class="text-xl font-extrabold text-[#062056]">Pro Monthly</h3>
-              <p class="text-sm text-slate-500 mt-1">Flexible 30-day billing for growing outbound teams.</p>
-              <div class="mt-6 flex items-baseline gap-1">
-                <span class="text-4xl font-extrabold text-[#062056]">$20.99</span>
-                <span class="text-sm font-medium text-slate-500">USD / mo</span>
+              <h3 class="text-xl font-extrabold text-[#062056]">Solo</h3>
+              <p class="text-sm text-slate-500 mt-1">For founders and solo outbound operators.</p>
+              <div class="mt-6 flex items-baseline gap-1" data-plan-price="solo">
+                <span class="text-4xl font-extrabold text-[#062056]" data-price-monthly="$20.99" data-price-yearly="$209">$209</span>
+                <span class="text-sm font-medium text-slate-500" data-cadence-monthly="USD / mo" data-cadence-yearly="USD / yr">USD / yr</span>
               </div>
-              <p class="text-xs text-slate-500 mt-1">Up to 5 connected inboxes · billed monthly</p>
+              <p class="text-xs font-semibold text-emerald-700 mt-1" data-note-monthly="Billed $20.99 monthly · 5 inboxes" data-note-yearly="Effective $17.42/mo · Save $42.88/yr">$17.42/mo equivalent · Save $42.88/yr</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-700">
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Up to 5 Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>5</strong> Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>7,500</strong> Emails / month</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>2,500</strong> Active Contacts</li>
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Unlimited multi-step follow-up sequences</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Smart send jitter &amp; timezone windows</li>
-                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Branded QR + PDF USD receipts</li>
+                <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> Smart send jitter, Unibox &amp; QR PDF receipts</li>
               </ul>
             </div>
             <a
-              href="https://app.sellgym.in/signup?plan=monthly"
+              id="cta-plan-solo"
+              href="https://app.sellgym.in/signup?plan=solo_yearly"
+              data-href-monthly="https://app.sellgym.in/signup?plan=solo_monthly"
+              data-href-yearly="https://app.sellgym.in/signup?plan=solo_yearly"
+              data-cta-monthly="Start Solo — $20.99/mo"
+              data-cta-yearly="Start Solo — $209/yr"
               class="mt-8 w-full text-center rounded-2xl bg-[#062056] py-3.5 text-sm font-extrabold text-white hover:bg-[#0B2F70] transition-colors"
             >
-              Subscribe — $20.99/mo
+              Start Solo — $209/yr
             </a>
           </div>
 
-          <!-- Pro Yearly ($209.90/yr — Save 2 Months) -->
+          <!-- Agency Plan ($49/mo or $490/yr) -->
           <div class="rounded-3xl bg-[#062056] text-white p-7 flex flex-col justify-between shadow-navy relative ring-4 ring-[#84F500]/60 reveal">
             <span class="absolute -top-3.5 right-6 rounded-full bg-[#84F500] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#062056]">
-              Most Popular · Save 2 Months
+              Scale · 10 Inboxes
             </span>
             <div>
-              <span class="inline-block rounded-full bg-white/10 text-[#84F500] px-3 py-1 text-xs font-extrabold mb-3">5 Inboxes · 365 Days</span>
-              <h3 class="text-xl font-extrabold">Pro Yearly</h3>
-              <p class="text-sm text-slate-300 mt-1">Pay for 10 months, run outbound all 12 months.</p>
-              <div class="mt-6 flex items-baseline gap-1">
-                <span class="text-4xl font-extrabold text-[#84F500]">$209.90</span>
-                <span class="text-sm font-medium text-slate-300">USD / yr</span>
+              <span class="inline-block rounded-full bg-white/10 text-[#84F500] px-3 py-1 text-xs font-extrabold mb-3">10 Inboxes Included</span>
+              <h3 class="text-xl font-extrabold">Agency</h3>
+              <p class="text-sm text-slate-300 mt-1">High-volume multi-inbox rotation for agencies &amp; teams.</p>
+              <div class="mt-6 flex items-baseline gap-1" data-plan-price="agency">
+                <span class="text-4xl font-extrabold text-[#84F500]" data-price-monthly="$49" data-price-yearly="$490">$490</span>
+                <span class="text-sm font-medium text-slate-300" data-cadence-monthly="USD / mo" data-cadence-yearly="USD / yr">USD / yr</span>
               </div>
-              <p class="text-xs text-slate-300 mt-1">Effective $17.49/mo · up to 5 inboxes</p>
+              <p class="text-xs font-semibold text-[#84F500] mt-1" data-note-monthly="Billed $49 monthly · 10 inboxes" data-note-yearly="$40.83/mo equivalent · Save $98/yr">$40.83/mo equivalent · Save $98/yr</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-100">
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Up to 5 Connected Inboxes</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Full 365-day uninterrupted sending</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unified Unibox + auto-stop on reply</li>
-                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Priority support &amp; verified PDF receipts</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> <strong>10</strong> Connected Inboxes</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> <strong>25,000</strong> Emails / month</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> <strong>10,000</strong> Active Contacts</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Round-robin inbox rotation &amp; priority queue</li>
+                <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> Unified Unibox, auto-stop &amp; verified receipts</li>
               </ul>
             </div>
             <a
-              href="https://app.sellgym.in/signup?plan=yearly"
+              id="cta-plan-agency"
+              href="https://app.sellgym.in/signup?plan=agency_yearly"
+              data-href-monthly="https://app.sellgym.in/signup?plan=agency_monthly"
+              data-href-yearly="https://app.sellgym.in/signup?plan=agency_yearly"
+              data-cta-monthly="Start Agency — $49/mo"
+              data-cta-yearly="Start Agency — $490/yr"
               class="mt-8 w-full text-center rounded-2xl bg-[#84F500] py-3.5 text-sm font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] transition-colors"
             >
-              Activate Yearly — $209.90
+              Start Agency — $490/yr
             </a>
           </div>
         </div>
 
         <!-- Explicit Feature Gating Matrix -->
-        <div class="mt-14 max-w-5xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
+        <div class="mt-14 max-w-6xl mx-auto glass-panel rounded-3xl overflow-hidden border border-slate-200 reveal">
           <div class="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Inclusions</h3>
-            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale capacity when you grow.</span>
+            <h3 class="text-sm font-extrabold text-[#062056]">Exact Plan Gating &amp; Limits</h3>
+            <span class="text-xs text-slate-600">Full deliverability engine unlocked on day 1 — scale inboxes, sends &amp; contacts cleanly.</span>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs sm:text-sm">
               <thead class="bg-white border-b border-slate-200 text-slate-500">
                 <tr>
                   <th class="px-5 py-3 font-bold">Capability</th>
-                  <th class="px-5 py-3 font-bold">Starter Trial ($0)</th>
-                  <th class="px-5 py-3 font-bold text-[#062056]">Paid Plans ($20.99/mo · $209.90/yr)</th>
+                  <th class="px-5 py-3 font-bold">Free Trial ($0 · 14 Days)</th>
+                  <th class="px-5 py-3 font-bold text-[#062056]">Solo ($20.99/mo · $209/yr)</th>
+                  <th class="px-5 py-3 font-bold text-[#062056]">Agency ($49/mo · $490/yr)</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 text-slate-700">
-                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">1 inbox (30-day trial)</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes (continuous access)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Threading</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (unlimited campaigns)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Human-Like Send Jitter &amp; Windows</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (per-inbox rotation)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included (multi-inbox sync)</td></tr>
-                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
+                <tr><td class="px-5 py-3 font-semibold">Connected Inboxes</td><td class="px-5 py-3">2 inboxes</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 5 inboxes</td><td class="px-5 py-3 font-bold text-[#062056]">Up to 10 inboxes</td></tr>
+                <tr><td class="px-5 py-3 font-semibold">Email Send Quota</td><td class="px-5 py-3">500 emails total</td><td class="px-5 py-3 font-bold text-[#062056]">7,500 emails / month</td><td class="px-5 py-3 font-bold text-[#062056]">25,000 emails / month</td></tr>
+                <tr><td class="px-5 py-3 font-semibold">Active Contacts</td><td class="px-5 py-3">500 contacts</td><td class="px-5 py-3 font-bold text-[#062056]">2,500 contacts</td><td class="px-5 py-3 font-bold text-[#062056]">10,000 contacts</td></tr>
+                <tr><td class="px-5 py-3 font-semibold">Multi-Step Follow-Ups &amp; Send Jitter</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
+                <tr><td class="px-5 py-3 font-semibold">Auto-Stop on Reply &amp; Unibox</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
+                <tr><td class="px-5 py-3 font-semibold">Verified QR &amp; PDF USD Receipts</td><td class="px-5 py-3 text-slate-400">Paid plans only</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td><td class="px-5 py-3 text-emerald-700 font-bold">Included</td></tr>
               </tbody>
             </table>
           </div>
@@ -1194,7 +1232,7 @@
               <svg data-faq-icon class="h-5 w-5 shrink-0 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
             </button>
             <div data-faq-content class="hidden px-6 pb-5 text-sm text-slate-600 leading-relaxed">
-              Yes. Every new workspace starts with a 30-day free trial for 1 connected inbox with zero credit card required. Once the trial ends, upgrade anytime in USD to Pro Monthly ($20.99/mo) or Pro Yearly ($209.90/yr — save 2 months) for up to 5 connected inboxes.
+              Yes. Every new workspace starts with a 14-day free trial (2 connected inboxes, 500 emails total, 500 active contacts) with zero credit card required. Once your trial ends, upgrade anytime in USD to Solo ($20.99/mo or $209/yr for 5 inboxes) or Agency ($49/mo or $490/yr for 10 inboxes).
             </div>
           </div>
         </div>

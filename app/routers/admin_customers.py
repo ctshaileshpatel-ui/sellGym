@@ -22,6 +22,7 @@ from app.billing import (
     format_usd_cents,
     get_plan_display_name,
     get_receipt_raw_token,
+    get_user_usage_counters,
 )
 from app.database import get_db
 from app.email_automation import enqueue_lifecycle_email
@@ -80,7 +81,7 @@ def _customer_stage(user: User, now: datetime) -> str:
     exp = getattr(user, "plan_expires_at", None)
     if tier == "expired" or (exp is not None and now > exp):
         return "expired"
-    if tier in ("monthly", "yearly", "mega_3yr"):
+    if tier in ("solo_monthly", "solo_yearly", "agency_monthly", "agency_yearly", "monthly", "yearly", "mega_3yr"):
         return "paid"
     return "trial"
 
@@ -295,8 +296,7 @@ async def get_customer_detail(
 
     now = time_provider.utcnow()
     ensure_user_billing_defaults(user, now)
-    used_inboxes = await count_user_inboxes(db, user)
-    billing_snap = compute_billing_snapshot(user, used_inboxes, now)
+    billing_snap = await get_user_usage_counters(db, user, now)
 
     # Activity events
     events = list(

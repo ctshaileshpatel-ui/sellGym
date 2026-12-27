@@ -539,7 +539,29 @@ async def _run_migrations(conn) -> None:
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_tier VARCHAR(32) NOT NULL DEFAULT 'trial'",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_started_at TIMESTAMP WITHOUT TIME ZONE NULL",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMP WITHOUT TIME ZONE NULL",
-        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS max_inboxes INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS max_inboxes INTEGER NOT NULL DEFAULT 2",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS trial_days_granted INTEGER NULL DEFAULT 14",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS trial_eligible BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS razorpay_customer_id VARCHAR(128) NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS razorpay_subscription_id VARCHAR(128) NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(32) NULL",
+        "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS subscription_current_end TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_subscription_id VARCHAR(128) NULL",
+        "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_invoice_id VARCHAR(128) NULL",
+        """
+        CREATE TABLE IF NOT EXISTS trial_identity_claim (
+            id SERIAL PRIMARY KEY,
+            canonical_email_hash VARCHAR(64) NOT NULL UNIQUE,
+            oauth_provider VARCHAR(32) NULL,
+            oauth_sub_hash VARCHAR(64) NULL,
+            first_user_id INTEGER NULL,
+            claimed_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_trial_identity_claim_email ON trial_identity_claim (canonical_email_hash)",
+        "CREATE INDEX IF NOT EXISTS ix_trial_identity_claim_sub ON trial_identity_claim (oauth_sub_hash)",
+        "CREATE INDEX IF NOT EXISTS ix_app_user_rzp_sub_id ON app_user (razorpay_subscription_id)",
+        "CREATE INDEX IF NOT EXISTS ix_payments_rzp_sub_id ON payments (razorpay_subscription_id)",
         "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'active'",
         """
         CREATE TABLE IF NOT EXISTS payments (
@@ -1057,6 +1079,45 @@ async def _run_migrations(conn) -> None:
         await _apply_ddl_statement(
             "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_inbox_email_active ON inbox (LOWER(email)) WHERE is_deleted IS NOT TRUE"
         )
+
+    # 2026-12-27: Pricing v2 + 14-day trial compatibility migration.
+    # Preserves ALL existing trial users' plan_expires_at and ALL existing paid users' plans.
+    # Upgrades existing active trial users from 1 -> 2 max_inboxes without shortening trial duration.
+    pricing_v2_once = await conn.execute(
+        text(
+            """
+            INSERT INTO _app_schema_migrations (id)
+            VALUES ('20261227_pricing_v2_trial_compat')
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+            """
+        )
+    )
+    if pricing_v2_once.fetchone() is not None:
+        log.info("[DB-MIGRATION] Applying 20261227_pricing_v2_trial_compat...")
+        await conn.execute(
+            text(
+                """
+                UPDATE app_user
+                SET max_inboxes = 2
+                WHERE plan_tier = 'trial'
+                  AND COALESCE(max_inboxes, 1) < 2
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE app_user
+                SET trial_days_granted = 30
+                WHERE plan_tier = 'trial'
+                  AND trial_days_granted IS NULL
+                  AND plan_started_at IS NOT NULL
+                  AND plan_expires_at IS NOT NULL
+                """
+            )
+        )
+        log.info("[DB-MIGRATION] Applied: 20261227_pricing_v2_trial_compat")
 
 
 async def init_db():

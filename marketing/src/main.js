@@ -279,13 +279,51 @@ document.querySelectorAll('[data-copy-target]').forEach(btn => {
   });
 });
 
+// 6b. Monthly / Yearly Pricing Switch on Homepage
+(function initPricingIntervalToggle() {
+  const toggleBtns = document.querySelectorAll('[data-pricing-toggle]');
+  if (!toggleBtns.length) return;
+
+  function applyMode(mode) {
+    toggleBtns.forEach((btn) => {
+      const active = btn.getAttribute('data-pricing-toggle') === mode;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('bg-[#062056]', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('text-slate-600', !active);
+    });
+    document.querySelectorAll('[data-price-monthly]').forEach((el) => {
+      el.textContent = el.getAttribute(`data-price-${mode}`) || '';
+    });
+    document.querySelectorAll('[data-cadence-monthly]').forEach((el) => {
+      el.textContent = el.getAttribute(`data-cadence-${mode}`) || '';
+    });
+    document.querySelectorAll('[data-note-monthly]').forEach((el) => {
+      el.textContent = el.getAttribute(`data-note-${mode}`) || '';
+    });
+    document.querySelectorAll('[data-href-monthly]').forEach((el) => {
+      const href = el.getAttribute(`data-href-${mode}`);
+      const label = el.getAttribute(`data-cta-${mode}`);
+      if (href) el.setAttribute('href', href);
+      if (label) el.textContent = label;
+    });
+  }
+
+  toggleBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.getAttribute('data-pricing-toggle') || 'yearly';
+      applyMode(mode);
+    });
+  });
+})();
+
 // 7. sellGym Interactive Help & Onboarding Chatbot Widget
 (function mountSellGymAssistant() {
   const answers = [
     {
-      match: /pric|cost|free|plan|trial|inbox|20\.99|209\.90|yearly|monthly/,
+      match: /pric|cost|free|plan|trial|inbox|20\.99|209|49|490|solo|agency|yearly|monthly/,
       reply:
-        'sellGym starts with a <strong>30-day free trial for 1 connected inbox</strong> (no card required). Upgrade anytime to <strong>Pro Monthly ($20.99/mo)</strong> or <strong>Pro Yearly ($209.90/yr — save 2 months)</strong> for up to 5 inboxes.',
+        'sellGym starts with a <strong>14-day free trial (2 inboxes, 500 emails, 500 contacts)</strong> — no card required. Upgrade anytime to <strong>Solo ($20.99/mo or $209/yr for 5 inboxes)</strong> or <strong>Agency ($49/mo or $490/yr for 10 inboxes)</strong>.',
     },
     {
       match: /write|template|subject|copy|spam|cold email|guide/,

@@ -28,9 +28,9 @@ const KNOWLEDGE_BASE = [
     action: { label: 'Open Unibox', to: '/unibox' },
   },
   {
-    match: /price|pricing|plan|trial|billing|support|help|yearly|monthly/i,
+    match: /price|pricing|plan|trial|billing|support|help|yearly|monthly|solo|agency/i,
     answer:
-      'sellGym starts with a 30-day free trial for 1 inbox, then $20.99/mo or $209.90/yr (save 2 months) for up to 5 inboxes. Email sellgym.support@gmail.com for support.',
+      'sellGym starts with a 14-day free trial (2 inboxes, 500 emails, 500 contacts, no card required). Upgrade anytime to Solo ($20.99/mo or $209/yr for 5 inboxes) or Agency ($49/mo or $490/yr for 10 inboxes). Email sellgym.support@gmail.com for help.',
     action: { label: 'Open Billing & Plans', to: '/billing' },
   },
 ];

@@ -730,14 +730,28 @@ async def run_send_job():
                 if getattr(campaign, 'paused', False) or getattr(campaign, 'status', 'active') == 'paused_billing':
                     continue  # Skip paused or billing-paused campaigns
                 owner_id = campaign.owner_id or inbox.owner_id
+                owner_user = None
                 if owner_id is not None:
-                    from app.billing import is_user_plan_expired, soft_pause_expired_user_campaigns
+                    from app.billing import (
+                        check_send_quota,
+                        is_user_plan_expired,
+                        soft_pause_expired_user_campaigns,
+                    )
                     from app.models import User
 
                     owner_user = await session.get(User, owner_id)
                     if owner_user is not None and is_user_plan_expired(owner_user, now):
                         await soft_pause_expired_user_campaigns(session, owner_user, now)
                         continue
+                    if owner_user is not None:
+                        allowed, q_reason, q_used, q_lim = await check_send_quota(session, owner_user, now=now)
+                        if not allowed:
+                            log.warning(
+                                "send_job: user %d reached email quota (%s %d/%d), skipping slot %d",
+                                owner_id, q_reason, q_used, q_lim, slot.id,
+                            )
+                            await session.delete(slot)
+                            continue
                 if not _in_sending_window(now, campaign):
                     break
 
@@ -1060,21 +1074,48 @@ async def run_send_job():
                 )
                 from_addr = inbox.email
 
-                # ── phase 1: pre-create EmailLog to get an ID for tracking ──
-                email_log_entry = EmailLog(
-                    lead_id=lead.id,
-                    campaign_id=campaign.id,
-                    inbox_id=inbox.id,
-                    sequence_index=slot.sequence_index,
-                    variant_id=chosen_variant_id,
-                    subject=subject,
-                    body=logged_body,
-                    format_override=format_override,
-                    message_id="",      # filled in after successful send
-                    thread_id=prev_thread_id,
-                )
-                session.add(email_log_entry)
-                await session.flush()  # acquire email_log_entry.id
+                # ── phase 1: atomic quota guard + pre-create EmailLog to get an ID for tracking ──
+                if owner_id is not None and owner_user is not None:
+                    from app.billing import check_send_quota, get_send_quota_lock
+
+                    async with get_send_quota_lock(owner_id):
+                        allowed_now, q_reason2, q_used2, q_lim2 = await check_send_quota(session, owner_user, now=now)
+                        if not allowed_now:
+                            log.warning(
+                                "send_job: concurrent send quota gate triggered for user %d (%s %d/%d), skipping slot %d",
+                                owner_id, q_reason2, q_used2, q_lim2, slot.id,
+                            )
+                            await session.delete(slot)
+                            continue
+                        email_log_entry = EmailLog(
+                            lead_id=lead.id,
+                            campaign_id=campaign.id,
+                            inbox_id=inbox.id,
+                            sequence_index=slot.sequence_index,
+                            variant_id=chosen_variant_id,
+                            subject=subject,
+                            body=logged_body,
+                            format_override=format_override,
+                            message_id="",      # filled in after successful send
+                            thread_id=prev_thread_id,
+                        )
+                        session.add(email_log_entry)
+                        await session.flush()  # acquire email_log_entry.id
+                else:
+                    email_log_entry = EmailLog(
+                        lead_id=lead.id,
+                        campaign_id=campaign.id,
+                        inbox_id=inbox.id,
+                        sequence_index=slot.sequence_index,
+                        variant_id=chosen_variant_id,
+                        subject=subject,
+                        body=logged_body,
+                        format_override=format_override,
+                        message_id="",      # filled in after successful send
+                        thread_id=prev_thread_id,
+                    )
+                    session.add(email_log_entry)
+                    await session.flush()  # acquire email_log_entry.id
 
                 # ── phase 2: inject open/click tracking into HTML bodies ────
                 send_body = body
@@ -1658,8 +1699,13 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             await _release_claim()
             return
         owner_id = campaign.owner_id or inbox.owner_id
+        owner_user = None
         if owner_id is not None:
-            from app.billing import is_user_plan_expired, soft_pause_expired_user_campaigns
+            from app.billing import (
+                check_send_quota,
+                is_user_plan_expired,
+                soft_pause_expired_user_campaigns,
+            )
             from app.models import User
 
             owner_user = await session.get(User, owner_id)
@@ -1668,6 +1714,16 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 await session.commit()
                 log.info("send_slot_job: owner %d expired, soft-paused campaigns and dropped slot %d", owner_id, slot_id)
                 return
+            if owner_user is not None:
+                allowed, q_reason, q_used, q_lim = await check_send_quota(session, owner_user, now=now)
+                if not allowed:
+                    log.warning(
+                        "send_slot_job: owner %d email quota reached (%s %d/%d), dropping slot %d",
+                        owner_id, q_reason, q_used, q_lim, slot_id,
+                    )
+                    await session.delete(slot)
+                    await session.commit()
+                    return
         if not campaign_lead_may_receive_sends(cl, lead):
             log.info(
                 "send_slot_job: lead %d not sendable for campaign_lead %d, dropping slot %d",
@@ -2106,21 +2162,49 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         )
         from_addr = inbox.email
 
-        # ── Pre-create EmailLog to get an ID for tracking ─────────────────
-        email_log_entry = EmailLog(
-            lead_id=lead.id,
-            campaign_id=campaign.id,
-            inbox_id=inbox.id,
-            sequence_index=slot.sequence_index,
-            variant_id=chosen_variant_id,
-            subject=subject,
-            body=logged_body,
-            format_override=format_override,
-            message_id="",
-            thread_id=prev_thread_id,
-        )
-        session.add(email_log_entry)
-        await session.flush()
+        # ── Atomic quota guard + Pre-create EmailLog to get an ID for tracking ─────────────────
+        if owner_id is not None and owner_user is not None:
+            from app.billing import check_send_quota, get_send_quota_lock
+
+            async with get_send_quota_lock(owner_id):
+                allowed_now, q_reason2, q_used2, q_lim2 = await check_send_quota(session, owner_user, now=now)
+                if not allowed_now:
+                    log.warning(
+                        "send_slot_job: concurrent send quota gate triggered for owner %d (%s %d/%d), dropping slot %d",
+                        owner_id, q_reason2, q_used2, q_lim2, slot_id,
+                    )
+                    await session.delete(slot)
+                    await session.commit()
+                    return
+                email_log_entry = EmailLog(
+                    lead_id=lead.id,
+                    campaign_id=campaign.id,
+                    inbox_id=inbox.id,
+                    sequence_index=slot.sequence_index,
+                    variant_id=chosen_variant_id,
+                    subject=subject,
+                    body=logged_body,
+                    format_override=format_override,
+                    message_id="",
+                    thread_id=prev_thread_id,
+                )
+                session.add(email_log_entry)
+                await session.flush()
+        else:
+            email_log_entry = EmailLog(
+                lead_id=lead.id,
+                campaign_id=campaign.id,
+                inbox_id=inbox.id,
+                sequence_index=slot.sequence_index,
+                variant_id=chosen_variant_id,
+                subject=subject,
+                body=logged_body,
+                format_override=format_override,
+                message_id="",
+                thread_id=prev_thread_id,
+            )
+            session.add(email_log_entry)
+            await session.flush()
 
         # ── Inject open/click tracking ────────────────────────────────────
         send_body = body

@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, desc, func, select
+from sqlalchemy import and_, delete, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,10 +32,12 @@ from app.models import (
     CampaignLead,
     EmailLog,
     Inbox,
+    Lead,
     LeadReply,
     Payment,
     PaymentReceipt,
     QueueSlot,
+    TrialIdentityClaim,
     User,
 )
 from app.settings_manager import settings
@@ -47,52 +49,274 @@ SUPPORT_EMAIL = "sellgym.support@gmail.com"
 PLAN_CONFIG: dict[str, dict[str, Any]] = {
     "trial": {
         "tier": "trial",
-        "name": "1-Month Free Trial",
+        "name": "14-Day Free Trial",
+        "family": "trial",
+        "interval": "trial",
         "amount_usd_cents": 0,
         "amount_display": "$0.00",
-        "duration_days": 30,
-        "max_inboxes": 1,
+        "duration_days": 14,
+        "max_inboxes": 2,
+        "max_emails_limit": 500,
+        "emails_period": "trial",
+        "max_contacts_limit": 500,
         "paid": False,
     },
-    "monthly": {
-        "tier": "monthly",
-        "name": "Pro Monthly",
+    "solo_monthly": {
+        "tier": "solo_monthly",
+        "name": "Solo Monthly",
+        "family": "solo",
+        "interval": "monthly",
         "amount_usd_cents": 2099,
         "amount_display": "$20.99",
         "duration_days": 30,
         "max_inboxes": 5,
+        "max_emails_limit": 7500,
+        "emails_period": "monthly",
+        "max_contacts_limit": 2500,
         "paid": True,
+    },
+    "solo_yearly": {
+        "tier": "solo_yearly",
+        "name": "Solo Yearly",
+        "family": "solo",
+        "interval": "yearly",
+        "amount_usd_cents": 20900,
+        "amount_display": "$209.00",
+        "duration_days": 365,
+        "max_inboxes": 5,
+        "max_emails_limit": 7500,
+        "emails_period": "monthly",
+        "max_contacts_limit": 2500,
+        "paid": True,
+    },
+    "agency_monthly": {
+        "tier": "agency_monthly",
+        "name": "Agency Monthly",
+        "family": "agency",
+        "interval": "monthly",
+        "amount_usd_cents": 4900,
+        "amount_display": "$49.00",
+        "duration_days": 30,
+        "max_inboxes": 10,
+        "max_emails_limit": 25000,
+        "emails_period": "monthly",
+        "max_contacts_limit": 10000,
+        "paid": True,
+    },
+    "agency_yearly": {
+        "tier": "agency_yearly",
+        "name": "Agency Yearly",
+        "family": "agency",
+        "interval": "yearly",
+        "amount_usd_cents": 49000,
+        "amount_display": "$490.00",
+        "duration_days": 365,
+        "max_inboxes": 10,
+        "max_emails_limit": 25000,
+        "emails_period": "monthly",
+        "max_contacts_limit": 10000,
+        "paid": True,
+    },
+    # Legacy tiers retained strictly for existing paying customers and historical ledger/receipts
+    "monthly": {
+        "tier": "monthly",
+        "name": "Solo Monthly (Legacy Pro)",
+        "family": "solo",
+        "interval": "monthly",
+        "amount_usd_cents": 2099,
+        "amount_display": "$20.99",
+        "duration_days": 30,
+        "max_inboxes": 5,
+        "max_emails_limit": 7500,
+        "emails_period": "monthly",
+        "max_contacts_limit": 2500,
+        "paid": True,
+        "legacy": True,
     },
     "yearly": {
         "tier": "yearly",
-        "name": "Pro Yearly",
+        "name": "Solo Yearly (Legacy Pro)",
+        "family": "solo",
+        "interval": "yearly",
         "amount_usd_cents": 20990,
         "amount_display": "$209.90",
         "duration_days": 365,
         "max_inboxes": 5,
+        "max_emails_limit": 7500,
+        "emails_period": "monthly",
+        "max_contacts_limit": 2500,
         "paid": True,
+        "legacy": True,
     },
     "admin_unlimited": {
         "tier": "admin_unlimited",
         "name": "Admin — Unlimited Access",
+        "family": "admin",
+        "interval": "unlimited",
         "amount_usd_cents": 0,
         "amount_display": "$0.00",
         "duration_days": 36500,
         "max_inboxes": 9999,
+        "max_emails_limit": 9999999,
+        "emails_period": "unlimited",
+        "max_contacts_limit": 9999999,
         "paid": True,
     },
     "expired": {
         "tier": "expired",
         "name": "Expired",
+        "family": "expired",
+        "interval": "expired",
         "amount_usd_cents": 0,
         "amount_display": "$0.00",
         "duration_days": 0,
         "max_inboxes": 0,
+        "max_emails_limit": 0,
+        "emails_period": "expired",
+        "max_contacts_limit": 0,
         "paid": False,
     },
 }
 
-PAID_PLANS = ("monthly", "yearly")
+CHECKOUT_PAID_PLANS = ("solo_monthly", "solo_yearly", "agency_monthly", "agency_yearly")
+PAID_PLANS = ("solo_monthly", "solo_yearly", "agency_monthly", "agency_yearly", "monthly", "yearly")
+LEGACY_CHECKOUT_ALIASES: dict[str, str] = {
+    "monthly": "solo_monthly",
+    "yearly": "solo_yearly",
+}
+
+RAZORPAY_PLAN_ENV_KEYS: dict[str, tuple[str, ...]] = {
+    "solo_monthly": ("RAZORPAY_PLAN_SOLO_MONTHLY", "RAZORPAY_PLAN_ID_SOLO_MONTHLY"),
+    "solo_yearly": ("RAZORPAY_PLAN_SOLO_YEARLY", "RAZORPAY_PLAN_ID_SOLO_YEARLY"),
+    "agency_monthly": ("RAZORPAY_PLAN_AGENCY_MONTHLY", "RAZORPAY_PLAN_ID_AGENCY_MONTHLY"),
+    "agency_yearly": ("RAZORPAY_PLAN_AGENCY_YEARLY", "RAZORPAY_PLAN_ID_AGENCY_YEARLY"),
+}
+
+_SEND_QUOTA_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def get_send_quota_lock(user_id: int) -> asyncio.Lock:
+    lock = _SEND_QUOTA_LOCKS.get(int(user_id))
+    if lock is None:
+        lock = asyncio.Lock()
+        _SEND_QUOTA_LOCKS[int(user_id)] = lock
+    return lock
+
+
+def get_razorpay_plan_id(plan_tier: str) -> str:
+    keys = RAZORPAY_PLAN_ENV_KEYS.get((plan_tier or "").strip().lower(), ())
+    for env_key in keys:
+        val = os.getenv(env_key, "").strip()
+        if val:
+            return val
+    return ""
+
+
+def get_tier_by_razorpay_plan_id(plan_id: str | None) -> str | None:
+    target = (plan_id or "").strip()
+    if not target:
+        return None
+    for tier in CHECKOUT_PAID_PLANS:
+        if get_razorpay_plan_id(tier) == target:
+            return tier
+    return None
+
+
+def canonicalize_email_for_trial(email: str) -> str:
+    """Normalize email aliases (e.g., +tag and Gmail dots) for trial abuse detection."""
+    cleaned = (email or "").strip().lower()
+    if "@" not in cleaned:
+        return cleaned
+    local, domain = cleaned.rsplit("@", 1)
+    if domain == "googlemail.com":
+        domain = "gmail.com"
+    if "+" in local:
+        local = local.split("+", 1)[0]
+    if domain == "gmail.com":
+        local = local.replace(".", "")
+    return f"{local}@{domain}"
+
+
+def hash_trial_identity(value: str) -> str:
+    return hashlib.sha256((value or "").strip().encode("utf-8")).hexdigest()
+
+
+async def assign_initial_trial_for_new_user(
+    db: AsyncSession,
+    user: User,
+    *,
+    oauth_provider: str | None = None,
+    oauth_sub: str | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Grant a 14-day / 2-inbox / 500-send / 500-contact trial only once per unique identity."""
+    ref = now or time_provider.utcnow()
+    if is_super_admin(user):
+        ensure_user_billing_defaults(user, ref)
+        return True
+
+    canonical_hash = hash_trial_identity(canonicalize_email_for_trial(user.email))
+    sub_hash = (
+        hash_trial_identity(f"{oauth_provider}:{oauth_sub}")
+        if (oauth_provider and oauth_sub)
+        else None
+    )
+
+    conditions = [TrialIdentityClaim.canonical_email_hash == canonical_hash]
+    if sub_hash:
+        conditions.append(TrialIdentityClaim.oauth_sub_hash == sub_hash)
+
+    existing_claim = (
+        await db.execute(select(TrialIdentityClaim).where(or_(*conditions)).limit(1))
+    ).scalar_one_or_none()
+
+    if existing_claim is not None and existing_claim.first_user_id != user.id:
+        user.plan_tier = "expired"
+        user.plan_started_at = ref
+        user.plan_expires_at = ref
+        user.max_inboxes = 0
+        user.trial_days_granted = 0
+        user.trial_eligible = False
+        await db.flush()
+        return False
+
+    trial_cfg = PLAN_CONFIG["trial"]
+    user.plan_tier = "trial"
+    user.plan_started_at = ref
+    user.plan_expires_at = ref + timedelta(days=int(trial_cfg["duration_days"]))
+    user.max_inboxes = int(trial_cfg["max_inboxes"])
+    user.trial_days_granted = int(trial_cfg["duration_days"])
+    user.trial_eligible = True
+    await db.flush()
+
+    if existing_claim is None:
+        db.add(
+            TrialIdentityClaim(
+                canonical_email_hash=canonical_hash,
+                oauth_provider=oauth_provider,
+                oauth_sub_hash=sub_hash,
+                first_user_id=user.id,
+                claimed_at=ref,
+            )
+        )
+        await db.flush()
+    return True
+
+
+def get_plan_limits(plan_tier: str | None, *, expired: bool = False, is_admin_user: bool = False) -> dict[str, Any]:
+    if is_admin_user:
+        cfg = PLAN_CONFIG["admin_unlimited"]
+    elif expired or (plan_tier or "").strip().lower() == "expired":
+        cfg = PLAN_CONFIG["expired"]
+    else:
+        key = (plan_tier or "trial").strip().lower()
+        cfg = PLAN_CONFIG.get(key) or PLAN_CONFIG["trial"]
+    return {
+        "max_inboxes": int(cfg["max_inboxes"]),
+        "max_emails_limit": int(cfg["max_emails_limit"]),
+        "max_contacts_limit": int(cfg["max_contacts_limit"]),
+        "emails_period": str(cfg["emails_period"]),
+    }
 
 # Read-only formatting fallback so historical ledger/receipt rows never crash
 LEGACY_PLAN_DISPLAY_NAMES: dict[str, str] = {
@@ -124,7 +348,7 @@ def get_razorpay_credentials() -> tuple[str, str, str]:
 
 
 def ensure_user_billing_defaults(user: User, now: datetime | None = None) -> None:
-    """Ensure super-admins hold unlimited access and regular users get 30-day trial defaults."""
+    """Ensure super-admins hold unlimited access and new users get 14-day trial defaults without altering existing expirations."""
     ref = now or time_provider.utcnow()
     if is_super_admin(user):
         user.is_admin = True
@@ -142,10 +366,33 @@ def ensure_user_billing_defaults(user: User, now: datetime | None = None) -> Non
     if not getattr(user, "plan_started_at", None):
         user.plan_started_at = getattr(user, "created_at", None) or ref
     if not getattr(user, "plan_expires_at", None):
-        user.plan_expires_at = user.plan_started_at + timedelta(days=30)
+        days = int(getattr(user, "trial_days_granted", None) or PLAN_CONFIG["trial"]["duration_days"])
+        user.plan_expires_at = user.plan_started_at + timedelta(days=days)
     if getattr(user, "max_inboxes", None) is None:
         plan = PLAN_CONFIG.get(user.plan_tier, PLAN_CONFIG["trial"])
         user.max_inboxes = int(plan["max_inboxes"])
+
+
+def get_send_quota_window(user: User, now: datetime | None = None) -> tuple[datetime | None, datetime | None]:
+    """Return (cycle_start_utc, cycle_reset_utc) for monthly or lifetime-trial send counting."""
+    ref = now or time_provider.utcnow()
+    if is_super_admin(user):
+        return None, None
+    tier = (getattr(user, "plan_tier", None) or "trial").lower()
+    if tier == "trial" or tier == "expired":
+        return getattr(user, "plan_started_at", None) or getattr(user, "created_at", None), getattr(user, "plan_expires_at", None)
+
+    anchor = getattr(user, "plan_started_at", None) or getattr(user, "created_at", None) or ref
+    if ref < anchor:
+        return anchor, anchor + timedelta(days=30)
+    elapsed_seconds = max(0.0, (ref - anchor).total_seconds())
+    cycle_idx = int(elapsed_seconds // (30 * 86400))
+    cycle_start = anchor + timedelta(days=30 * cycle_idx)
+    cycle_end = cycle_start + timedelta(days=30)
+    exp = getattr(user, "plan_expires_at", None)
+    if exp is not None and exp < cycle_end:
+        cycle_end = exp
+    return cycle_start, cycle_end
 
 
 def is_user_plan_expired(user: User, now: datetime | None = None) -> bool:
@@ -161,7 +408,14 @@ def is_user_plan_expired(user: User, now: datetime | None = None) -> bool:
     return False
 
 
-def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None = None) -> dict[str, Any]:
+def compute_billing_snapshot(
+    user: User,
+    used_inboxes: int,
+    now: datetime | None = None,
+    *,
+    used_sends: int = 0,
+    used_contacts: int = 0,
+) -> dict[str, Any]:
     ref = now or time_provider.utcnow()
     if is_super_admin(user):
         started = getattr(user, "plan_started_at", None) or getattr(user, "created_at", None)
@@ -177,6 +431,14 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
             "expiring_soon": False,
             "max_inboxes": 9999,
             "used_inboxes": int(used_inboxes),
+            "used_sends": int(used_sends),
+            "max_emails_limit": int(plan_meta["max_emails_limit"]),
+            "emails_period": "unlimited",
+            "sends_reset_at": None,
+            "used_contacts": int(used_contacts),
+            "max_contacts_limit": int(plan_meta["max_contacts_limit"]),
+            "razorpay_subscription_id": getattr(user, "razorpay_subscription_id", None),
+            "subscription_status": getattr(user, "subscription_status", None),
             "is_admin": True,
             "is_super_admin": True,
             "is_billing_admin": True,
@@ -189,7 +451,8 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
     effective_tier = "expired" if expired else tier
     plan_meta = PLAN_CONFIG.get(effective_tier)
     plan_name = get_plan_display_name(effective_tier)
-    default_max_inboxes = int(plan_meta["max_inboxes"]) if plan_meta else (5 if effective_tier in LEGACY_PLAN_DISPLAY_NAMES else 1)
+    limits = get_plan_limits(effective_tier, expired=expired, is_admin_user=False)
+    default_max_inboxes = int(limits["max_inboxes"])
 
     days_remaining = 0
     hours_remaining = 0
@@ -198,7 +461,8 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
         hours_remaining = max(0, int(delta.total_seconds() // 3600))
         days_remaining = max(1 if delta.total_seconds() > 0 else 0, int((delta.total_seconds() + 86399) // 86400))
 
-    max_inboxes = int(getattr(user, "max_inboxes", None) or default_max_inboxes)
+    max_inboxes = 0 if expired else max(int(getattr(user, "max_inboxes", None) or default_max_inboxes), default_max_inboxes)
+    _, cycle_reset = get_send_quota_window(user, ref)
     return {
         "plan_tier": effective_tier,
         "plan_name": plan_name,
@@ -207,9 +471,17 @@ def compute_billing_snapshot(user: User, used_inboxes: int, now: datetime | None
         "days_remaining": days_remaining,
         "hours_remaining": hours_remaining,
         "is_expired": expired,
-        "expiring_soon": (not expired) and days_remaining <= 7,
+        "expiring_soon": (not expired) and days_remaining <= 5,
         "max_inboxes": max_inboxes,
         "used_inboxes": int(used_inboxes),
+        "used_sends": int(used_sends),
+        "max_emails_limit": int(limits["max_emails_limit"]),
+        "emails_period": limits["emails_period"],
+        "sends_reset_at": cycle_reset.isoformat() + "Z" if cycle_reset else None,
+        "used_contacts": int(used_contacts),
+        "max_contacts_limit": int(limits["max_contacts_limit"]),
+        "razorpay_subscription_id": getattr(user, "razorpay_subscription_id", None),
+        "subscription_status": getattr(user, "subscription_status", None),
         "is_admin": False,
         "is_super_admin": False,
         "is_billing_admin": False,
@@ -222,6 +494,57 @@ async def count_user_inboxes(db: AsyncSession, user: User) -> int:
         Inbox.is_deleted.isnot(True),
     )
     return int((await db.execute(stmt)).scalar() or 0)
+
+
+async def count_user_emails_sent(
+    db: AsyncSession,
+    user: User,
+    now: datetime | None = None,
+) -> int:
+    """Count outbound emails sent by *user* within the active trial or monthly cycle."""
+    ref = now or time_provider.utcnow()
+    tier = (getattr(user, "plan_tier", None) or "trial").lower()
+    stmt = (
+        select(func.count(EmailLog.id))
+        .select_from(EmailLog)
+        .join(Campaign, EmailLog.campaign_id == Campaign.id)
+        .where(Campaign.owner_id == user.id)
+    )
+    if tier != "trial" and not is_super_admin(user):
+        cycle_start, _ = get_send_quota_window(user, ref)
+        if cycle_start is not None:
+            stmt = stmt.where(EmailLog.sent_at >= cycle_start)
+    return int((await db.execute(stmt)).scalar() or 0)
+
+
+async def count_user_active_contacts(db: AsyncSession, user: User) -> int:
+    """Count active contacts (leads not unsubscribed/bounced/invalid) owned by *user*."""
+    stmt = select(func.count(Lead.id)).where(
+        owner_clause(Lead, user),
+        or_(
+            Lead.status.is_(None),
+            Lead.status.notin_(["unsubscribed", "bounced", "invalid"]),
+        ),
+    )
+    return int((await db.execute(stmt)).scalar() or 0)
+
+
+async def get_user_usage_counters(
+    db: AsyncSession,
+    user: User,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    ref = now or time_provider.utcnow()
+    used_inboxes = await count_user_inboxes(db, user)
+    used_sends = await count_user_emails_sent(db, user, ref)
+    used_contacts = await count_user_active_contacts(db, user)
+    return compute_billing_snapshot(
+        user,
+        used_inboxes,
+        ref,
+        used_sends=used_sends,
+        used_contacts=used_contacts,
+    )
 
 
 async def enforce_inbox_quota(
@@ -242,16 +565,95 @@ async def enforce_inbox_quota(
     if allow_existing:
         return
     used = await count_user_inboxes(db, user)
-    max_allowed = int(getattr(user, "max_inboxes", 1) or 1)
+    limits = get_plan_limits(user.plan_tier, is_admin_user=False)
+    max_allowed = max(int(getattr(user, "max_inboxes", 0) or 0), int(limits["max_inboxes"]))
     if used >= max_allowed:
+        plan_name = get_plan_display_name(user.plan_tier)
         raise HTTPException(
             status_code=402,
             detail=(
                 f"Inbox limit reached ({used}/{max_allowed} used on your "
-                f"{PLAN_CONFIG.get(user.plan_tier, PLAN_CONFIG['trial'])['name']} plan). "
-                "Upgrade in Billing to connect up to 5 inboxes."
+                f"{plan_name} plan). Upgrade in Billing for higher inbox capacity."
             ),
         )
+
+
+async def enforce_contact_quota(
+    db: AsyncSession,
+    user: User,
+    *,
+    adding_count: int = 1,
+    now: datetime | None = None,
+) -> None:
+    """Enforce plan expiry and active contact quota before creating or importing leads."""
+    if is_super_admin(user):
+        return
+    ref = now or time_provider.utcnow()
+    if is_user_plan_expired(user, ref):
+        raise HTTPException(
+            status_code=402,
+            detail="Your sellGym plan has expired. Upgrade in Billing to add or import new contacts.",
+        )
+    if adding_count <= 0:
+        return
+    limits = get_plan_limits(user.plan_tier, is_admin_user=False)
+    max_contacts = int(limits["max_contacts_limit"])
+    used_contacts = await count_user_active_contacts(db, user)
+    if used_contacts + int(adding_count) > max_contacts:
+        remaining = max(0, max_contacts - used_contacts)
+        plan_name = get_plan_display_name(user.plan_tier)
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                f"Active contact limit reached ({used_contacts:,}/{max_contacts:,} used on your "
+                f"{plan_name} plan; {remaining:,} slot(s) remaining). Upgrade in Billing to scale your contacts."
+            ),
+        )
+
+
+async def check_send_quota(
+    db: AsyncSession,
+    user: User,
+    *,
+    now: datetime | None = None,
+) -> tuple[bool, str, int, int]:
+    """Return (allowed, reason, used_sends, max_sends) without throwing."""
+    if is_super_admin(user):
+        return True, "", 0, 9999999
+    ref = now or time_provider.utcnow()
+    if is_user_plan_expired(user, ref):
+        return False, "plan_expired", 0, 0
+    limits = get_plan_limits(user.plan_tier, is_admin_user=False)
+    max_sends = int(limits["max_emails_limit"])
+    used_sends = await count_user_emails_sent(db, user, ref)
+    if used_sends >= max_sends:
+        return False, "send_quota_exceeded", used_sends, max_sends
+    return True, "", used_sends, max_sends
+
+
+async def enforce_send_quota_or_raise(
+    db: AsyncSession,
+    user: User,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Enforce send quota on manual/campaign start actions with HTTP 402."""
+    allowed, reason, used, limit = await check_send_quota(db, user, now=now)
+    if allowed:
+        return
+    if reason == "plan_expired":
+        raise HTTPException(
+            status_code=402,
+            detail="Your sellGym plan has expired. Upgrade in Billing to launch active campaigns.",
+        )
+    plan_name = get_plan_display_name(user.plan_tier)
+    raise HTTPException(
+        status_code=402,
+        detail=(
+            f"Monthly/trial email send limit reached ({used:,}/{limit:,} sent on your {plan_name} plan). "
+            "Upgrade in Billing to continue sending."
+        ),
+    )
 
 
 async def soft_pause_expired_user_campaigns(
@@ -311,6 +713,91 @@ def verify_razorpay_payment_signature(
         hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(expected, signature.strip())
+
+
+def verify_razorpay_subscription_signature(
+    payment_id: str,
+    subscription_id: str,
+    signature: str,
+    key_secret: str,
+) -> bool:
+    """Verify Razorpay Subscription checkout signature: HMAC-SHA256(payment_id + '|' + subscription_id)."""
+    if not (payment_id and subscription_id and signature and key_secret):
+        return False
+    expected = hmac.new(
+        key_secret.encode("utf-8"),
+        f"{payment_id}|{subscription_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature.strip())
+
+
+async def create_razorpay_subscription(
+    *,
+    plan_id: str,
+    user: User,
+    total_count: int = 120,
+    notes: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a recurring Razorpay Subscription for a configured Razorpay Plan ID."""
+    key_id, key_secret, _ = get_razorpay_credentials()
+    if not key_id or not key_secret:
+        raise HTTPException(503, "Razorpay API credentials are not configured.")
+    if not plan_id:
+        raise HTTPException(400, "Razorpay Plan ID is not configured for this plan tier.")
+
+    payload: dict[str, Any] = {
+        "plan_id": plan_id,
+        "total_count": max(1, int(total_count)),
+        "customer_notify": 1,
+        "notes": {
+            "user_id": str(user.id),
+            "email": user.email,
+            **(notes or {}),
+        },
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            "https://api.razorpay.com/v1/subscriptions",
+            auth=(key_id, key_secret),
+            json=payload,
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(502, f"Unable to initialize Razorpay subscription: {resp.text[:250]}")
+    return resp.json()
+
+
+async def fetch_razorpay_subscription(subscription_id: str) -> dict[str, Any] | None:
+    key_id, key_secret, _ = get_razorpay_credentials()
+    if not key_id or not key_secret or not subscription_id:
+        return None
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(
+            f"https://api.razorpay.com/v1/subscriptions/{subscription_id}",
+            auth=(key_id, key_secret),
+        )
+    if resp.status_code >= 400:
+        return None
+    return resp.json()
+
+
+async def cancel_razorpay_subscription(
+    subscription_id: str,
+    *,
+    cancel_at_cycle_end: bool = True,
+) -> dict[str, Any]:
+    key_id, key_secret, _ = get_razorpay_credentials()
+    if not key_id or not key_secret:
+        raise HTTPException(503, "Razorpay API credentials are not configured.")
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            f"https://api.razorpay.com/v1/subscriptions/{subscription_id}/cancel",
+            auth=(key_id, key_secret),
+            json={"cancel_at_cycle_end": 1 if cancel_at_cycle_end else 0},
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(502, f"Unable to cancel Razorpay subscription: {resp.text[:250]}")
+    return resp.json()
 
 
 def verify_razorpay_webhook_signature(
@@ -970,15 +1457,15 @@ async def _send_renewal_drip_email(
         headline = "15 days left on your current sellGym cycle"
         copy = (
             f"You've already sent <strong>{sent_count:,} emails</strong> and captured "
-            f"<strong>{reply_count:,} replies</strong> in sellGym. Keep your outbound momentum running smoothly by choosing "
-            "<strong>Pro Monthly ($20.99/mo)</strong> or <strong>Pro Yearly ($209.90/yr — save 2 months)</strong> for up to 5 connected inboxes."
+            f"<strong>{reply_count:,} replies</strong> in sellGym. Keep your outbound momentum running smoothly with "
+            "<strong>Solo ($20.99/mo or $209/yr — 5 inboxes)</strong> or <strong>Agency ($49/mo or $490/yr — 10 inboxes)</strong>."
         )
     elif reminder_type == "T_MINUS_7D":
         subject = f"7 days left before active sellGym campaigns auto-pause ({exp_str})"
         headline = "7 days remaining on your sellGym plan"
         copy = (
             f"Your sellGym plan expires on <strong>{exp_str}</strong>. Active outbound sequences automatically soft-pause "
-            "when a plan expires to protect your queue integrity. Renew now so follow-ups keep dispatching on schedule."
+            "when a plan expires to protect your queue integrity. Upgrade or renew now (Solo from $20.99/mo or Agency from $49/mo) so follow-ups keep dispatching on schedule."
         )
     elif reminder_type == "T_MINUS_3D":
         subject = f"Urgent: Only 3 days left on your sellGym plan ({exp_str})"

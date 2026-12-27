@@ -74,11 +74,17 @@ class User(Base):
     marketing_opt_in = Column(Boolean, default=False, nullable=False)
     marketing_unsubscribed_at = Column(DateTime, nullable=True)
     lifecycle_opt_in = Column(Boolean, default=True, nullable=False)
-    # Billing / Plan entitlements (30-day free trial default, 1 inbox -> 5 inboxes paid)
-    plan_tier = Column(String(32), default="trial", nullable=False)  # trial | monthly | yearly | expired | admin_unlimited
+    # Billing / Plan entitlements (14-day free trial default, 2 inboxes -> 5 Solo / 10 Agency paid)
+    plan_tier = Column(String(32), default="trial", nullable=False)  # trial | solo_monthly | solo_yearly | agency_monthly | agency_yearly | monthly | yearly | expired | admin_unlimited
     plan_started_at = Column(DateTime, default=_utcnow, nullable=True)
-    plan_expires_at = Column(DateTime, default=lambda: _utcnow() + timedelta(days=30), nullable=True)
-    max_inboxes = Column(Integer, default=1, nullable=False)
+    plan_expires_at = Column(DateTime, default=lambda: _utcnow() + timedelta(days=14), nullable=True)
+    max_inboxes = Column(Integer, default=2, nullable=False)
+    trial_days_granted = Column(Integer, default=14, nullable=True)
+    trial_eligible = Column(Boolean, default=True, nullable=False)
+    razorpay_customer_id = Column(String(128), nullable=True)
+    razorpay_subscription_id = Column(String(128), nullable=True, index=True)
+    subscription_status = Column(String(32), nullable=True)
+    subscription_current_end = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     api_keys = relationship("APIKey", back_populates="user", cascade="all, delete-orphan")
@@ -1177,10 +1183,12 @@ class Payment(Base):
     __tablename__ = "payments"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
-    plan_tier = Column(String(32), nullable=False)  # monthly | yearly
+    plan_tier = Column(String(32), nullable=False)  # solo_monthly | solo_yearly | agency_monthly | agency_yearly | monthly | yearly
     amount_usd_cents = Column(Integer, nullable=False)
     currency = Column(String(8), nullable=False, default="USD")
     razorpay_order_id = Column(String(128), unique=True, nullable=False, index=True)
+    razorpay_subscription_id = Column(String(128), nullable=True, index=True)
+    razorpay_invoice_id = Column(String(128), nullable=True)
     razorpay_payment_id = Column(String(128), unique=True, nullable=True, index=True)
     razorpay_signature = Column(String(256), nullable=True)
     status = Column(String(32), nullable=False, default="created")  # created | captured | failed | refunded
@@ -1242,6 +1250,17 @@ class BillingReminder(Base):
     plan_expires_at_snapshot = Column(DateTime, nullable=False)
     sent_at = Column(DateTime, default=_utcnow, nullable=False)
     user = relationship("User")
+
+
+class TrialIdentityClaim(Base):
+    """Prevents free-trial reset abuse across normalized aliases or account recreation."""
+    __tablename__ = "trial_identity_claim"
+    id = Column(Integer, primary_key=True, index=True)
+    canonical_email_hash = Column(String(64), unique=True, nullable=False, index=True)
+    oauth_provider = Column(String(32), nullable=True)
+    oauth_sub_hash = Column(String(64), nullable=True, index=True)
+    first_user_id = Column(Integer, nullable=True)
+    claimed_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 class UserActivityEvent(Base):

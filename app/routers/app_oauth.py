@@ -328,7 +328,7 @@ async def _resolve_user_and_login(
         exist = await db.execute(select(User).where(User.username == username))
         if exist.scalar_one_or_none():
             username = f"{username}_{secrets.token_hex(3)}"
-        from app.billing import ensure_user_billing_defaults
+        from app.billing import assign_initial_trial_for_new_user
 
         user = User(
             username=username,
@@ -340,9 +340,11 @@ async def _resolve_user_and_login(
             is_admin=True,
             is_active=True,
         )
-        ensure_user_billing_defaults(user)
         db.add(user)
         await db.flush()
+        await assign_initial_trial_for_new_user(
+            db, user, oauth_provider=provider, oauth_sub=sub
+        )
         # Setup is complete now: the printed setup code must stop working.
         clear_setup_code()
         log.info("First user (admin) created via %s OAuth: %s", provider, email)

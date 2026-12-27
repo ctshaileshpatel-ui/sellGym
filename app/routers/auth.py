@@ -308,7 +308,9 @@ class UserResponse(BaseModel):
     plan_tier: str = "trial"
     plan_started_at: datetime | None = None
     plan_expires_at: datetime | None = None
-    max_inboxes: int = 1
+    max_inboxes: int = 2
+    max_emails_limit: int = 500
+    max_contacts_limit: int = 500
     is_billing_admin: bool = False
     created_at: datetime
 
@@ -584,7 +586,7 @@ async def register(
         raise HTTPException(status_code=409, detail="Username or email already taken")
 
     from app.activity_log import record_user_activity
-    from app.billing import ensure_user_billing_defaults
+    from app.billing import assign_initial_trial_for_new_user
 
     user = User(
         username=data.username,
@@ -596,9 +598,9 @@ async def register(
         is_admin=True,
         is_active=True,
     )
-    ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
+    await assign_initial_trial_for_new_user(db, user)
     await record_user_activity(db, user_id=user.id, event_type="registration", auth_method="password", request=request, user=user)
     # Setup is done: this code must not work again, even if env-provided.
     clear_setup_code()
@@ -667,7 +669,7 @@ async def signup(
 
     from app.activity_log import record_user_activity
     from app.auth import FOUNDER_ADMIN_EMAIL
-    from app.billing import ensure_user_billing_defaults
+    from app.billing import assign_initial_trial_for_new_user
     from app.email_automation import enqueue_lifecycle_email
 
     is_founder = data.email.lower().strip() == FOUNDER_ADMIN_EMAIL
@@ -681,9 +683,9 @@ async def signup(
         is_admin=is_founder,
         is_active=True,
     )
-    ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
+    await assign_initial_trial_for_new_user(db, user)
     await record_user_activity(db, user_id=user.id, event_type="registration", auth_method="password", request=request, user=user)
     await record_user_activity(db, user_id=user.id, event_type="login_success", auth_method="password", request=request, user=user)
     try:
@@ -834,15 +836,18 @@ async def logout(response: Response):
 async def get_me(user=Depends(get_current_user)):
     """Get the currently authenticated user."""
     from app.auth import is_super_admin
-    from app.billing import ensure_user_billing_defaults, is_user_plan_expired
+    from app.billing import ensure_user_billing_defaults, get_plan_limits, is_user_plan_expired
 
     ensure_user_billing_defaults(user)
     super_admin = is_super_admin(user)
+    expired = is_user_plan_expired(user)
     effective_tier = (
         "admin_unlimited"
         if super_admin
-        else ("expired" if is_user_plan_expired(user) else (user.plan_tier or "trial"))
+        else ("expired" if expired else (user.plan_tier or "trial"))
     )
+    limits = get_plan_limits(effective_tier, expired=expired, is_admin_user=super_admin)
+    max_inb = 9999 if super_admin else (0 if expired else max(int(getattr(user, "max_inboxes", 0) or 0), limits["max_inboxes"]))
     return UserResponse(
         id=user.id,
         username=user.username,
@@ -854,7 +859,9 @@ async def get_me(user=Depends(get_current_user)):
         plan_tier=effective_tier,
         plan_started_at=user.plan_started_at,
         plan_expires_at=user.plan_expires_at,
-        max_inboxes=9999 if super_admin else int(getattr(user, "max_inboxes", 1) or 1),
+        max_inboxes=max_inb,
+        max_emails_limit=limits["max_emails_limit"],
+        max_contacts_limit=limits["max_contacts_limit"],
         is_billing_admin=super_admin,
         created_at=user.created_at,
     )
@@ -1332,7 +1339,7 @@ async def create_user(
         raise HTTPException(status_code=409, detail="Username or email already taken")
 
     from app.auth import FOUNDER_ADMIN_EMAIL
-    from app.billing import ensure_user_billing_defaults
+    from app.billing import assign_initial_trial_for_new_user
 
     is_founder = data.email.lower().strip() == FOUNDER_ADMIN_EMAIL
     user = User(
@@ -1343,9 +1350,9 @@ async def create_user(
         is_admin=is_founder,
         is_active=True,
     )
-    ensure_user_billing_defaults(user)
     db.add(user)
     await db.flush()
+    await assign_initial_trial_for_new_user(db, user)
     return user
 
 

@@ -182,8 +182,12 @@ export default function AdminCustomers() {
           >
             <option value="all">All Subscriptions</option>
             <option value="trial">Trial</option>
-            <option value="monthly">Pro Monthly</option>
-            <option value="yearly">Pro Yearly</option>
+            <option value="solo_monthly">Solo Monthly</option>
+            <option value="solo_yearly">Solo Yearly</option>
+            <option value="agency_monthly">Agency Monthly</option>
+            <option value="agency_yearly">Agency Yearly</option>
+            <option value="monthly">Legacy Pro Monthly</option>
+            <option value="yearly">Legacy Pro Yearly</option>
             <option value="expired">Expired</option>
             <option value="admin_unlimited">Admin Unlimited</option>
           </select>

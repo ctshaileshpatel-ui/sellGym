@@ -13,20 +13,26 @@ from app import time as time_provider
 from app.billing import (
     PLAN_CONFIG,
     activate_paid_plan_for_payment,
+    assign_initial_trial_for_new_user,
+    check_send_quota,
     compute_billing_snapshot,
+    enforce_contact_quota,
     enforce_inbox_quota,
+    enforce_send_quota_or_raise,
     ensure_user_billing_defaults,
     is_user_plan_expired,
     mask_email,
     run_billing_lifecycle_sweep,
     soft_pause_expired_user_campaigns,
     verify_razorpay_payment_signature,
+    verify_razorpay_subscription_signature,
     verify_razorpay_webhook_signature,
 )
 from app.models import (
     BillingReminder,
     Campaign,
     CampaignLead,
+    EmailLog,
     Inbox,
     Lead,
     Payment,
@@ -38,17 +44,38 @@ from app.models import (
 
 def test_plan_catalog_pricing_and_limits():
     assert PLAN_CONFIG["trial"]["amount_usd_cents"] == 0
-    assert PLAN_CONFIG["trial"]["duration_days"] == 30
-    assert PLAN_CONFIG["trial"]["max_inboxes"] == 1
+    assert PLAN_CONFIG["trial"]["duration_days"] == 14
+    assert PLAN_CONFIG["trial"]["max_inboxes"] == 2
+    assert PLAN_CONFIG["trial"]["max_emails_limit"] == 500
+    assert PLAN_CONFIG["trial"]["max_contacts_limit"] == 500
 
+    assert PLAN_CONFIG["solo_monthly"]["amount_usd_cents"] == 2099
+    assert PLAN_CONFIG["solo_monthly"]["duration_days"] == 30
+    assert PLAN_CONFIG["solo_monthly"]["max_inboxes"] == 5
+    assert PLAN_CONFIG["solo_monthly"]["max_emails_limit"] == 7500
+    assert PLAN_CONFIG["solo_monthly"]["max_contacts_limit"] == 2500
+
+    assert PLAN_CONFIG["solo_yearly"]["amount_usd_cents"] == 20900
+    assert PLAN_CONFIG["solo_yearly"]["duration_days"] == 365
+    assert PLAN_CONFIG["solo_yearly"]["max_inboxes"] == 5
+    assert PLAN_CONFIG["solo_yearly"]["max_emails_limit"] == 7500
+    assert PLAN_CONFIG["solo_yearly"]["max_contacts_limit"] == 2500
+
+    assert PLAN_CONFIG["agency_monthly"]["amount_usd_cents"] == 4900
+    assert PLAN_CONFIG["agency_monthly"]["duration_days"] == 30
+    assert PLAN_CONFIG["agency_monthly"]["max_inboxes"] == 10
+    assert PLAN_CONFIG["agency_monthly"]["max_emails_limit"] == 25000
+    assert PLAN_CONFIG["agency_monthly"]["max_contacts_limit"] == 10000
+
+    assert PLAN_CONFIG["agency_yearly"]["amount_usd_cents"] == 49000
+    assert PLAN_CONFIG["agency_yearly"]["duration_days"] == 365
+    assert PLAN_CONFIG["agency_yearly"]["max_inboxes"] == 10
+    assert PLAN_CONFIG["agency_yearly"]["max_emails_limit"] == 25000
+    assert PLAN_CONFIG["agency_yearly"]["max_contacts_limit"] == 10000
+
+    # Legacy paid tiers retained read-only for existing customers
     assert PLAN_CONFIG["monthly"]["amount_usd_cents"] == 2099
-    assert PLAN_CONFIG["monthly"]["duration_days"] == 30
-    assert PLAN_CONFIG["monthly"]["max_inboxes"] == 5
-
     assert PLAN_CONFIG["yearly"]["amount_usd_cents"] == 20990
-    assert PLAN_CONFIG["yearly"]["duration_days"] == 365
-    assert PLAN_CONFIG["yearly"]["max_inboxes"] == 5
-
     assert "mega_3yr" not in PLAN_CONFIG
 
 
@@ -144,15 +171,19 @@ async def test_inbox_quota_and_expiry_enforcement(session):
     await session.flush()
 
     assert user.plan_tier == "trial"
-    assert user.max_inboxes == 1
+    assert user.max_inboxes == 2
+    assert abs((user.plan_expires_at - (now + timedelta(days=14))).total_seconds()) < 2
     assert is_user_plan_expired(user, now) is False
 
-    # 1st inbox allowed on trial
+    # Up to 2 inboxes allowed on 14-day trial
     await enforce_inbox_quota(session, user)
     session.add(Inbox(owner_id=user.id, email="sender1@sellgym.in", provider="smtp"))
     await session.flush()
+    await enforce_inbox_quota(session, user)
+    session.add(Inbox(owner_id=user.id, email="sender2@sellgym.in", provider="smtp"))
+    await session.flush()
 
-    # 2nd inbox blocked on trial with HTTP 402
+    # 3rd inbox blocked on trial with HTTP 402
     with pytest.raises(HTTPException) as exc:
         await enforce_inbox_quota(session, user)
     assert exc.value.status_code == 402
@@ -165,6 +196,127 @@ async def test_inbox_quota_and_expiry_enforcement(session):
     with pytest.raises(HTTPException) as exc_exp:
         await enforce_inbox_quota(session, user, allow_existing=True)
     assert exc_exp.value.status_code == 402
+
+
+@pytest.mark.asyncio
+async def test_existing_30d_trial_preserved_and_alias_trial_abuse_blocked(session):
+    now = time_provider.utcnow()
+    # Existing 30-day user created prior to pricing v2 keeps original expiry
+    existing_30d = User(
+        username="legacy30",
+        email="legacy30@sellgym.in",
+        role="user",
+        is_active=True,
+        plan_tier="trial",
+        plan_started_at=now - timedelta(days=5),
+        plan_expires_at=now + timedelta(days=25),
+        max_inboxes=1,
+        trial_days_granted=30,
+    )
+    session.add(existing_30d)
+    await session.flush()
+    ensure_user_billing_defaults(existing_30d, now)
+    assert abs((existing_30d.plan_expires_at - (now + timedelta(days=25))).total_seconds()) < 2
+
+    # New Gmail signup gets 14-day trial once; dotted/+tag alias gets zero extra free trial
+    u1 = User(username="g1", email="founder.test+one@gmail.com", role="user", is_active=True)
+    session.add(u1)
+    await session.flush()
+    granted1 = await assign_initial_trial_for_new_user(session, u1, oauth_provider="google", oauth_sub="sub_1", now=now)
+    assert granted1 is True
+    assert u1.plan_tier == "trial"
+    assert abs((u1.plan_expires_at - (now + timedelta(days=14))).total_seconds()) < 2
+    assert u1.max_inboxes == 2
+
+    u2 = User(username="g2", email="foundertest+two@gmail.com", role="user", is_active=True)
+    session.add(u2)
+    await session.flush()
+    granted2 = await assign_initial_trial_for_new_user(session, u2, oauth_provider="google", oauth_sub="sub_2", now=now)
+    assert granted2 is False
+    assert u2.plan_tier == "expired"
+    assert u2.trial_eligible is False
+
+
+@pytest.mark.asyncio
+async def test_send_and_contact_quotas_and_monthly_reset(session):
+    now = time_provider.utcnow()
+    user = User(username="quser", email="quser@sellgym.in", role="user", is_active=True)
+    session.add(user)
+    await session.flush()
+    await assign_initial_trial_for_new_user(session, user, now=now)
+
+    camp = Campaign(owner_id=user.id, name="Quota Camp", paused=False, status="active")
+    inb = Inbox(owner_id=user.id, email="qsender@sellgym.in", provider="smtp")
+    session.add_all([camp, inb])
+    await session.flush()
+
+    # Contact quota (trial max 500): bulk adding >500 contacts blocked with HTTP 402
+    with pytest.raises(HTTPException) as c_exc:
+        await enforce_contact_quota(session, user, adding_count=501, now=now)
+    assert c_exc.value.status_code == 402
+
+    # Unsubscribed/bounced contacts do not consume active contact slots
+    l1 = Lead(owner_id=user.id, email="active@acme.com", status="active")
+    l2 = Lead(owner_id=user.id, email="unsub@acme.com", status="unsubscribed")
+    session.add_all([l1, l2])
+    await session.flush()
+    await enforce_contact_quota(session, user, adding_count=499, now=now)
+    with pytest.raises(HTTPException):
+        await enforce_contact_quota(session, user, adding_count=500, now=now)
+
+    # Send quota (trial max 500)
+    session.add_all([
+        EmailLog(
+            lead_id=l1.id,
+            campaign_id=camp.id,
+            inbox_id=inb.id,
+            sequence_index=0,
+            subject="Hi",
+            body="Test",
+            sent_at=now - timedelta(hours=1),
+        )
+        for _ in range(500)
+    ])
+    await session.flush()
+    allowed, reason, used, limit = await check_send_quota(session, user, now=now)
+    assert allowed is False
+    assert reason == "send_quota_exceeded"
+    assert used == 500 and limit == 500
+    with pytest.raises(HTTPException) as s_exc:
+        await enforce_send_quota_or_raise(session, user, now=now)
+    assert s_exc.value.status_code == 402
+
+    # Upgrading to Solo Monthly ($20.99, 7,500 sends/mo) immediately unlocks sending & higher contact limit
+    user.plan_tier = "solo_monthly"
+    user.plan_started_at = now
+    user.plan_expires_at = now + timedelta(days=30)
+    user.max_inboxes = 5
+    await session.flush()
+    allowed_solo, _, used_solo, limit_solo = await check_send_quota(session, user, now=now)
+    assert allowed_solo is True
+    assert limit_solo == 7500
+    assert used_solo == 0  # new cycle starts at plan_started_at = now
+
+    # Simulating 7,500 sends in month 1, then advancing 31 days resets monthly quota
+    session.add_all([
+        EmailLog(
+            lead_id=l1.id,
+            campaign_id=camp.id,
+            inbox_id=inb.id,
+            sequence_index=0,
+            subject="Hi",
+            body="Cycle1",
+            sent_at=now + timedelta(minutes=1),
+        )
+        for _ in range(7500)
+    ])
+    await session.flush()
+    assert (await check_send_quota(session, user, now=now + timedelta(days=10)))[0] is False
+    # Extend expiry for next month cycle check -> day 31 resets count to 0
+    user.plan_expires_at = now + timedelta(days=60)
+    allowed_m2, _, used_m2, _ = await check_send_quota(session, user, now=now + timedelta(days=31))
+    assert allowed_m2 is True
+    assert used_m2 == 0
 
 
 @pytest.mark.asyncio
@@ -381,7 +533,7 @@ async def test_super_admin_bypass_rbac_and_tenant_isolation(session):
 
     assert regular.is_admin is False
     assert regular.plan_tier == "trial"
-    assert regular.max_inboxes == 1
+    assert regular.max_inboxes == 2
 
     # Super-admin bypasses inbox cap and never soft-pauses campaigns
     for idx in range(6):
@@ -559,10 +711,10 @@ async def test_end_to_end_checkout_receipt_qr_pdf_refund_and_webhook_security(en
             bob_tok = create_access_token(bob.id, bob.role)
             adm_tok = create_access_token(founder.id, founder.role)
 
-        # 1. Create order (monthly $20.99 USD)
+        # 1. Create order (solo_monthly $20.99 USD)
         ord_res = client.post(
             "/api/billing/create-order",
-            json={"plan_tier": "monthly"},
+            json={"plan_tier": "solo_monthly"},
             headers={"Authorization": f"Bearer {alice_tok}"},
         )
         assert ord_res.status_code == 200
@@ -633,7 +785,7 @@ async def test_end_to_end_checkout_receipt_qr_pdf_refund_and_webhook_security(en
         assert ok_body["ok"] is True
         assert ok_body["receipt_number"].startswith("SG-")
         assert ok_body["resumed_campaigns"] == 1
-        assert ok_body["billing"]["plan_tier"] == "monthly"
+        assert ok_body["billing"]["plan_tier"] == "solo_monthly"
         assert ok_body["billing"]["max_inboxes"] == 5
         raw_token = ok_body["verification_token"]
         assert len(raw_token) == 64
@@ -836,13 +988,13 @@ async def test_yearly_plan_interrupted_checkout_failed_webhook_and_cross_order_r
         async def post(self, url, **kwargs):
             b = kwargs.get("json") or {}
             if "/v1/orders" in url:
-                suffix = "yr1" if b["amount"] == 20990 else "mo2"
+                suffix = "yr1" if b["amount"] == 20900 else "mo2"
                 return _FakeResp(201, {"id": f"order_{suffix}", "amount": b["amount"], "currency": "USD", "status": "created"})
             return _FakeResp(404, {})
 
         async def get(self, url, **kwargs):
             if "/v1/payments/pay_yr_ok" in url:
-                return _FakeResp(200, {"id": "pay_yr_ok", "order_id": "order_yr1", "amount": 20990, "currency": "USD", "status": "captured", "amount_refunded": 0})
+                return _FakeResp(200, {"id": "pay_yr_ok", "order_id": "order_yr1", "amount": 20900, "currency": "USD", "status": "captured", "amount_refunded": 0})
             return _FakeResp(404, {})
 
     monkeypatch.setattr("app.routers.billing.httpx.AsyncClient", _FakeClient)
@@ -861,8 +1013,8 @@ async def test_yearly_plan_interrupted_checkout_failed_webhook_and_cross_order_r
             is_active=True,
             plan_tier="trial",
             plan_started_at=now,
-            plan_expires_at=now + timedelta(days=30),
-            max_inboxes=1,
+            plan_expires_at=now + timedelta(days=14),
+            max_inboxes=2,
         )
         db.add(u)
         await db.commit()
@@ -870,7 +1022,7 @@ async def test_yearly_plan_interrupted_checkout_failed_webhook_and_cross_order_r
         u_tok = create_access_token(u.id, u.role)
 
     # Interrupted checkout (order created, never paid): trial stays intact, zero receipts
-    o1 = client.post("/api/billing/create-order", json={"plan_tier": "yearly"}, headers={"Authorization": f"Bearer {u_tok}"})
+    o1 = client.post("/api/billing/create-order", json={"plan_tier": "solo_yearly"}, headers={"Authorization": f"Bearer {u_tok}"})
     assert o1.status_code == 200
     assert o1.json()["order_id"] == "order_yr1"
     st_mid = client.get("/api/billing/status", headers={"Authorization": f"Bearer {u_tok}"}).json()
@@ -885,11 +1037,11 @@ async def test_yearly_plan_interrupted_checkout_failed_webhook_and_cross_order_r
         headers={"Authorization": f"Bearer {u_tok}"},
     )
     assert v1.status_code == 200
-    assert v1.json()["billing"]["plan_tier"] == "yearly"
+    assert v1.json()["billing"]["plan_tier"] == "solo_yearly"
     assert v1.json()["billing"]["max_inboxes"] == 5
 
     # Second order + attempt to replay pay_yr_ok across order_mo2 -> 409 Conflict
-    o2 = client.post("/api/billing/create-order", json={"plan_tier": "monthly"}, headers={"Authorization": f"Bearer {u_tok}"})
+    o2 = client.post("/api/billing/create-order", json={"plan_tier": "solo_monthly"}, headers={"Authorization": f"Bearer {u_tok}"})
     assert o2.status_code == 200
     sig_replay = hmac.new(key_secret.encode(), b"order_mo2|pay_yr_ok", hashlib.sha256).hexdigest()
     v_replay = client.post(
@@ -966,3 +1118,129 @@ async def test_brevo_https_receipt_email_sends_pdf_attachment(session, monkeypat
     assert req["json"]["attachment"][0]["name"].endswith(".pdf")
     assert "/verify/receipt/" in req["json"]["htmlContent"]
     assert "/api/billing/receipts/" in req["json"]["htmlContent"]
+
+
+@pytest.mark.asyncio
+async def test_razorpay_subscriptions_lifecycle_and_all_webhooks(engine, monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from app import database as adb
+    from app.auth import create_access_token, hash_password
+    from app.main import app
+
+    key_id = "rzp_test_sub_key"
+    key_secret = "rzp_test_sub_secret"
+    wh_secret = "rzp_test_sub_wh"
+    monkeypatch.setenv("RAZORPAY_KEY_ID", key_id)
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", key_secret)
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", wh_secret)
+    monkeypatch.setenv("RAZORPAY_PLAN_AGENCY_MONTHLY", "plan_agency_mo_123")
+    monkeypatch.setenv("RAZORPAY_PLAN_SOLO_MONTHLY", "plan_solo_mo_123")
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, **kwargs):
+            if "/v1/subscriptions/sub_ag_1/cancel" in url:
+                return _FakeResp(200, {"id": "sub_ag_1", "status": "cancelled"})
+            if "/v1/subscriptions" in url:
+                b = kwargs.get("json") or {}
+                return _FakeResp(201, {"id": "sub_ag_1", "plan_id": b["plan_id"], "status": "created"})
+            return _FakeResp(404, {})
+
+        async def get(self, url, **kwargs):
+            if "/v1/subscriptions/sub_ag_1" in url:
+                return _FakeResp(200, {"id": "sub_ag_1", "plan_id": "plan_agency_mo_123", "status": "active"})
+            if "/v1/payments/pay_sub_1" in url:
+                return _FakeResp(200, {"id": "pay_sub_1", "order_id": "order_sub_1", "amount": 4900, "currency": "USD", "status": "captured", "amount_refunded": 0})
+            return _FakeResp(404, {})
+
+    monkeypatch.setattr("app.routers.billing.httpx.AsyncClient", _FakeClient)
+    monkeypatch.setattr("app.billing.httpx.AsyncClient", _FakeClient)
+    monkeypatch.setattr("app.billing._send_smtp_html_email_sync", lambda **kw: True)
+
+    client = TestClient(app)
+    now = time_provider.utcnow()
+    async with adb.AsyncSessionLocal() as db:
+        u = User(
+            username="agency_user",
+            email="agency@sellgym.in",
+            password_hash=hash_password("AgencyPass1"),
+            role="user",
+            is_admin=False,
+            is_active=True,
+            plan_tier="trial",
+            plan_started_at=now,
+            plan_expires_at=now + timedelta(days=14),
+            max_inboxes=2,
+        )
+        db.add(u)
+        await db.commit()
+        u_id = u.id
+        u_tok = create_access_token(u.id, u.role)
+
+    # Create subscription
+    s_res = client.post("/api/billing/create-subscription", json={"plan_tier": "agency_monthly"}, headers={"Authorization": f"Bearer {u_tok}"})
+    assert s_res.status_code == 200
+    assert s_res.json()["subscription_id"] == "sub_ag_1"
+
+    # Verify initial subscription charge -> Agency 10 inboxes, 25k emails/mo, 10k contacts
+    sig = hmac.new(key_secret.encode(), b"pay_sub_1|sub_ag_1", hashlib.sha256).hexdigest()
+    assert verify_razorpay_subscription_signature("pay_sub_1", "sub_ag_1", sig, key_secret) is True
+    v_res = client.post(
+        "/api/billing/verify-subscription",
+        json={"razorpay_subscription_id": "sub_ag_1", "razorpay_payment_id": "pay_sub_1", "razorpay_signature": sig, "plan_tier": "agency_monthly"},
+        headers={"Authorization": f"Bearer {u_tok}"},
+    )
+    assert v_res.status_code == 200
+    v_body = v_res.json()
+    assert v_body["billing"]["plan_tier"] == "agency_monthly"
+    assert v_body["billing"]["max_inboxes"] == 10
+    assert v_body["billing"]["max_emails_limit"] == 25000
+    assert v_body["billing"]["max_contacts_limit"] == 10000
+
+    # All 10 subscription webhook events handled idempotently
+    future_ts = int((now + timedelta(days=60)).timestamp())
+    for idx, evt in enumerate([
+        "subscription.authenticated",
+        "subscription.activated",
+        "subscription.pending",
+        "subscription.halted",
+        "subscription.resumed",
+        "subscription.updated",
+        "subscription.paused",
+        "subscription.charged",
+        "subscription.cancelled",
+        "subscription.completed",
+    ]):
+        body = json.dumps({
+            "event": evt,
+            "payload": {
+                "subscription": {"entity": {"id": "sub_ag_1", "plan_id": "plan_agency_mo_123", "status": "active", "current_end": future_ts, "notes": {"user_id": str(u_id), "plan_tier": "agency_monthly"}}},
+                "payment": {"entity": {"id": f"pay_wh_{idx}", "order_id": f"ord_wh_{idx}", "invoice_id": f"inv_{idx}"}} if evt == "subscription.charged" else {},
+            },
+        }).encode("utf-8")
+        wh_sig = hmac.new(wh_secret.encode(), body, hashlib.sha256).hexdigest()
+        r = client.post("/api/billing/webhook", content=body, headers={"X-Razorpay-Signature": wh_sig, "X-Razorpay-Event-Id": f"evt_sub_{idx}"})
+        assert r.status_code == 200
+
+    # Cancel subscription at cycle end
+    c_res = client.post("/api/billing/cancel-subscription", headers={"Authorization": f"Bearer {u_tok}"})
+    assert c_res.status_code == 200
+    assert c_res.json()["subscription_status"] == "cancelled"
