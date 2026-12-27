@@ -392,13 +392,10 @@ async def create_campaign(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    from app.billing import is_user_plan_expired
+    from app.billing import enforce_send_quota_or_raise
 
-    if not data.paused and is_user_plan_expired(user):
-        raise HTTPException(
-            status_code=402,
-            detail="Your sellGym plan has expired. Upgrade in Billing to launch active campaigns.",
-        )
+    if not data.paused:
+        await enforce_send_quota_or_raise(db, user)
     if data.inbox_ids:
         owned_cnt = await db.scalar(
             select(func.count(Inbox.id)).where(
@@ -668,13 +665,9 @@ async def update_campaign(
         campaign.stop_on_reply = data.stop_on_reply
     if data.paused is not None:
         if data.paused is False:
-            from app.billing import is_user_plan_expired
+            from app.billing import enforce_send_quota_or_raise
 
-            if is_user_plan_expired(user):
-                raise HTTPException(
-                    status_code=402,
-                    detail="Your sellGym plan has expired. Upgrade in Billing to resume campaigns.",
-                )
+            await enforce_send_quota_or_raise(db, user)
         # paused toggle impacts scheduling order and slot existence
         old_paused = campaign.paused
         campaign.paused = data.paused
@@ -2446,6 +2439,13 @@ async def recalculate_campaign_queue(
     ).scalar_one_or_none()
     if campaign is None:
         raise HTTPException(404, "Campaign not found")
+
+    if campaign.owner_id is not None:
+        from app.billing import enforce_contact_quota
+
+        owner_u = await db.get(User, campaign.owner_id)
+        if owner_u is not None:
+            await enforce_contact_quota(db, owner_u, adding_count=1)
     from app.queue_logic import reopen_completed_leads_for_new_steps
     from app.routers.schedule import enqueue_campaign_recalculate
 
@@ -2984,6 +2984,32 @@ async def bulk_add_leads_to_campaign(
     if not campaign_obj:
         raise HTTPException(404, "Campaign not found")
     match_provider = getattr(campaign_obj, "match_lead_provider", False)
+
+    # Enforce active contact quota for newly created leads upfront
+    candidate_emails = {
+        entry.email.strip().lower()
+        for entry in leads_data
+        if entry.email and entry.email.strip()
+    }
+    if candidate_emails:
+        lead_owner_id = campaign_obj.owner_id if campaign_obj.owner_id is not None else user.id
+        owner_filter = (
+            (Lead.owner_id == lead_owner_id) | (Lead.owner_id.is_(None))
+            if user.role == "admin"
+            else (Lead.owner_id == user.id)
+        )
+        existing_emails = set(
+            (
+                await db.execute(
+                    select(Lead.email).where(Lead.email.in_(candidate_emails), owner_filter)
+                )
+            ).scalars().all()
+        )
+        new_leads_needed = len(candidate_emails - existing_emails)
+        if new_leads_needed > 0:
+            from app.billing import enforce_contact_quota
+
+            await enforce_contact_quota(db, user, adding_count=new_leads_needed)
 
     # Check if this campaign has any personalized sequences
     has_personalized = False
@@ -3696,6 +3722,32 @@ async def import_campaign_leads(
         raise HTTPException(404, "Campaign not found")
     match_provider = getattr(campaign_obj, "match_lead_provider", False)
 
+    # Enforce active contact quota for newly created leads upfront
+    candidate_emails = {
+        entry.email.strip().lower()
+        for entry in leads_data
+        if entry.email and entry.email.strip()
+    }
+    if candidate_emails:
+        lead_owner_id = campaign_obj.owner_id if campaign_obj.owner_id is not None else user.id
+        owner_filter = (
+            (Lead.owner_id == lead_owner_id) | (Lead.owner_id.is_(None))
+            if user.role == "admin"
+            else (Lead.owner_id == user.id)
+        )
+        existing_emails = set(
+            (
+                await db.execute(
+                    select(Lead.email).where(Lead.email.in_(candidate_emails), owner_filter)
+                )
+            ).scalars().all()
+        )
+        new_leads_needed = len(candidate_emails - existing_emails)
+        if new_leads_needed > 0:
+            from app.billing import enforce_contact_quota
+
+            await enforce_contact_quota(db, user, adding_count=new_leads_needed)
+
     uploaded_size = getattr(file, "size", None)
     if uploaded_size and uploaded_size > IMPORT_MAX_BYTES:
         raise HTTPException(
@@ -3768,6 +3820,13 @@ async def import_campaign_leads_async(
     campaign = await db.get(Campaign, campaign_id)
     if campaign is None:
         raise HTTPException(404, "Campaign not found")
+
+    if campaign.owner_id is not None:
+        from app.billing import enforce_contact_quota
+
+        owner_u = await db.get(User, campaign.owner_id)
+        if owner_u is not None:
+            await enforce_contact_quota(db, owner_u, adding_count=1)
 
     uploaded_size = getattr(file, "size", None)
     if uploaded_size and uploaded_size > IMPORT_MAX_BYTES:

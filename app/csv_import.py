@@ -268,6 +268,17 @@ async def process_csv_import(
                     ).scalars().all()
                 )
 
+        new_email_candidates = list({
+            email for _row_num, email, _n, _cd, _cells in pending if email not in by_email
+        })
+        if new_email_candidates and campaign_owner_id is not None:
+            from app.billing import enforce_contact_quota
+            from app.models import User
+
+            owner_u = await db.get(User, campaign_owner_id)
+            if owner_u is not None:
+                await enforce_contact_quota(db, owner_u, adding_count=len(new_email_candidates))
+
         created = []
         for _row_num, email, name, custom_data, _cells in pending:
             lead = by_email.get(email)

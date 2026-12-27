@@ -129,8 +129,9 @@ export default function Login({ initialTab = 'signin' }) {
   const requestedPlan = (() => {
     try {
       const p = (new URLSearchParams(window.location.search).get('plan') || '').toLowerCase();
-      if (p === 'mega_3yr') return 'yearly';
-      return ['monthly', 'yearly'].includes(p) ? p : '';
+      if (p === 'monthly') return 'solo_monthly';
+      if (p === 'yearly' || p === 'mega_3yr') return 'solo_yearly';
+      return ['solo_monthly', 'solo_yearly', 'agency_monthly', 'agency_yearly'].includes(p) ? p : '';
     } catch {
       return '';
     }

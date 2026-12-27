@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import httpx
@@ -17,31 +17,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import time as time_provider
 from app.auth import get_current_user, is_super_admin, require_admin
 from app.billing import (
+    CHECKOUT_PAID_PLANS,
+    LEGACY_CHECKOUT_ALIASES,
     PAID_PLANS,
     PLAN_CONFIG,
     _verify_receipt_url,
     activate_paid_plan_for_payment,
     apply_failure_for_payment,
     apply_refund_for_payment,
+    cancel_razorpay_subscription,
     capture_razorpay_payment,
     compute_billing_snapshot,
     count_user_inboxes,
+    create_razorpay_subscription,
     ensure_user_billing_defaults,
     fetch_razorpay_payment,
+    fetch_razorpay_subscription,
     find_receipt_by_token,
     format_usd_cents,
     generate_qr_png_bytes,
     generate_qr_svg_data_uri,
     generate_receipt_pdf_bytes,
     get_plan_display_name,
+    get_plan_limits,
     get_razorpay_credentials,
+    get_razorpay_plan_id,
     get_receipt_raw_token,
+    get_tier_by_razorpay_plan_id,
+    get_user_usage_counters,
     is_billing_admin,
     mask_email,
     run_billing_lifecycle_sweep,
     send_payment_receipt_email,
+    soft_pause_expired_user_campaigns,
     validate_razorpay_payment_entity,
     verify_razorpay_payment_signature,
+    verify_razorpay_subscription_signature,
     verify_razorpay_webhook_signature,
 )
 from app.database import get_db
@@ -66,17 +77,30 @@ class VerifyPaymentRequest(BaseModel):
     razorpay_signature: str = Field(..., min_length=16, max_length=256)
 
 
+class VerifySubscriptionRequest(BaseModel):
+    razorpay_subscription_id: str = Field(..., min_length=4, max_length=128)
+    razorpay_payment_id: str = Field(..., min_length=4, max_length=128)
+    razorpay_signature: str = Field(..., min_length=16, max_length=256)
+    plan_tier: str | None = Field(None, max_length=32)
+
+
 def _public_plan_catalog() -> list[dict]:
-    order = ("trial", "monthly", "yearly")
+    order = ("trial", "solo_monthly", "solo_yearly", "agency_monthly", "agency_yearly")
     return [
         {
             "tier": PLAN_CONFIG[k]["tier"],
             "name": PLAN_CONFIG[k]["name"],
+            "family": PLAN_CONFIG[k].get("family", k),
+            "interval": PLAN_CONFIG[k].get("interval", k),
             "amount_usd_cents": PLAN_CONFIG[k]["amount_usd_cents"],
             "amount_display": PLAN_CONFIG[k]["amount_display"],
             "duration_days": PLAN_CONFIG[k]["duration_days"],
             "max_inboxes": PLAN_CONFIG[k]["max_inboxes"],
+            "max_emails_limit": PLAN_CONFIG[k]["max_emails_limit"],
+            "emails_period": PLAN_CONFIG[k]["emails_period"],
+            "max_contacts_limit": PLAN_CONFIG[k]["max_contacts_limit"],
             "paid": PLAN_CONFIG[k]["paid"],
+            "subscription_enabled": bool(get_razorpay_plan_id(k)) if PLAN_CONFIG[k]["paid"] else False,
         }
         for k in order
     ]
@@ -88,11 +112,12 @@ async def billing_status(
     user: User = Depends(get_current_user),
 ):
     ensure_user_billing_defaults(user)
-    used_inboxes = await count_user_inboxes(db, user)
-    snapshot = compute_billing_snapshot(user, used_inboxes)
+    snapshot = await get_user_usage_counters(db, user)
     key_id, key_secret, _wh = get_razorpay_credentials()
+    catalog = _public_plan_catalog()
     snapshot["razorpay_configured"] = bool(key_id and key_secret)
-    snapshot["plans"] = _public_plan_catalog()
+    snapshot["subscriptions_configured"] = any(p["subscription_enabled"] for p in catalog if p["paid"])
+    snapshot["plans"] = catalog
     await db.commit()
     return snapshot
 
@@ -107,7 +132,7 @@ async def create_billing_order(
     if requested_tier == "mega_3yr":
         raise HTTPException(400, "Selected plan is no longer available")
     plan = PLAN_CONFIG.get(requested_tier)
-    if not plan or requested_tier not in PAID_PLANS or not plan.get("paid"):
+    if not plan or requested_tier not in CHECKOUT_PAID_PLANS or not plan.get("paid"):
         raise HTTPException(400, "Unsupported paid plan tier")
 
     key_id, key_secret, _ = get_razorpay_credentials()
@@ -266,7 +291,7 @@ async def verify_billing_payment(
     if not already_captured:
         await _after_capture_side_effects(db, receipt, payment, user, resumed_ids, background_tasks)
 
-    used_inboxes = await count_user_inboxes(db, user)
+    usage_snap = await get_user_usage_counters(db, user)
     raw_token = get_receipt_raw_token(receipt)
     verify_url = _verify_receipt_url(raw_token) if raw_token else None
     return {
@@ -285,7 +310,188 @@ async def verify_billing_payment(
         if (payment.captured_at or receipt.issued_at)
         else None,
         "resumed_campaigns": len(resumed_ids),
-        "billing": compute_billing_snapshot(user, used_inboxes),
+        "billing": usage_snap,
+    }
+
+
+@router.post("/create-subscription")
+async def create_billing_subscription(
+    payload: CreateOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    requested_tier = (payload.plan_tier or "").strip().lower()
+    if requested_tier == "mega_3yr":
+        raise HTTPException(400, "Selected plan is no longer available")
+    plan = PLAN_CONFIG.get(requested_tier)
+    if not plan or requested_tier not in CHECKOUT_PAID_PLANS or not plan.get("paid"):
+        raise HTTPException(400, "Unsupported paid plan tier")
+
+    key_id, key_secret, _ = get_razorpay_credentials()
+    if not key_id or not key_secret:
+        raise HTTPException(
+            503,
+            "Billing checkout is not configured on this server (missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).",
+        )
+
+    plan_id = get_razorpay_plan_id(requested_tier)
+    if not plan_id:
+        raise HTTPException(
+            400,
+            f"Recurring Razorpay Plan ID is not configured for '{requested_tier}'. Set RAZORPAY_PLAN_{requested_tier.upper()} or use one-time order checkout.",
+        )
+
+    total_count = 10 if plan.get("interval") == "yearly" else 120
+    sub_data = await create_razorpay_subscription(
+        plan_id=plan_id,
+        user=user,
+        total_count=total_count,
+        notes={"plan_tier": requested_tier},
+    )
+    sub_id = str(sub_data.get("id") or "")
+    if not sub_id:
+        raise HTTPException(502, "Razorpay subscription response missing id")
+
+    user.razorpay_subscription_id = sub_id
+    user.subscription_status = str(sub_data.get("status") or "created")
+    await db.commit()
+
+    return {
+        "subscription_id": sub_id,
+        "plan_id": plan_id,
+        "amount": int(plan["amount_usd_cents"]),
+        "currency": "USD",
+        "key_id": key_id,
+        "user_email": user.email,
+        "user_name": user.username,
+        "plan_tier": requested_tier,
+        "plan_name": plan["name"],
+    }
+
+
+@router.post("/verify-subscription")
+async def verify_billing_subscription(
+    payload: VerifySubscriptionRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    key_id, key_secret, _ = get_razorpay_credentials()
+    if not key_id or not key_secret:
+        raise HTTPException(503, "Billing verification key not configured")
+
+    if not verify_razorpay_subscription_signature(
+        payload.razorpay_payment_id,
+        payload.razorpay_subscription_id,
+        payload.razorpay_signature,
+        key_secret,
+    ):
+        raise HTTPException(400, "Invalid subscription payment verification signature")
+
+    sub_data = await fetch_razorpay_subscription(payload.razorpay_subscription_id)
+    plan_id = str((sub_data or {}).get("plan_id") or "")
+    resolved_tier = (
+        get_tier_by_razorpay_plan_id(plan_id)
+        or ((sub_data or {}).get("notes") or {}).get("plan_tier")
+        or (payload.plan_tier or "").strip().lower()
+    )
+    if resolved_tier not in CHECKOUT_PAID_PLANS:
+        raise HTTPException(400, "Unable to match Razorpay subscription to an active sellGym plan tier")
+
+    plan = PLAN_CONFIG[resolved_tier]
+    rp_payment = await fetch_razorpay_payment(payload.razorpay_payment_id, key_id, key_secret)
+    if str(rp_payment.get("status") or "").lower() == "authorized":
+        rp_payment = await capture_razorpay_payment(
+            payload.razorpay_payment_id,
+            int(plan["amount_usd_cents"]),
+            "USD",
+            key_id,
+            key_secret,
+        )
+
+    existing_payment = (
+        await db.execute(
+            select(Payment)
+            .where(Payment.razorpay_payment_id == payload.razorpay_payment_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if existing_payment is not None and existing_payment.user_id != user.id:
+        raise HTTPException(409, "Razorpay payment ID is already linked to another account")
+
+    order_id_val = str(rp_payment.get("order_id") or f"subpay:{payload.razorpay_payment_id}")[:128]
+    if existing_payment is None:
+        existing_payment = Payment(
+            user_id=user.id,
+            plan_tier=resolved_tier,
+            amount_usd_cents=int(plan["amount_usd_cents"]),
+            currency="USD",
+            razorpay_order_id=order_id_val,
+            razorpay_subscription_id=payload.razorpay_subscription_id,
+            razorpay_invoice_id=str(rp_payment.get("invoice_id") or "") or None,
+            status="created",
+        )
+        db.add(existing_payment)
+        await db.flush()
+
+    err = validate_razorpay_payment_entity(rp_payment, existing_payment, require_captured=True)
+    if err:
+        raise HTTPException(400, err)
+
+    already_captured = existing_payment.status == "captured"
+    receipt, resumed_ids = await activate_paid_plan_for_payment(
+        db,
+        existing_payment,
+        razorpay_payment_id=payload.razorpay_payment_id,
+        razorpay_signature=payload.razorpay_signature,
+    )
+    user.razorpay_subscription_id = payload.razorpay_subscription_id
+    user.subscription_status = "active"
+    user.subscription_current_end = existing_payment.billing_period_end
+    await db.commit()
+
+    if not already_captured:
+        await _after_capture_side_effects(db, receipt, existing_payment, user, resumed_ids, background_tasks)
+
+    usage_snap = await get_user_usage_counters(db, user)
+    raw_token = get_receipt_raw_token(receipt)
+    verify_url = _verify_receipt_url(raw_token) if raw_token else None
+    return {
+        "ok": True,
+        "receipt_number": receipt.receipt_number,
+        "verification_token": raw_token,
+        "verify_url": verify_url,
+        "pdf_url": f"/api/billing/payments/{existing_payment.id}/pdf",
+        "qr_data_uri": generate_qr_svg_data_uri(verify_url) if verify_url else "",
+        "plan_name": get_plan_display_name(existing_payment.plan_tier),
+        "amount_display": format_usd_cents(existing_payment.amount_usd_cents),
+        "currency": existing_payment.currency,
+        "status": str(existing_payment.status or "captured").upper(),
+        "transaction_ref": existing_payment.razorpay_payment_id or existing_payment.razorpay_subscription_id,
+        "payment_date": (existing_payment.captured_at or receipt.issued_at).isoformat() + "Z"
+        if (existing_payment.captured_at or receipt.issued_at)
+        else None,
+        "resumed_campaigns": len(resumed_ids),
+        "billing": usage_snap,
+    }
+
+
+@router.post("/cancel-subscription")
+async def cancel_billing_subscription(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    sub_id = (getattr(user, "razorpay_subscription_id", None) or "").strip()
+    if not sub_id:
+        raise HTTPException(400, "No active recurring subscription linked to your account.")
+    res = await cancel_razorpay_subscription(sub_id, cancel_at_cycle_end=True)
+    user.subscription_status = str(res.get("status") or "cancelled")
+    await db.commit()
+    return {
+        "ok": True,
+        "subscription_id": sub_id,
+        "subscription_status": user.subscription_status,
+        "plan_expires_at": user.plan_expires_at.isoformat() + "Z" if user.plan_expires_at else None,
     }
 
 
@@ -536,6 +742,151 @@ async def billing_webhook(
         await db.commit()
         return {"ok": True, "status": "refunded", "order_id": payment.razorpay_order_id}
 
+    if event_name.startswith("subscription."):
+        sub_entity = ((event.get("payload") or {}).get("subscription") or {}).get("entity") or {}
+        sub_id = str(sub_entity.get("id") or "")
+        sub_notes = sub_entity.get("notes") or {}
+        sub_plan_id = str(sub_entity.get("plan_id") or "")
+        resolved_tier = (
+            get_tier_by_razorpay_plan_id(sub_plan_id)
+            or str(sub_notes.get("plan_tier") or "").strip().lower()
+        )
+        sub_user: User | None = None
+        if sub_id:
+            sub_user = (
+                await db.execute(select(User).where(User.razorpay_subscription_id == sub_id))
+            ).scalar_one_or_none()
+        if sub_user is None and sub_notes.get("user_id"):
+            try:
+                sub_user = await db.get(User, int(sub_notes["user_id"]))
+            except (TypeError, ValueError):
+                sub_user = None
+
+        if sub_user is None:
+            wh_row.status = "ignored_unknown_subscription_user"
+            wh_row.processed_at = now
+            await db.commit()
+            return {"ok": True, "ignored": "unknown_subscription_user"}
+
+        if sub_id and not sub_user.razorpay_subscription_id:
+            sub_user.razorpay_subscription_id = sub_id
+
+        current_end_ts = sub_entity.get("current_end")
+        current_end_dt = (
+            datetime.fromtimestamp(int(current_end_ts), tz=timezone.utc).replace(tzinfo=None)
+            if current_end_ts
+            else None
+        )
+
+        if event_name == "subscription.authenticated":
+            sub_user.subscription_status = "authenticated"
+            if current_end_dt:
+                sub_user.subscription_current_end = current_end_dt
+        elif event_name in ("subscription.activated", "subscription.resumed"):
+            sub_user.subscription_status = "active"
+            if resolved_tier in CHECKOUT_PAID_PLANS and not is_super_admin(sub_user):
+                sub_user.plan_tier = resolved_tier
+                sub_user.max_inboxes = int(PLAN_CONFIG[resolved_tier]["max_inboxes"])
+                if current_end_dt and (sub_user.plan_expires_at is None or current_end_dt > sub_user.plan_expires_at):
+                    sub_user.plan_expires_at = current_end_dt
+            if current_end_dt:
+                sub_user.subscription_current_end = current_end_dt
+            # Resume paused_billing campaigns if expiry is in future
+            if sub_user.plan_expires_at is None or sub_user.plan_expires_at > now:
+                from app.models import Campaign
+                paused_camps = list(
+                    (
+                        await db.execute(
+                            select(Campaign).where(
+                                Campaign.owner_id == sub_user.id,
+                                Campaign.status == "paused_billing",
+                            )
+                        )
+                    ).scalars().all()
+                )
+                resumed_ids = []
+                for camp in paused_camps:
+                    camp.paused = False
+                    camp.status = "active"
+                    resumed_ids.append(camp.id)
+                wh_row.status = "processed"
+                wh_row.processed_at = time_provider.utcnow()
+                await db.commit()
+                if resumed_ids:
+                    from app.routers.schedule import enqueue_campaigns_recalculate
+                    await enqueue_campaigns_recalculate(resumed_ids, background_tasks)
+                return {"ok": True, "event": event_name, "resumed_campaigns": len(resumed_ids)}
+        elif event_name == "subscription.charged":
+            pay_id = str(pay_entity.get("id") or "")
+            inv_id = str(pay_entity.get("invoice_id") or sub_entity.get("latest_invoice") or "")
+            if resolved_tier not in CHECKOUT_PAID_PLANS:
+                resolved_tier = sub_user.plan_tier if sub_user.plan_tier in CHECKOUT_PAID_PLANS else "solo_monthly"
+            plan_meta = PLAN_CONFIG[resolved_tier]
+            existing_pay = (
+                await db.execute(
+                    select(Payment)
+                    .where(Payment.razorpay_payment_id == pay_id)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none() if pay_id else None
+            if existing_pay is None:
+                syn_order_id = str(order_id or f"subpay:{pay_id or wh_row.event_id}")[:128]
+                existing_pay = Payment(
+                    user_id=sub_user.id,
+                    plan_tier=resolved_tier,
+                    amount_usd_cents=int(plan_meta["amount_usd_cents"]),
+                    currency="USD",
+                    razorpay_order_id=syn_order_id,
+                    razorpay_subscription_id=sub_id or None,
+                    razorpay_invoice_id=inv_id or None,
+                    razorpay_payment_id=pay_id or None,
+                    status="created",
+                )
+                db.add(existing_pay)
+                await db.flush()
+            already_captured = existing_pay.status == "captured"
+            receipt, resumed_ids = await activate_paid_plan_for_payment(
+                db,
+                existing_pay,
+                razorpay_payment_id=pay_id or None,
+                now=now,
+            )
+            sub_user.subscription_status = "active"
+            if current_end_dt:
+                sub_user.subscription_current_end = current_end_dt
+                if current_end_dt > (sub_user.plan_expires_at or now):
+                    sub_user.plan_expires_at = current_end_dt
+            wh_row.status = "processed"
+            wh_row.processed_at = time_provider.utcnow()
+            await db.commit()
+            if not already_captured:
+                await _after_capture_side_effects(db, receipt, existing_pay, sub_user, resumed_ids, background_tasks)
+            return {"ok": True, "event": event_name, "receipt_number": receipt.receipt_number}
+        elif event_name == "subscription.pending":
+            sub_user.subscription_status = "pending"
+        elif event_name == "subscription.halted":
+            sub_user.subscription_status = "halted"
+            if not is_super_admin(sub_user):
+                await soft_pause_expired_user_campaigns(db, sub_user, now)
+        elif event_name == "subscription.updated":
+            sub_user.subscription_status = str(sub_entity.get("status") or sub_user.subscription_status or "active")
+            if resolved_tier in CHECKOUT_PAID_PLANS and not is_super_admin(sub_user):
+                sub_user.plan_tier = resolved_tier
+                sub_user.max_inboxes = int(PLAN_CONFIG[resolved_tier]["max_inboxes"])
+            if current_end_dt:
+                sub_user.subscription_current_end = current_end_dt
+        elif event_name == "subscription.cancelled":
+            sub_user.subscription_status = "cancelled"
+        elif event_name == "subscription.completed":
+            sub_user.subscription_status = "completed"
+        elif event_name == "subscription.paused":
+            sub_user.subscription_status = "paused"
+
+        wh_row.status = "processed"
+        wh_row.processed_at = time_provider.utcnow()
+        await db.commit()
+        return {"ok": True, "event": event_name, "subscription_status": sub_user.subscription_status}
+
     wh_row.status = "ignored"
     wh_row.processed_at = now
     await db.commit()
@@ -703,7 +1054,7 @@ async def admin_billing_overview(
             if u.plan_tier in PLAN_CONFIG and u.plan_tier in PAID_PLANS:
                 expected_renewals_cents += int(PLAN_CONFIG[u.plan_tier]["amount_usd_cents"])
             else:
-                expected_renewals_cents += int(PLAN_CONFIG["monthly"]["amount_usd_cents"])
+                expected_renewals_cents += int(PLAN_CONFIG["solo_monthly"]["amount_usd_cents"])
 
         if q and q not in (u.email or "").lower() and q not in (u.username or "").lower() and q not in (u.plan_tier or "").lower():
             continue

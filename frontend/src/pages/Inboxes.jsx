@@ -1698,24 +1698,24 @@ export default function Inboxes() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1)) && (
+          {!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 2)) && (
             <Link
               to="/billing"
               className="rounded-lg bg-[#84F500] px-3 py-2 text-xs font-bold text-[#062056] hover:bg-[#75da00] transition-colors no-underline hover:no-underline"
             >
-              Upgrade Plan (5 Inboxes)
+              Upgrade Plan
             </Link>
           )}
           <Button
             variant="default"
             onClick={() => {
-              if (!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 1))) {
+              if (!isSuperAdmin && user && (user.plan_tier === 'expired' || inboxes.length >= (user.max_inboxes || 2))) {
                 setMessage({
                   type: 'error',
                   text:
                     user.plan_tier === 'expired'
                       ? 'Your sellGym plan has expired. Upgrade in Billing to connect or add inboxes.'
-                      : `Inbox limit reached (${inboxes.length}/${user.max_inboxes || 1} on your plan). Upgrade in Billing for up to 5 inboxes.`,
+                      : `Inbox limit reached (${inboxes.length}/${user.max_inboxes || 2} on your plan). Upgrade in Billing for up to 10 inboxes.`,
                 });
                 return;
               }

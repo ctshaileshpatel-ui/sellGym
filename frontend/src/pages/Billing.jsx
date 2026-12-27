@@ -9,6 +9,8 @@ import {
   RiSparklingLine,
   RiTimeLine,
   RiErrorWarningLine,
+  RiSendPlaneLine,
+  RiContactsLine,
 } from 'react-icons/ri';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -44,38 +46,89 @@ function formatDateUtc(iso) {
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-const PLAN_CARDS = [
+const PLAN_TIERS = [
   {
-    tier: 'monthly',
-    title: 'Pro Monthly',
-    price: '$20.99',
-    cadence: '/ month',
-    subtitle: '30-day billing • Up to 5 connected inboxes',
-    cta: 'Subscribe — $20.99/mo',
-    features: [
-      'Up to 5 Gmail, Microsoft, SMTP, or HTTP API inboxes',
-      'Unlimited automated follow-up sequences & warm-up ramp',
-      'Unified Unibox reply detection & auto-stop',
-      'Cryptographic QR & PDF GST-ready USD receipt',
-    ],
+    key: 'solo',
+    title: 'Solo',
+    subtitle: 'For founders, consultants, and solo outbound operators.',
     badge: null,
+    tiers: {
+      monthly: {
+        tier: 'solo_monthly',
+        price: '$20.99',
+        cadence: '/ month',
+        billingNote: 'Billed $20.99 USD every 30 days',
+        cta: 'Subscribe Solo — $20.99/mo',
+      },
+      yearly: {
+        tier: 'solo_yearly',
+        price: '$209',
+        cadence: '/ year',
+        equiv: '$17.42/mo equivalent · Save $42.88/yr',
+        billingNote: 'Billed $209.00 USD once per year (2 months free)',
+        cta: 'Activate Solo Yearly — $209/yr',
+      },
+    },
+    features: [
+      'Up to 5 connected Gmail, Microsoft, SMTP, or HTTP API inboxes',
+      '7,500 outbound emails / month',
+      '2,500 active contacts across campaigns',
+      'Unlimited multi-step sequences & human send jitter',
+      'Unified Unibox reply detection & auto-stop on reply',
+      'Cryptographic QR & PDF USD billing receipts',
+    ],
   },
   {
-    tier: 'yearly',
-    title: 'Pro Yearly',
-    price: '$209.90',
-    cadence: '/ year',
-    subtitle: '365 days • Best value (2 months free)',
-    cta: 'Activate Yearly — $209.90',
+    key: 'agency',
+    title: 'Agency',
+    subtitle: 'Built for growing lead-gen agencies and multi-inbox teams.',
+    badge: 'Best Value · 10 Inboxes',
+    tiers: {
+      monthly: {
+        tier: 'agency_monthly',
+        price: '$49',
+        cadence: '/ month',
+        billingNote: 'Billed $49.00 USD every 30 days',
+        cta: 'Subscribe Agency — $49/mo',
+      },
+      yearly: {
+        tier: 'agency_yearly',
+        price: '$490',
+        cadence: '/ year',
+        equiv: '$40.83/mo equivalent · Save $98/yr',
+        billingNote: 'Billed $490.00 USD once per year (2 months free)',
+        cta: 'Activate Agency Yearly — $490/yr',
+      },
+    },
     features: [
-      'Everything in Pro Monthly for 12 full months',
-      'Up to 5 connected inboxes across team domains',
-      'Priority deliverability alerts & expiry protection',
-      'Annual USD receipt with QR verification',
+      'Up to 10 connected Gmail, Microsoft, SMTP, or HTTP API inboxes',
+      '25,000 outbound emails / month',
+      '10,000 active contacts across campaigns',
+      'Unlimited multi-step sequences & round-robin inbox rotation',
+      'Unified Unibox reply detection & auto-stop on reply',
+      'Cryptographic QR & PDF USD billing receipts',
     ],
-    badge: 'Best Value · 2 Months Free',
   },
 ];
+
+const SUPPORTED_CHECKOUT_TIERS = new Set([
+  'solo_monthly',
+  'solo_yearly',
+  'agency_monthly',
+  'agency_yearly',
+]);
+
+function normalizeRequestedTier(raw) {
+  const key = (raw || '').trim().toLowerCase();
+  if (key === 'monthly') return 'solo_monthly';
+  if (key === 'yearly' || key === 'mega_3yr') return 'solo_yearly';
+  return SUPPORTED_CHECKOUT_TIERS.has(key) ? key : '';
+}
+
+function usagePct(used, limit) {
+  if (!limit || limit <= 0) return 0;
+  return Math.min(100, Math.round((Number(used || 0) / Number(limit)) * 100));
+}
 
 export default function Billing() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -85,7 +138,9 @@ export default function Billing() {
   const [status, setStatus] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [billingCycle, setBillingCycle] = useState('yearly');
   const [busyTier, setBusyTier] = useState(null);
+  const [cancellingSub, setCancellingSub] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [lastReceipt, setLastReceipt] = useState(null);
   const autoTriggeredRef = useRef(false);
@@ -116,32 +171,63 @@ export default function Billing() {
       setBusyTier(planTier);
       try {
         await loadCheckoutScript();
-        const order = await api.post('/billing/create-order', { plan_tier: planTier });
+        const planMeta = (status?.plans || []).find((p) => p.tier === planTier);
+        const useSubscription = Boolean(planMeta?.subscription_enabled);
 
         if (!window.Razorpay) {
           throw new Error('Checkout modal failed to initialize. Disable ad-blockers and retry.');
         }
 
-        const rzp = new window.Razorpay({
-          key: order.key_id,
-          amount: order.amount,
-          currency: order.currency || 'USD',
+        const rzpConfig = {
+          key: '',
           name: 'sellGym',
-          description: `${order.plan_name} — sellGym Subscription`,
-          order_id: order.order_id,
-          prefill: {
-            name: order.user_name || '',
-            email: order.user_email || '',
-          },
-          theme: {
-            color: '#062056',
-          },
+          theme: { color: '#062056' },
           modal: {
             ondismiss: () => {
               setBusyTier(null);
             },
           },
-          handler: async (resp) => {
+        };
+
+        if (useSubscription) {
+          const sub = await api.post('/billing/create-subscription', { plan_tier: planTier });
+          rzpConfig.key = sub.key_id;
+          rzpConfig.subscription_id = sub.subscription_id;
+          rzpConfig.description = `${sub.plan_name} — Recurring sellGym Subscription`;
+          rzpConfig.prefill = { name: sub.user_name || '', email: sub.user_email || '' };
+          rzpConfig.handler = async (resp) => {
+            try {
+              const verified = await api.post('/billing/verify-subscription', {
+                razorpay_subscription_id: resp.razorpay_subscription_id || sub.subscription_id,
+                razorpay_payment_id: resp.razorpay_payment_id,
+                razorpay_signature: resp.razorpay_signature,
+                plan_tier: planTier,
+              });
+              setLastReceipt(verified);
+              notify({
+                type: 'success',
+                message:
+                  verified.resumed_campaigns > 0
+                    ? `Subscription active! ${verified.resumed_campaigns} paused campaign(s) resumed automatically.`
+                    : 'Subscription active! Your receipt has been emailed.',
+              });
+              await checkSetup();
+              await loadBilling();
+            } catch (err) {
+              setErrorMsg(err.message || 'Subscription verification failed. Contact sellgym.support@gmail.com.');
+            } finally {
+              setBusyTier(null);
+            }
+          };
+        } else {
+          const order = await api.post('/billing/create-order', { plan_tier: planTier });
+          rzpConfig.key = order.key_id;
+          rzpConfig.amount = order.amount;
+          rzpConfig.currency = order.currency || 'USD';
+          rzpConfig.order_id = order.order_id;
+          rzpConfig.description = `${order.plan_name} — sellGym Plan`;
+          rzpConfig.prefill = { name: order.user_name || '', email: order.user_email || '' };
+          rzpConfig.handler = async (resp) => {
             try {
               const verified = await api.post('/billing/verify', {
                 razorpay_order_id: resp.razorpay_order_id,
@@ -163,42 +249,60 @@ export default function Billing() {
             } finally {
               setBusyTier(null);
             }
-          },
-        });
+          };
+        }
 
+        const rzp = new window.Razorpay(rzpConfig);
         rzp.on('payment.failed', (failure) => {
           setBusyTier(null);
           const msg = failure?.error?.description || 'Payment was declined or cancelled.';
           setErrorMsg(msg);
         });
-
         rzp.open();
       } catch (e) {
         setBusyTier(null);
         setErrorMsg(e.message || 'Unable to start checkout.');
       }
     },
-    [busyTier, checkSetup, loadBilling, notify],
+    [busyTier, checkSetup, loadBilling, notify, status],
   );
+
+  const handleCancelSubscription = async () => {
+    if (cancellingSub) return;
+    setCancellingSub(true);
+    setErrorMsg('');
+    try {
+      await api.post('/billing/cancel-subscription', {});
+      notify({
+        type: 'success',
+        message: 'Auto-renewal cancelled. Your access continues until the end of your paid period.',
+      });
+      await loadBilling();
+    } catch (e) {
+      setErrorMsg(e.message || 'Unable to cancel subscription.');
+    } finally {
+      setCancellingSub(false);
+    }
+  };
 
   useEffect(() => {
     const rawPreselect = (searchParams.get('plan') || '').trim().toLowerCase();
-    const preselect = rawPreselect === 'mega_3yr' ? 'yearly' : rawPreselect;
-    if (!loading && status && !autoTriggeredRef.current && ['monthly', 'yearly'].includes(preselect)) {
+    const preselect = normalizeRequestedTier(rawPreselect);
+    if (!loading && status && !autoTriggeredRef.current && preselect) {
       autoTriggeredRef.current = true;
-      // Clear query param so page refresh doesn't re-open modal repeatedly
+      setBillingCycle(preselect.endsWith('_monthly') ? 'monthly' : 'yearly');
       setSearchParams({}, { replace: true });
       if (status.razorpay_configured) {
         startCheckout(preselect);
       }
-    } else if (!loading && rawPreselect && !['monthly', 'yearly'].includes(preselect)) {
+    } else if (!loading && rawPreselect && !preselect) {
       setSearchParams({}, { replace: true });
     }
   }, [loading, status, searchParams, setSearchParams, startCheckout]);
 
-  const quotaPercent = status
-    ? Math.min(100, Math.round(((status.used_inboxes || 0) / Math.max(1, status.max_inboxes || 1)) * 100))
-    : 0;
+  const inboxPct = status ? usagePct(status.used_inboxes, status.max_inboxes) : 0;
+  const sendPct = status ? usagePct(status.used_sends, status.max_emails_limit) : 0;
+  const contactPct = status ? usagePct(status.used_contacts, status.max_contacts_limit) : 0;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-8 max-w-6xl mx-auto w-full space-y-8">
@@ -317,30 +421,75 @@ export default function Billing() {
                 {status.is_super_admin || status.plan_tier === 'admin_unlimited'
                   ? 'Super-Admin founder entitlement · Never expires'
                   : status.plan_tier === 'trial' && !status.is_expired
-                    ? `1-Month Free Trial (1 inbox, $0) · Ends ${formatDateUtc(status.plan_expires_at)}`
+                    ? `Free Trial (no card required) · Ends ${formatDateUtc(status.plan_expires_at)}`
                     : `${status.is_expired ? 'Expired on ' : 'Valid until '}${formatDateUtc(status.plan_expires_at)}`}
               </span>
             </p>
+            {status.razorpay_subscription_id && (
+              <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 pt-2 border-t border-slate-100">
+                <span>Auto-renew: <strong className="uppercase">{status.subscription_status || 'active'}</strong></span>
+                {status.subscription_status !== 'cancelled' && (
+                  <button
+                    type="button"
+                    disabled={cancellingSub}
+                    onClick={handleCancelSubscription}
+                    className="text-red-600 hover:underline font-semibold"
+                  >
+                    {cancellingSub ? 'Cancelling…' : 'Cancel Renewal'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Connected Inboxes</span>
-              <RiMailLine className="text-lg text-[#062056]" />
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Inboxes</span>
+                <span className="text-xs font-bold text-[#062056]">
+                  {status.used_inboxes} / {status.is_super_admin ? '∞' : status.max_inboxes}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${!status.is_super_admin && status.used_inboxes >= status.max_inboxes ? 'bg-amber-500' : 'bg-[#68C800]'}`}
+                  style={{ width: status.is_super_admin ? '100%' : `${inboxPct}%` }}
+                />
+              </div>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-[#062056]">{status.used_inboxes}</span>
-              <span className="text-sm text-slate-500">
-                / {status.is_super_admin || status.plan_tier === 'admin_unlimited' ? 'Unlimited' : `${status.max_inboxes} max`}
-              </span>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                  <RiSendPlaneLine /> Emails {status.plan_tier === 'trial' ? '(Trial)' : '/ Mo'}
+                </span>
+                <span className="text-xs font-bold text-[#062056]">
+                  {(status.used_sends ?? 0).toLocaleString()} / {status.is_super_admin ? '∞' : (status.max_emails_limit ?? 0).toLocaleString()}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${!status.is_super_admin && sendPct >= 90 ? 'bg-amber-500' : 'bg-[#062056]'}`}
+                  style={{ width: status.is_super_admin ? '100%' : `${sendPct}%` }}
+                />
+              </div>
             </div>
-            <div className="mt-2.5 h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  !status.is_super_admin && status.used_inboxes >= status.max_inboxes ? 'bg-amber-500' : 'bg-[#68C800]'
-                }`}
-                style={{ width: status.is_super_admin ? '100%' : `${quotaPercent}%` }}
-              />
+
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                  <RiContactsLine /> Active Contacts
+                </span>
+                <span className="text-xs font-bold text-[#062056]">
+                  {(status.used_contacts ?? 0).toLocaleString()} / {status.is_super_admin ? '∞' : (status.max_contacts_limit ?? 0).toLocaleString()}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${!status.is_super_admin && contactPct >= 90 ? 'bg-amber-500' : 'bg-emerald-600'}`}
+                  style={{ width: status.is_super_admin ? '100%' : `${contactPct}%` }}
+                />
+              </div>
             </div>
           </div>
 
@@ -351,8 +500,8 @@ export default function Billing() {
               </span>
               <p className="text-xs text-slate-200 mt-2 leading-relaxed">
                 {status.is_super_admin || user?.is_super_admin
-                  ? 'Full unrestricted system visibility enabled. Billing pauses, trial countdowns, and inbox caps are bypassed for your account.'
-                  : 'Unibox, analytics, and lead history never lock. Renewing extends from your current expiry date and auto-resumes paused campaigns.'}
+                  ? 'Full unrestricted system visibility enabled. Billing pauses, trial countdowns, and quotas are bypassed for your account.'
+                  : 'Unibox, analytics, and lead history never lock. Upgrading immediately increases your inbox, email, and contact limits and resumes paused campaigns.'}
               </p>
             </div>
             {status.is_super_admin || user?.is_super_admin ? (
@@ -363,8 +512,9 @@ export default function Billing() {
                 Open Admin Panel →
               </Link>
             ) : (
-              <div className="text-[11px] text-slate-300 mt-3">
-                All plans billed cleanly in USD.
+              <div className="text-[11px] text-slate-300 mt-3 flex items-center gap-1.5">
+                <RiMailLine />
+                <span>All plans billed cleanly in USD.</span>
               </div>
             )}
           </div>
@@ -374,48 +524,89 @@ export default function Billing() {
       {/* Paid Upgrade Cards (hidden for Super-Admin) */}
       {!(status?.is_super_admin || user?.is_super_admin || status?.plan_tier === 'admin_unlimited') && (
       <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-[#062056]">Upgrade or Renew in USD</h2>
-          {status && !status.razorpay_configured && (
-            <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1">
-              Checkout keys not configured in environment yet
-            </span>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+          <div>
+            <h2 className="text-lg font-bold text-[#062056]">Choose Your Plan in USD</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Switch anytime. Yearly plans give you 2 months free.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {status && !status.razorpay_configured && (
+              <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1">
+                Checkout keys not configured in environment yet
+              </span>
+            )}
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setBillingCycle('monthly')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  billingCycle === 'monthly'
+                    ? 'bg-[#062056] text-white'
+                    : 'text-slate-600 hover:text-[#062056]'
+                }`}
+              >
+                Monthly
+              </button>
+              <button
+                type="button"
+                onClick={() => setBillingCycle('yearly')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 ${
+                  billingCycle === 'yearly'
+                    ? 'bg-[#062056] text-white'
+                    : 'text-slate-600 hover:text-[#062056]'
+                }`}
+              >
+                <span>Yearly</span>
+                <span className="rounded-full bg-[#84F500] px-2 py-0.5 text-[10px] font-extrabold text-[#062056]">
+                  2 Months Free
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
-          {PLAN_CARDS.map((card) => {
-            const isHighlighted = card.tier === 'yearly';
-            const isBusy = busyTier === card.tier;
+          {PLAN_TIERS.map((plan) => {
+            const tierInfo = plan.tiers[billingCycle];
+            const isHighlighted = plan.key === 'agency';
+            const isCurrent = status?.plan_tier === tierInfo.tier && !status?.is_expired;
+            const isBusy = busyTier === tierInfo.tier;
             return (
               <div
-                key={card.tier}
+                key={plan.key}
                 className={`relative rounded-2xl p-6 flex flex-col justify-between transition-all ${
                   isHighlighted
                     ? 'border-2 border-[#062056] bg-white shadow-lg'
                     : 'border border-slate-200 bg-white shadow-sm hover:shadow-md'
                 }`}
               >
-                {card.badge && (
-                  <span
-                    className={`absolute -top-3 right-5 px-3 py-0.5 rounded-full text-[11px] font-bold shadow-sm flex items-center gap-1 ${
-                      card.tier === 'yearly'
-                        ? 'bg-[#84F500] text-[#062056]'
-                        : 'bg-[#062056] text-white'
-                    }`}
-                  >
+                {plan.badge && (
+                  <span className="absolute -top-3 right-5 px-3 py-0.5 rounded-full text-[11px] font-bold shadow-sm flex items-center gap-1 bg-[#84F500] text-[#062056]">
                     <RiSparklingLine />
-                    {card.badge}
+                    {plan.badge}
                   </span>
                 )}
                 <div>
-                  <h3 className="text-base font-bold text-[#062056]">{card.title}</h3>
-                  <div className="mt-3 flex items-baseline gap-1.5">
-                    <span className="text-3xl font-extrabold text-[#062056]">{card.price}</span>
-                    <span className="text-xs font-medium text-slate-500">USD {card.cadence}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-lg font-bold text-[#062056]">{plan.title}</h3>
+                    {isCurrent && (
+                      <span className="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[11px] font-bold">
+                        Current Plan
+                      </span>
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500 mt-1.5">{card.subtitle}</p>
+                  <p className="text-xs text-slate-500 mt-1">{plan.subtitle}</p>
+                  <div className="mt-4 flex items-baseline gap-1.5">
+                    <span className="text-3xl font-extrabold text-[#062056]">{tierInfo.price}</span>
+                    <span className="text-xs font-medium text-slate-500">USD {tierInfo.cadence}</span>
+                  </div>
+                  {tierInfo.equiv ? (
+                    <p className="text-xs font-semibold text-emerald-700 mt-1">{tierInfo.equiv}</p>
+                  ) : (
+                    <p className="text-xs text-slate-500 mt-1">{tierInfo.billingNote}</p>
+                  )}
                   <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
-                    {card.features.map((feat) => (
+                    {plan.features.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
                         <RiCheckLine className="text-[#68C800] text-base shrink-0 mt-0.5" />
                         <span>{feat}</span>
@@ -427,14 +618,14 @@ export default function Billing() {
                 <button
                   type="button"
                   disabled={!!busyTier || (status && !status.razorpay_configured)}
-                  onClick={() => startCheckout(card.tier)}
+                  onClick={() => startCheckout(tierInfo.tier)}
                   className={`mt-6 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50 ${
                     isHighlighted
                       ? 'bg-[#062056] text-white hover:bg-[#0B2F70]'
                       : 'bg-slate-900 text-white hover:bg-slate-800'
                   }`}
                 >
-                  {isBusy ? 'Opening Secure Checkout…' : card.cta}
+                  {isBusy ? 'Opening Secure Checkout…' : isCurrent ? `Renew ${plan.title}` : tierInfo.cta}
                 </button>
               </div>
             );

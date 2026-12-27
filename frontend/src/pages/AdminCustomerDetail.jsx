@@ -308,6 +308,8 @@ export default function AdminCustomerDetail() {
             <div><span className="text-slate-500 block text-xs">Started</span><strong>{fmt(sub.plan_started_at)}</strong></div>
             <div><span className="text-slate-500 block text-xs">Expires</span><strong>{sub.plan_expires_at ? fmt(sub.plan_expires_at) : 'Never'}</strong></div>
             <div><span className="text-slate-500 block text-xs">Inbox Quota</span><strong>{sub.used_inboxes} / {sub.max_inboxes}</strong></div>
+            <div><span className="text-slate-500 block text-xs">Email Sends Quota</span><strong>{(sub.used_sends ?? 0).toLocaleString()} / {(sub.max_emails_limit ?? 0).toLocaleString()}</strong></div>
+            <div><span className="text-slate-500 block text-xs">Active Contacts</span><strong>{(sub.used_contacts ?? 0).toLocaleString()} / {(sub.max_contacts_limit ?? 0).toLocaleString()}</strong></div>
             <div><span className="text-slate-500 block text-xs">Days Remaining</span><strong>{sub.days_remaining ?? '—'}</strong></div>
             <div><span className="text-slate-500 block text-xs">Status</span><strong>{sub.is_expired ? 'Expired' : 'Active'}</strong></div>
           </div>
