@@ -1021,8 +1021,8 @@
               type="button"
               id="pricing-toggle-monthly"
               data-pricing-toggle="monthly"
-              aria-pressed="false"
-              class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-[#062056] transition-colors"
+              aria-pressed="true"
+              class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-[#062056] text-white transition-colors"
             >
               Monthly Billing
             </button>
@@ -1030,8 +1030,8 @@
               type="button"
               id="pricing-toggle-yearly"
               data-pricing-toggle="yearly"
-              aria-pressed="true"
-              class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-[#062056] text-white transition-colors flex items-center gap-2"
+              aria-pressed="false"
+              class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-[#062056] transition-colors flex items-center gap-2"
             >
               <span>Yearly Billing</span>
               <span class="rounded-full bg-[#84F500] px-2 py-0.5 text-[10px] font-extrabold text-[#062056]">Save 2 Months</span>
@@ -1074,10 +1074,10 @@
               <h3 class="text-xl font-extrabold text-[#062056]">Solo</h3>
               <p class="text-sm text-slate-500 mt-1">For founders and solo outbound operators.</p>
               <div class="mt-6 flex items-baseline gap-1" data-plan-price="solo">
-                <span class="text-4xl font-extrabold text-[#062056]" data-price-monthly="$20.99" data-price-yearly="$209">$209</span>
-                <span class="text-sm font-medium text-slate-500" data-cadence-monthly="USD / mo" data-cadence-yearly="USD / yr">USD / yr</span>
+                <span class="text-4xl font-extrabold text-[#062056]" data-price-monthly="$20.99" data-price-yearly="$209">$20.99</span>
+                <span class="text-sm font-medium text-slate-500" data-cadence-monthly="USD / mo" data-cadence-yearly="USD / yr">USD / mo</span>
               </div>
-              <p class="text-xs font-semibold text-emerald-700 mt-1" data-note-monthly="Billed $20.99 monthly · 5 inboxes" data-note-yearly="Effective $17.42/mo · Save $42.88/yr">$17.42/mo equivalent · Save $42.88/yr</p>
+              <p class="text-xs font-semibold text-emerald-700 mt-1" data-note-monthly="Billed $20.99 monthly · 5 inboxes" data-note-yearly="Effective $17.42/mo · Save $42.88/yr">Billed $20.99 monthly · 5 inboxes</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-700">
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>5</strong> Connected Inboxes</li>
                 <li class="flex items-center gap-2"><span class="text-emerald-600 font-bold">✓</span> <strong>7,500</strong> Emails / month</li>
@@ -1088,14 +1088,14 @@
             </div>
             <a
               id="cta-plan-solo"
-              href="https://app.sellgym.in/signup?plan=solo_yearly"
+              href="https://app.sellgym.in/signup?plan=solo_monthly"
               data-href-monthly="https://app.sellgym.in/signup?plan=solo_monthly"
               data-href-yearly="https://app.sellgym.in/signup?plan=solo_yearly"
               data-cta-monthly="Start Solo — $20.99/mo"
               data-cta-yearly="Start Solo — $209/yr"
               class="mt-8 w-full text-center rounded-2xl bg-[#062056] py-3.5 text-sm font-extrabold text-white hover:bg-[#0B2F70] transition-colors"
             >
-              Start Solo — $209/yr
+              Start Solo — $20.99/mo
             </a>
           </div>
 
@@ -1109,10 +1109,10 @@
               <h3 class="text-xl font-extrabold">Agency</h3>
               <p class="text-sm text-slate-300 mt-1">High-volume multi-inbox rotation for agencies &amp; teams.</p>
               <div class="mt-6 flex items-baseline gap-1" data-plan-price="agency">
-                <span class="text-4xl font-extrabold text-[#84F500]" data-price-monthly="$49" data-price-yearly="$490">$490</span>
-                <span class="text-sm font-medium text-slate-300" data-cadence-monthly="USD / mo" data-cadence-yearly="USD / yr">USD / yr</span>
+                <span class="text-4xl font-extrabold text-[#84F500]" data-price-monthly="$49" data-price-yearly="$490">$49</span>
+                <span class="text-sm font-medium text-slate-300" data-cadence-monthly="USD / mo" data-cadence-yearly="USD / yr">USD / mo</span>
               </div>
-              <p class="text-xs font-semibold text-[#84F500] mt-1" data-note-monthly="Billed $49 monthly · 10 inboxes" data-note-yearly="$40.83/mo equivalent · Save $98/yr">$40.83/mo equivalent · Save $98/yr</p>
+              <p class="text-xs font-semibold text-[#84F500] mt-1" data-note-monthly="Billed $49 monthly · 10 inboxes" data-note-yearly="$40.83/mo equivalent · Save $98/yr">Billed $49 monthly · 10 inboxes</p>
               <ul class="mt-6 space-y-3 text-sm text-slate-100">
                 <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> <strong>10</strong> Connected Inboxes</li>
                 <li class="flex items-center gap-2"><span class="text-[#84F500] font-bold">✓</span> <strong>25,000</strong> Emails / month</li>
@@ -1123,14 +1123,14 @@
             </div>
             <a
               id="cta-plan-agency"
-              href="https://app.sellgym.in/signup?plan=agency_yearly"
+              href="https://app.sellgym.in/signup?plan=agency_monthly"
               data-href-monthly="https://app.sellgym.in/signup?plan=agency_monthly"
               data-href-yearly="https://app.sellgym.in/signup?plan=agency_yearly"
               data-cta-monthly="Start Agency — $49/mo"
               data-cta-yearly="Start Agency — $490/yr"
               class="mt-8 w-full text-center rounded-2xl bg-[#84F500] py-3.5 text-sm font-extrabold text-[#062056] shadow-glow hover:bg-[#76dc00] transition-colors"
             >
-              Start Agency — $490/yr
+              Start Agency — $49/mo
             </a>
           </div>
         </div>

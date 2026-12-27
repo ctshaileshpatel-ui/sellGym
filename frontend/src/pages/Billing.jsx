@@ -138,7 +138,7 @@ export default function Billing() {
   const [status, setStatus] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [billingCycle, setBillingCycle] = useState('yearly');
+  const [billingCycle, setBillingCycle] = useState('monthly');
   const [busyTier, setBusyTier] = useState(null);
   const [cancellingSub, setCancellingSub] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
