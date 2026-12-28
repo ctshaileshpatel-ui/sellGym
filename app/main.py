@@ -74,6 +74,7 @@ from app.routers import admin_email_marketing as admin_email_marketing_router
 from app.routers import admin_marketing_templates as admin_marketing_templates_router
 from app.routers import inbound as inbound_router
 from app.routers import studio as studio_router
+from app.routers import lead_finder as lead_finder_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -505,6 +506,9 @@ app.include_router(inbound_router.admin_router, dependencies=_auth_deps)
 # Email Design Studio (public image media/assets + authenticated CRUD/preview/test)
 app.include_router(studio_router.public_router)
 app.include_router(studio_router.router, dependencies=_auth_deps)
+
+# ICP-to-Lead Discovery Engine (feature-flagged: returns 404 when disabled)
+app.include_router(lead_finder_router.router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

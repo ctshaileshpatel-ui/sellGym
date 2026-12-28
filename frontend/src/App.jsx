@@ -10,7 +10,7 @@ import SplashScreen from './components/SplashScreen';
 import { DarkModeProvider } from './context/DarkModeContext';
 import { SystemHealthProvider } from './context/SystemHealthContext';
 import { NotificationsProvider } from './context/NotificationsContext';
-import { ENABLE_EMAIL_STUDIO } from './config/features';
+import { ENABLE_EMAIL_STUDIO, ENABLE_LEAD_FINDER } from './config/features';
 
 // Route-level code splitting with retry protection keeps initial paint fast
 // and recovers cleanly from stale deploy chunks without blank screens.
@@ -27,6 +27,7 @@ const EmailStudio = lazyWithRetry(() => import('./pages/EmailStudio'));
 const SystemHealth = lazyWithRetry(() => import('./pages/SystemHealth'));
 const Leads = lazyWithRetry(() => import('./pages/Leads'));
 const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
+const LeadFinder = lazyWithRetry(() => import('./pages/LeadFinder'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'));
 const Login = lazyWithRetry(() => import('./pages/Login'));
 const ForgotPassword = lazyWithRetry(() => import('./pages/ForgotPassword'));
@@ -108,6 +109,7 @@ function AppRoutes() {
                     <Route path="/studio/signatures" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
+                    <Route path="/lead-finder" element={ENABLE_LEAD_FINDER ? <LeadFinder /> : <Navigate to="/leads" replace />} />
                     <Route path="/inboxes" element={<Inboxes />} />
                     <Route path="/unibox" element={<Unibox />} />
                     <Route path="/schedule" element={<Schedule />} />

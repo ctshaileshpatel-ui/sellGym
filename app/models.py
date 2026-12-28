@@ -1589,3 +1589,279 @@ class StudioAsset(Base):
     byte_size = Column(Integer, nullable=False, default=0)
     data = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Lead Finder — ICP-to-Lead Discovery Engine Models
+# ---------------------------------------------------------------------------
+
+class ICPProfile(Base):
+    """Saved Ideal Customer Profile (ICP) filter + scoring definition per tenant."""
+
+    __tablename__ = "lf_icp_profile"
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, nullable=True)
+
+    industries = Column(JSON, nullable=False, default=list)
+    sub_industries = Column(JSON, nullable=False, default=list)
+    countries = Column(JSON, nullable=False, default=list)
+    states = Column(JSON, nullable=False, default=list)
+    cities = Column(JSON, nullable=False, default=list)
+    company_size_min = Column(Integer, nullable=True)
+    company_size_max = Column(Integer, nullable=True)
+    company_types = Column(JSON, nullable=False, default=list)
+    keywords = Column(JSON, nullable=False, default=list)
+    excluded_keywords = Column(JSON, nullable=False, default=list)
+    target_designations = Column(JSON, nullable=False, default=list)
+
+    require_website = Column(Boolean, nullable=False, default=True)
+    require_public_email = Column(Boolean, nullable=False, default=True)
+    allow_inferred_email = Column(Boolean, nullable=False, default=False)
+    exclude_free_emails = Column(Boolean, nullable=False, default=True)
+    exclude_role_based_emails = Column(Boolean, nullable=False, default=False)
+    source_mode = Column(String(32), nullable=False, default="free")
+    scoring_weights = Column(JSON, nullable=False, default=dict)
+
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    jobs = relationship("DiscoveryJob", back_populates="icp_profile")
+
+
+class DiscoveryProvider(Base):
+    """Per-tenant discovery provider health, enablement, and quota usage."""
+
+    __tablename__ = "lf_discovery_provider"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "provider_key", name="uq_lf_provider_owner_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider_key = Column(String(64), nullable=False, index=True)
+    display_name = Column(String(120), nullable=False)
+    tier = Column(String(32), nullable=False, default="free")  # free | optional
+    is_enabled = Column(Boolean, nullable=False, default=True)
+    status = Column(String(32), nullable=False, default="healthy")  # healthy | degraded | disabled | rate_limited
+    daily_limit = Column(Integer, nullable=False, default=500)
+    monthly_limit = Column(Integer, nullable=False, default=10000)
+    daily_used = Column(Integer, nullable=False, default=0)
+    monthly_used = Column(Integer, nullable=False, default=0)
+    last_reset_date = Column(String(16), nullable=True)  # YYYY-MM-DD / YYYY-MM
+    last_error = Column(Text, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class DiscoveryJob(Base):
+    """Durable background discovery job with funnel counters and checkpoint state."""
+
+    __tablename__ = "lf_discovery_job"
+    __table_args__ = (
+        Index("ix_lf_job_owner_status", "owner_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    icp_profile_id = Column(Integer, ForeignKey("lf_icp_profile.id", ondelete="SET NULL"), nullable=True, index=True)
+    background_job_id = Column(Integer, ForeignKey("background_job.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(32), nullable=False, default="queued")
+    source_mode = Column(String(32), nullable=False, default="free")
+    target_company_limit = Column(Integer, nullable=False, default=25)
+
+    seed_domains = Column(JSON, nullable=False, default=list)
+    seed_rows = Column(JSON, nullable=False, default=list)
+    queries_used = Column(JSON, nullable=False, default=list)
+    providers_used = Column(JSON, nullable=False, default=list)
+
+    companies_found = Column(Integer, nullable=False, default=0)
+    websites_crawled = Column(Integer, nullable=False, default=0)
+    people_extracted = Column(Integer, nullable=False, default=0)
+    emails_found = Column(Integer, nullable=False, default=0)
+    verified_count = Column(Integer, nullable=False, default=0)
+    published_count = Column(Integer, nullable=False, default=0)
+    inferred_count = Column(Integer, nullable=False, default=0)
+    failed_domains = Column(Integer, nullable=False, default=0)
+
+    ai_calls_used = Column(Integer, nullable=False, default=0)
+    ai_tokens_used = Column(Integer, nullable=False, default=0)
+    provider_requests_used = Column(Integer, nullable=False, default=0)
+
+    checkpoint_state = Column(JSON, nullable=False, default=dict)
+    error_message = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    icp_profile = relationship("ICPProfile", back_populates="jobs")
+
+
+class DiscoveredCompany(Base):
+    """Deduplicated organization record per tenant."""
+
+    __tablename__ = "lf_discovered_company"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "domain", name="uq_lf_company_owner_domain"),
+        Index("ix_lf_company_owner_status", "owner_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    icp_profile_id = Column(Integer, ForeignKey("lf_icp_profile.id", ondelete="SET NULL"), nullable=True, index=True)
+    discovery_job_id = Column(Integer, ForeignKey("lf_discovery_job.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    name = Column(String(255), nullable=False)
+    domain = Column(String(255), nullable=False, index=True)
+    website_url = Column(String(500), nullable=False)
+    industry = Column(String(160), nullable=True)
+    sub_industry = Column(String(160), nullable=True)
+    company_type = Column(String(80), nullable=True)
+    country = Column(String(120), nullable=True)
+    state = Column(String(120), nullable=True)
+    city = Column(String(120), nullable=True)
+    address = Column(String(500), nullable=True)
+    employee_estimate = Column(Integer, nullable=True)
+    employee_range = Column(String(64), nullable=True)
+    description = Column(Text, nullable=True)
+    legitimacy_signals = Column(JSON, nullable=False, default=dict)
+
+    crawl_status = Column(String(32), nullable=False, default="pending")
+    crawl_error = Column(Text, nullable=True)
+    status = Column(String(32), nullable=False, default="new")  # new | saved | excluded | imported
+    notes = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    people = relationship("DiscoveredPerson", back_populates="company", cascade="all, delete-orphan")
+    emails = relationship("DiscoveredEmail", back_populates="company", cascade="all, delete-orphan")
+    evidences = relationship("LeadEvidence", back_populates="company", cascade="all, delete-orphan")
+    scores = relationship("LeadScore", back_populates="company", cascade="all, delete-orphan")
+
+
+class DiscoveredPerson(Base):
+    """Extracted decision-maker / team contact linked to a discovered company."""
+
+    __tablename__ = "lf_discovered_person"
+    __table_args__ = (
+        Index("ix_lf_person_owner_company", "owner_id", "company_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    company_id = Column(Integer, ForeignKey("lf_discovered_company.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    full_name = Column(String(200), nullable=False)
+    first_name = Column(String(100), nullable=True)
+    last_name = Column(String(100), nullable=True)
+    title_raw = Column(String(200), nullable=True)
+    role_category = Column(String(48), nullable=False, default="other_decision_maker")
+    is_decision_maker = Column(Boolean, nullable=False, default=True)
+    linkedin_url = Column(String(500), nullable=True)
+    source_type = Column(String(48), nullable=False, default="deterministic_html")
+    confidence = Column(String(24), nullable=False, default="medium")  # high | medium | low
+    status = Column(String(32), nullable=False, default="new")  # new | saved | excluded | imported
+    imported_lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    company = relationship("DiscoveredCompany", back_populates="people")
+    emails = relationship("DiscoveredEmail", back_populates="person", cascade="all, delete-orphan")
+
+
+class DiscoveredEmail(Base):
+    """Email candidate with explicit provenance (PUBLISHED vs INFERRED) and MX quality."""
+
+    __tablename__ = "lf_discovered_email"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "company_id", "email", name="uq_lf_email_owner_company_addr"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    public_id = Column(String(36), unique=True, nullable=False, default=_make_public_id, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    company_id = Column(Integer, ForeignKey("lf_discovered_company.id", ondelete="CASCADE"), nullable=False, index=True)
+    person_id = Column(Integer, ForeignKey("lf_discovered_person.id", ondelete="CASCADE"), nullable=True, index=True)
+
+    email = Column(String(320), nullable=False, index=True)
+    domain = Column(String(255), nullable=False, index=True)
+    classification = Column(String(32), nullable=False, default="PUBLISHED")  # PUBLISHED | INFERRED | UNCONFIRMED
+    verification_status = Column(String(32), nullable=False, default="UNKNOWN")  # VERIFIED | PUBLISHED | CATCH_ALL | UNKNOWN | INVALID | INFERRED
+    is_role_based = Column(Boolean, nullable=False, default=False)
+    is_free_provider = Column(Boolean, nullable=False, default=False)
+    is_disposable = Column(Boolean, nullable=False, default=False)
+    mx_valid = Column(Boolean, nullable=True)
+    mx_records = Column(JSON, nullable=False, default=list)
+    verification_note = Column(Text, nullable=True)
+    pattern_used = Column(String(64), nullable=True)
+    evidence_snippet = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    company = relationship("DiscoveredCompany", back_populates="emails")
+    person = relationship("DiscoveredPerson", back_populates="emails")
+
+
+class LeadEvidence(Base):
+    """Exact source provenance linking every discovered claim back to a URL & snippet."""
+
+    __tablename__ = "lf_lead_evidence"
+    __table_args__ = (
+        Index("ix_lf_evidence_owner_company", "owner_id", "company_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    company_id = Column(Integer, ForeignKey("lf_discovered_company.id", ondelete="CASCADE"), nullable=False, index=True)
+    person_id = Column(Integer, ForeignKey("lf_discovered_person.id", ondelete="CASCADE"), nullable=True, index=True)
+    email_id = Column(Integer, ForeignKey("lf_discovered_email.id", ondelete="CASCADE"), nullable=True, index=True)
+
+    field_name = Column(String(64), nullable=False)
+    source_provider = Column(String(64), nullable=False)
+    source_url = Column(String(1000), nullable=True)
+    source_license = Column(String(120), nullable=True)
+    snippet = Column(Text, nullable=True)
+    retrieved_at = Column(DateTime, default=_utcnow, nullable=False)
+
+    company = relationship("DiscoveredCompany", back_populates="evidences")
+
+
+class LeadScore(Base):
+    """Explainable deterministic 0-100 ICP fit breakdown."""
+
+    __tablename__ = "lf_lead_score"
+    __table_args__ = (
+        Index("ix_lf_score_owner_total", "owner_id", "total_score"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    company_id = Column(Integer, ForeignKey("lf_discovered_company.id", ondelete="CASCADE"), nullable=False, index=True)
+    person_id = Column(Integer, ForeignKey("lf_discovered_person.id", ondelete="CASCADE"), nullable=True, index=True)
+    icp_profile_id = Column(Integer, ForeignKey("lf_icp_profile.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    total_score = Column(Integer, nullable=False, default=0)
+    industry_score = Column(Integer, nullable=False, default=0)
+    geography_score = Column(Integer, nullable=False, default=0)
+    decision_maker_score = Column(Integer, nullable=False, default=0)
+    size_score = Column(Integer, nullable=False, default=0)
+    legitimacy_score = Column(Integer, nullable=False, default=0)
+    email_score = Column(Integer, nullable=False, default=0)
+
+    score_reasons = Column(JSON, nullable=False, default=list)
+    weights_used = Column(JSON, nullable=False, default=dict)
+    computed_at = Column(DateTime, default=_utcnow, nullable=False)
+
+    company = relationship("DiscoveredCompany", back_populates="scores")
+
