@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from email.utils import parseaddr
 from typing import Any, Optional
 
 CANONICAL_REPLY_CLASSES = (
@@ -59,7 +60,9 @@ _PERMANENT_BOUNCE_RE = re.compile(
 
 _DELIVERY_FAILURE_RE = re.compile(
     r"(?:delivery\s+status\s+notification|undeliverable|mail\s+delivery\s+failed|"
-    r"delivery\s+has\s+failed|delivery\s+incomplete|delivery\s+delayed|"
+    r"delivery\s+has\s+failed(?:\s+to\s+these\s+recipients)?|delivery\s+incomplete|delivery\s+delayed|"
+    r"your\s+message\s+wasn't\s+delivered|technical\s+details\s+of\s+permanent\s+failure|"
+    r"diagnostic-code:|final-recipient:|action:\s*failed|"
     r"returned\s+mail|message\s+not\s+delivered|could\s+not\s+be\s+delivered|"
     r"\b4(?:21|50|51|52)\b|\b4\.\d+\.\d+\b|\b5\.\d+\.\d+\b)",
     re.IGNORECASE,
@@ -129,7 +132,8 @@ def classify_reply_deterministic(
 ) -> ReplyClassificationResult:
     """Deterministically classify an inbound reply before optional AI refinement."""
     headers = normalize_headers_dict(raw_headers)
-    sender = (from_email or headers.get("from", "")).strip().lower()
+    raw_sender = (from_email or headers.get("from", "")).strip()
+    sender = (parseaddr(raw_sender)[1] or raw_sender).strip().lower()
     subj = (subject or headers.get("subject", "")).strip()
     plain = (text_body or "").strip()
     if not plain and html_body:
@@ -142,6 +146,7 @@ def classify_reply_deterministic(
     x_auto_suppress = headers.get("x-auto-response-suppress", "").lower()
     precedence = headers.get("precedence", "").lower()
     content_type = headers.get("content-type", "").lower()
+    return_path = headers.get("return-path", "").strip()
     x_failed = headers.get("x-failed-recipients", "").strip()
 
     has_auto_header = bool(
@@ -156,7 +161,9 @@ def classify_reply_deterministic(
     dsn_signal = bool(
         is_dsn
         or _MAILER_DAEMON_RE.match(sender)
+        or "mail delivery subsystem" in raw_sender.lower()
         or bool(x_failed)
+        or return_path in ("<>", "< >")
         or "multipart/report" in content_type
         or "delivery-status" in content_type
     )
@@ -274,3 +281,252 @@ def should_stop_campaign_sequence(classification: str, stop_on_reply: bool = Tru
         return bool(stop_on_reply)
     # OUT_OF_OFFICE, AUTOMATED_REPLY, DELIVERY_FAILURE, UNKNOWN do NOT cancel sequence on their own
     return False
+
+
+async def backfill_historical_lead_reply_classifications(conn) -> dict[str, int]:
+    """Reclassify legacy LeadReply rows created before deterministic classification existed.
+
+    Safe to run idempotently on both PostgreSQL and SQLite:
+    1. Aligns rows whose CampaignLead is already marked bounced/unsubscribed/OOO/auto_reply.
+    2. Inspects mirrored Gmail/SMTP/Office365/Inbound messages linked via EmailLog thread_id
+       so historical DSN bounces (e.g. mailer-daemon / Delivery Status Notification) are
+       reclassified out of HUMAN_REPLY metrics.
+    """
+    from sqlalchemy import text
+
+    stats = {"from_enrollment": 0, "from_messages": 0}
+
+    sql_steps = [
+        (
+            "BOUNCE",
+            "historical_bounced_campaign_lead",
+            "cl.enrollment_status = 'bounced'",
+        ),
+        (
+            "UNSUBSCRIBE",
+            "historical_unsubscribed_campaign_lead",
+            "cl.enrollment_status = 'unsubscribed'",
+        ),
+        (
+            "OUT_OF_OFFICE",
+            "historical_ooo_interest_status",
+            "cl.interest_status = 'out_of_office'",
+        ),
+        (
+            "AUTOMATED_REPLY",
+            "historical_auto_reply_interest_status",
+            "cl.interest_status = 'auto_reply'",
+        ),
+    ]
+    for cls_val, reason_val, cond_sql in sql_steps:
+        res = await conn.execute(
+            text(
+                f"""
+                UPDATE lead_reply
+                SET classification = :cls,
+                    classification_source = 'backfill',
+                    classification_reason = :reason
+                WHERE (classification IS NULL OR classification = 'HUMAN_REPLY')
+                  AND EXISTS (
+                      SELECT 1 FROM campaign_lead cl
+                      WHERE cl.lead_id = lead_reply.lead_id
+                        AND cl.campaign_id = lead_reply.campaign_id
+                        AND {cond_sql}
+                  )
+                """
+            ),
+            {"cls": cls_val, "reason": reason_val},
+        )
+        stats["from_enrollment"] += int(getattr(res, "rowcount", 0) or 0)
+
+    # Message-level inspection for remaining legacy HUMAN_REPLY/NULL lead_reply rows
+    candidate_rows = (
+        await conn.execute(
+            text(
+                """
+                SELECT lr.id, lr.lead_id, lr.campaign_id, l.email
+                FROM lead_reply lr
+                JOIN lead l ON l.id = lr.lead_id
+                WHERE lr.classification IS NULL OR lr.classification = 'HUMAN_REPLY'
+                """
+            )
+        )
+    ).fetchall()
+
+    for lr_id, lead_id, camp_id, lead_email in candidate_rows:
+        thread_rows = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT DISTINCT inbox_id, thread_id
+                    FROM email_log
+                    WHERE lead_id = :lid AND campaign_id = :cid AND inbox_id IS NOT NULL AND thread_id IS NOT NULL
+                    """
+                ),
+                {"lid": lead_id, "cid": camp_id},
+            )
+        ).fetchall()
+
+        classifications_seen: list[ReplyClassificationResult] = []
+        lead_email_norm = (lead_email or "").strip().lower()
+
+        for inb_id, th_id in thread_rows:
+            gm_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT headers_json, snippet, body_plain, body_html
+                        FROM gmail_message
+                        WHERE inbox_id = :iid AND thread_id = :tid
+                        """
+                    ),
+                    {"iid": inb_id, "tid": th_id},
+                )
+            ).fetchall()
+            for hdr_json, snippet, b_plain, b_html in gm_rows:
+                hdrs = normalize_headers_dict(hdr_json)
+                from_addr = (parseaddr(hdrs.get("from", ""))[1] or hdrs.get("from", "")).strip().lower()
+                # Skip outbound messages from our own inbox unless headers look like DSN
+                if not from_addr and not hdrs.get("subject"):
+                    continue
+                res_cls = classify_reply_deterministic(
+                    from_email=hdrs.get("from", ""),
+                    subject=hdrs.get("subject", ""),
+                    text_body=(b_plain or snippet or ""),
+                    html_body=(b_html or ""),
+                    raw_headers=hdr_json,
+                )
+                if res_cls.classification != "HUMAN_REPLY" or (lead_email_norm and lead_email_norm in from_addr):
+                    classifications_seen.append(res_cls)
+
+            smtp_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT from_address, subject, body_plain, body_html
+                        FROM smtp_message
+                        WHERE inbox_id = :iid AND thread_key = :tid AND direction = 'received'
+                        """
+                    ),
+                    {"iid": inb_id, "tid": th_id},
+                )
+            ).fetchall()
+            for from_addr, subj, b_plain, b_html in smtp_rows:
+                res_cls = classify_reply_deterministic(
+                    from_email=from_addr or "",
+                    subject=subj or "",
+                    text_body=b_plain or "",
+                    html_body=b_html or "",
+                )
+                classifications_seen.append(res_cls)
+
+            o365_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT from_address, subject, body_plain, body_html
+                        FROM office365_message
+                        WHERE inbox_id = :iid AND conversation_id = :tid
+                        """
+                    ),
+                    {"iid": inb_id, "tid": th_id},
+                )
+            ).fetchall()
+            for from_addr, subj, b_plain, b_html in o365_rows:
+                res_cls = classify_reply_deterministic(
+                    from_email=from_addr or "",
+                    subject=subj or "",
+                    text_body=b_plain or "",
+                    html_body=b_html or "",
+                )
+                if res_cls.classification != "HUMAN_REPLY" or (
+                    lead_email_norm and lead_email_norm in (from_addr or "").strip().lower()
+                ):
+                    classifications_seen.append(res_cls)
+
+        # Also inspect inbound_webhook_event linked to this (lead_id, campaign_id) via reply_routing_token
+        inb_ev_rows = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT iwe.from_email, iwe.subject, iwe.classification
+                    FROM inbound_webhook_event iwe
+                    JOIN reply_routing_token rrt ON rrt.id = iwe.reply_token_id
+                    WHERE rrt.lead_id = :lid AND rrt.campaign_id = :cid
+                    """
+                ),
+                {"lid": lead_id, "cid": camp_id},
+            )
+        ).fetchall()
+        for from_addr, subj, ev_cls in inb_ev_rows:
+            if ev_cls and ev_cls.upper() in CANONICAL_REPLY_CLASSES:
+                classifications_seen.append(
+                    ReplyClassificationResult(
+                        classification=ev_cls.upper(),
+                        source="backfill",
+                        reason=f"inbound_webhook_event={ev_cls.upper()}",
+                        is_permanent_bounce=ev_cls.upper() in ("BOUNCE", "MAIL_BLOCKED"),
+                    )
+                )
+            else:
+                classifications_seen.append(
+                    classify_reply_deterministic(from_email=from_addr or "", subject=subj or "")
+                )
+
+        if not classifications_seen:
+            continue
+        has_human = any(c.classification == "HUMAN_REPLY" for c in classifications_seen)
+        if has_human:
+            continue
+
+        # Pick strongest non-human classification (prefer BOUNCE / MAIL_BLOCKED / DELIVERY_FAILURE)
+        priority = {
+            "BOUNCE": 1,
+            "MAIL_BLOCKED": 2,
+            "DELIVERY_FAILURE": 3,
+            "UNSUBSCRIBE": 4,
+            "OUT_OF_OFFICE": 5,
+            "AUTOMATED_REPLY": 6,
+            "UNKNOWN": 7,
+        }
+        chosen = sorted(classifications_seen, key=lambda c: priority.get(c.classification, 99))[0]
+        await conn.execute(
+            text(
+                """
+                UPDATE lead_reply
+                SET classification = :cls,
+                    classification_source = 'backfill',
+                    classification_reason = :reason
+                WHERE id = :lr_id
+                """
+            ),
+            {"cls": chosen.classification, "reason": chosen.reason[:250], "lr_id": lr_id},
+        )
+        stats["from_messages"] += 1
+
+        if chosen.classification in ("BOUNCE", "MAIL_BLOCKED") or (
+            chosen.classification == "DELIVERY_FAILURE" and chosen.is_permanent_bounce
+        ):
+            await conn.execute(
+                text(
+                    """
+                    UPDATE campaign_lead
+                    SET enrollment_status = 'bounced'
+                    WHERE lead_id = :lid AND campaign_id = :cid AND enrollment_status IN ('active', 'completed', 'replied')
+                    """
+                ),
+                {"lid": lead_id, "cid": camp_id},
+            )
+        elif chosen.classification == "OUT_OF_OFFICE":
+            await conn.execute(
+                text(
+                    """
+                    UPDATE campaign_lead
+                    SET interest_status = COALESCE(interest_status, 'out_of_office')
+                    WHERE lead_id = :lid AND campaign_id = :cid
+                    """
+                ),
+                {"lid": lead_id, "cid": camp_id},
+            )
+
+    return stats

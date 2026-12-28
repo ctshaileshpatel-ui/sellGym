@@ -466,3 +466,87 @@ def test_postgresql_ddl_and_migration_compatibility():
     pos_alter_payments = db_src.find("ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_subscription_id")
     assert 0 < pos_create_payments < pos_alter_payments
     assert "engine.dialect.name" not in db_src.split("async def _run_migrations", 1)[1].split("async def init_db", 1)[0]
+
+
+@pytest.mark.asyncio
+async def test_backfill_historical_bounces_excludes_legacy_delivery_failures(engine):
+    import json
+    from app.models import GmailAccount, GmailMessage, GmailThread
+    from app.reply_classification import (
+        backfill_historical_lead_reply_classifications,
+        classify_reply_deterministic,
+    )
+
+    # 1. Display-name Mail Delivery Subsystem <mailer-daemon@googlemail.com> must classify as bounce/DSN
+    r_disp = classify_reply_deterministic(
+        from_email="Mail Delivery Subsystem <mailer-daemon@googlemail.com>",
+        subject="Delivery Status Notification (Failure)",
+        text_body="Your message wasn't delivered to target@bad.example because the address couldn't be found.",
+    )
+    assert r_disp.classification in ("BOUNCE", "DELIVERY_FAILURE")
+
+    u, tok = await _mk_user("bf_owner", "bf@example.com")
+    async with adb.AsyncSessionLocal() as db:
+        inb = Inbox(owner_id=u.id, email="sender@example.com", provider="gmail", paused=False)
+        camp = Campaign(owner_id=u.id, name="Legacy Camp 8", paused=False, status="active", approval_status="APPROVED", approved_version=1)
+        l_bounce = Lead(owner_id=u.id, email="bad1@invalid.example", name="Bad")
+        l_human = Lead(owner_id=u.id, email="good@valid.example", name="Good")
+        db.add_all([inb, camp, l_bounce, l_human])
+        await db.flush()
+        db.add(GmailAccount(inbox_id=inb.id, google_email="sender@example.com", access_token="a", refresh_token="r", scopes="https://www.googleapis.com/auth/gmail.send"))
+        db.add_all([
+            CampaignLead(campaign_id=camp.id, lead_id=l_bounce.id, enrollment_status="active"),
+            CampaignLead(campaign_id=camp.id, lead_id=l_human.id, enrollment_status="replied"),
+            EmailLog(lead_id=l_bounce.id, campaign_id=camp.id, inbox_id=inb.id, sequence_index=0, message_id="<m1@s>", thread_id="th-bounce"),
+            EmailLog(lead_id=l_human.id, campaign_id=camp.id, inbox_id=inb.id, sequence_index=0, message_id="<m2@s>", thread_id="th-human"),
+            GmailThread(inbox_id=inb.id, thread_id="th-bounce", snippet="Address not found"),
+            GmailThread(inbox_id=inb.id, thread_id="th-human", snippet="Sounds great"),
+            GmailMessage(
+                inbox_id=inb.id,
+                message_id="gm-dsn-1",
+                thread_id="th-bounce",
+                headers_json=json.dumps([
+                    {"name": "From", "value": "Mail Delivery Subsystem <mailer-daemon@googlemail.com>"},
+                    {"name": "Subject", "value": "Delivery Status Notification (Failure)"},
+                ]),
+                snippet="550 5.1.1 The email account that you tried to reach does not exist.",
+                body_plain="550 5.1.1 The email account that you tried to reach does not exist.",
+            ),
+            GmailMessage(
+                inbox_id=inb.id,
+                message_id="gm-hum-1",
+                thread_id="th-human",
+                headers_json=json.dumps([
+                    {"name": "From", "value": "Good Prospect <good@valid.example>"},
+                    {"name": "Subject", "value": "Re: Quick question"},
+                ]),
+                snippet="Yes let's chat Thursday.",
+                body_plain="Yes let's chat Thursday.",
+            ),
+            # Simulate legacy migration stamping existing rows with DEFAULT 'HUMAN_REPLY'
+            LeadReply(lead_id=l_bounce.id, campaign_id=camp.id, classification="HUMAN_REPLY"),
+            LeadReply(lead_id=l_human.id, campaign_id=camp.id, classification="HUMAN_REPLY"),
+        ])
+        await db.commit()
+        cid, lid_b, lid_h = camp.id, l_bounce.id, l_human.id
+
+    async with engine.begin() as conn:
+        stats = await backfill_historical_lead_reply_classifications(conn)
+        assert stats["from_messages"] >= 1
+
+    async with adb.AsyncSessionLocal() as db:
+        lr_b = (await db.execute(select(LeadReply).where(LeadReply.lead_id == lid_b))).scalar_one()
+        lr_h = (await db.execute(select(LeadReply).where(LeadReply.lead_id == lid_h))).scalar_one()
+        cl_b = (await db.execute(select(CampaignLead).where(CampaignLead.lead_id == lid_b))).scalar_one()
+        assert lr_b.classification == "BOUNCE"
+        assert cl_b.enrollment_status == "bounced"
+        assert lr_h.classification == "HUMAN_REPLY"
+
+    client = TestClient(app)
+    hdr = {"Authorization": f"Bearer {tok}"}
+    steps_r = client.get(f"/api/campaigns/{cid}/analytics/steps", headers=hdr)
+    assert steps_r.status_code == 200
+    today_str = dt.datetime.utcnow().strftime("%Y-%m-%d")
+    daily_r = client.get(f"/api/analytics/daily?start_date={today_str}&end_date={today_str}&campaign_id={cid}", headers=hdr)
+    assert daily_r.status_code == 200
+    assert sum(r["total_replies"] for r in daily_r.json()) == 1

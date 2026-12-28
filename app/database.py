@@ -1196,6 +1196,25 @@ async def _run_migrations(conn) -> None:
         )
         log.info("[DB-MIGRATION] Applied: 20261228_campaign_approval_and_tz")
 
+    # 2026-12-28: Backfill historical LeadReply rows so bounce / DSN / OOO / auto-reply
+    # records created before deterministic classification no longer inflate human Replies.
+    reply_backfill_once = await conn.execute(
+        text(
+            """
+            INSERT INTO _app_schema_migrations (id)
+            VALUES ('20261228_backfill_lead_reply_classification')
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+            """
+        )
+    )
+    if reply_backfill_once.fetchone() is not None:
+        from app.reply_classification import backfill_historical_lead_reply_classifications
+
+        log.info("[DB-MIGRATION] Applying 20261228_backfill_lead_reply_classification...")
+        bf_stats = await backfill_historical_lead_reply_classifications(conn)
+        log.info("[DB-MIGRATION] Applied 20261228_backfill_lead_reply_classification: %s", bf_stats)
+
 
 async def init_db():
     import asyncio

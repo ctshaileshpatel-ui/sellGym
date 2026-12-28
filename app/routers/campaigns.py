@@ -1314,12 +1314,29 @@ async def list_campaign_leads(campaign_id: int, db: AsyncSession = Depends(get_d
         )
         clicked_set = {r[0] for r in clicked_result.all()}
 
-        # leads that replied in this campaign
+        # leads that sent a genuine human reply in this campaign
         replied_result = await db.execute(
             select(LeadReply.lead_id)
+            .join(
+                CampaignLead,
+                (LeadReply.lead_id == CampaignLead.lead_id)
+                & (LeadReply.campaign_id == CampaignLead.campaign_id),
+            )
             .where(
                 LeadReply.campaign_id == campaign_id,
                 LeadReply.lead_id.in_(lead_ids),
+                or_(
+                    LeadReply.classification.is_(None),
+                    LeadReply.classification == "HUMAN_REPLY",
+                ),
+                or_(
+                    CampaignLead.enrollment_status.is_(None),
+                    CampaignLead.enrollment_status.notin_(["bounced", "unsubscribed"]),
+                ),
+                or_(
+                    CampaignLead.interest_status.is_(None),
+                    CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
+                ),
             )
             .distinct()
         )
@@ -2690,11 +2707,24 @@ async def step_analytics(campaign_id: int, db: AsyncSession = Depends(get_db)):
     # Replied lead IDs for this campaign (HUMAN_REPLY only)
     replied_result = await db.execute(
         select(LeadReply.lead_id)
+        .join(
+            CampaignLead,
+            (LeadReply.lead_id == CampaignLead.lead_id)
+            & (LeadReply.campaign_id == CampaignLead.campaign_id),
+        )
         .where(
             LeadReply.campaign_id == campaign_id,
             or_(
                 LeadReply.classification.is_(None),
                 LeadReply.classification == "HUMAN_REPLY",
+            ),
+            or_(
+                CampaignLead.enrollment_status.is_(None),
+                CampaignLead.enrollment_status.notin_(["bounced", "unsubscribed"]),
+            ),
+            or_(
+                CampaignLead.interest_status.is_(None),
+                CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
             ),
         )
         .distinct()
@@ -2881,9 +2911,26 @@ async def _campaign_sent_rows(
     if page_lead_ids:
         replied_result = await db.execute(
             select(LeadReply.lead_id)
+            .join(
+                CampaignLead,
+                (LeadReply.lead_id == CampaignLead.lead_id)
+                & (LeadReply.campaign_id == CampaignLead.campaign_id),
+            )
             .where(
                 LeadReply.campaign_id == campaign_id,
                 LeadReply.lead_id.in_(page_lead_ids),
+                or_(
+                    LeadReply.classification.is_(None),
+                    LeadReply.classification == "HUMAN_REPLY",
+                ),
+                or_(
+                    CampaignLead.enrollment_status.is_(None),
+                    CampaignLead.enrollment_status.notin_(["bounced", "unsubscribed"]),
+                ),
+                or_(
+                    CampaignLead.interest_status.is_(None),
+                    CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
+                ),
             )
             .distinct()
         )
@@ -3271,9 +3318,23 @@ async def bulk_add_leads_to_campaign(
         if getattr(campaign_obj, "stop_on_reply", False):
             _lids = [e[1] for e in new_enrollments]
             _rep = await db.execute(
-                select(LeadReply.lead_id).where(
+                select(LeadReply.lead_id)
+                .join(
+                    CampaignLead,
+                    (LeadReply.lead_id == CampaignLead.lead_id)
+                    & (LeadReply.campaign_id == CampaignLead.campaign_id),
+                )
+                .where(
                     LeadReply.campaign_id == campaign_id,
                     LeadReply.lead_id.in_(_lids),
+                    or_(
+                        LeadReply.classification.is_(None),
+                        LeadReply.classification == "HUMAN_REPLY",
+                    ),
+                    or_(
+                        CampaignLead.interest_status.is_(None),
+                        CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
+                    ),
                 )
             )
             replied_lead_ids = {row[0] for row in _rep.all()}
@@ -3776,9 +3837,26 @@ async def export_campaign_leads(
                 for r in (
                     await db.execute(
                         select(LeadReply.lead_id)
+                        .join(
+                            CampaignLead,
+                            (LeadReply.lead_id == CampaignLead.lead_id)
+                            & (LeadReply.campaign_id == CampaignLead.campaign_id),
+                        )
                         .where(
                             LeadReply.campaign_id == campaign_id,
                             LeadReply.lead_id.in_(lead_ids),
+                            or_(
+                                LeadReply.classification.is_(None),
+                                LeadReply.classification == "HUMAN_REPLY",
+                            ),
+                            or_(
+                                CampaignLead.enrollment_status.is_(None),
+                                CampaignLead.enrollment_status.notin_(["bounced", "unsubscribed"]),
+                            ),
+                            or_(
+                                CampaignLead.interest_status.is_(None),
+                                CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
+                            ),
                         )
                         .distinct()
                     )

@@ -2015,13 +2015,13 @@ function CampaignAnalyticsTab({ campaignId, campaign, sequences = [], onRefresh 
       activeChartIdxRef.current = zoomRange.start + state.activeTooltipIndex;
   };
 
-  const rangeSent    = chartData.reduce((a,d)=>a+d.sent, 0);
-  const rangeOpens   = chartData.reduce((a,d)=>a+d.totalOpens, 0);
-  const rangeReplies = chartData.reduce((a,d)=>a+d.totalReplies, 0);
-  const rangeClicks  = chartData.reduce((a,d)=>a+d.totalClicks, 0);
-  const openRate     = rangeSent > 0 ? Math.round(rangeOpens   / rangeSent * 100) : 0;
-  const replyRate    = rangeSent > 0 ? Math.round(rangeReplies / rangeSent * 100) : 0;
-  const clickRate    = rangeSent > 0 ? Math.round(rangeClicks  / rangeSent * 100) : 0;
+  const rangeSent        = chartData.reduce((a,d)=>a+d.sent, 0);
+  const rangeUniqueOpens = chartData.reduce((a,d)=>a+d.uniqueOpens, 0);
+  const rangeReplies     = chartData.reduce((a,d)=>a+d.totalReplies, 0);
+  const rangeClicks      = chartData.reduce((a,d)=>a+d.totalClicks, 0);
+  const openRate         = rangeSent > 0 ? Math.min(100, Math.round(rangeUniqueOpens / rangeSent * 100)) : 0;
+  const replyRate        = rangeSent > 0 ? Math.min(100, Math.round(rangeReplies / rangeSent * 100)) : 0;
+  const clickRate        = rangeSent > 0 ? Math.min(100, Math.round(rangeClicks  / rangeSent * 100)) : 0;
 
   const formatXDate = (d) => {
     if (!d) return '';
