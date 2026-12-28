@@ -2401,8 +2401,10 @@ async def list_queue(
 
     page = max(1, page or 1)
     page_size = min(max(1, page_size or 100), 500)
-    count_stmt = select(func.count(QueueSlot.id)).join(
-        CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id
+    count_stmt = (
+        select(func.count(QueueSlot.id))
+        .join(CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id)
+        .join(Inbox, QueueSlot.inbox_id == Inbox.id)
     )
     if lead_email.strip():
         count_stmt = count_stmt.join(Lead, CampaignLead.lead_id == Lead.id)
@@ -2435,17 +2437,20 @@ async def recalculate_campaign_queue(
 ):
     """Start a queue rebuild; clients reload the queue when it finishes."""
     campaign = (
-        await db.execute(select(Campaign.id).where(Campaign.id == campaign_id))
+        await db.execute(select(Campaign).where(Campaign.id == campaign_id))
     ).scalar_one_or_none()
     if campaign is None:
         raise HTTPException(404, "Campaign not found")
 
     if campaign.owner_id is not None:
-        from app.billing import enforce_contact_quota
+        from app.billing import is_user_plan_expired
 
         owner_u = await db.get(User, campaign.owner_id)
-        if owner_u is not None:
-            await enforce_contact_quota(db, owner_u, adding_count=1)
+        if owner_u is not None and is_user_plan_expired(owner_u):
+            raise HTTPException(
+                status_code=402,
+                detail="Your sellGym plan has expired. Upgrade in Billing to rebuild campaign queues.",
+            )
     from app.queue_logic import reopen_completed_leads_for_new_steps
     from app.routers.schedule import enqueue_campaign_recalculate
 
@@ -2453,6 +2458,12 @@ async def recalculate_campaign_queue(
     if reopened:
         await db.commit()
     await enqueue_campaign_recalculate(campaign_id, background_tasks)
+    log.info(
+        "recalculate_campaign_queue: campaign_id=%s owner_id=%s reopened=%s",
+        campaign_id,
+        campaign.owner_id,
+        reopened,
+    )
     return {"queued": True, "reopened": reopened}
 
 
@@ -3826,7 +3837,7 @@ async def import_campaign_leads_async(
 
         owner_u = await db.get(User, campaign.owner_id)
         if owner_u is not None:
-            await enforce_contact_quota(db, owner_u, adding_count=1)
+            await enforce_contact_quota(db, owner_u, adding_count=0)
 
     uploaded_size = getattr(file, "size", None)
     if uploaded_size and uploaded_size > IMPORT_MAX_BYTES:

@@ -73,7 +73,12 @@ export default function CampaignDetail() {
   const [queueSentPage, setQueueSentPage] = useState(1);
   const [queueSentHasMore, setQueueSentHasMore] = useState(false);
   const [queueFilter, setQueueFilter] = useState(null);
+  const [queueError, setQueueError] = useState(null);
+  const [queueSummaryError, setQueueSummaryError] = useState(null);
+  const [queueSentError, setQueueSentError] = useState(null);
+  const [queueLoading, setQueueLoading] = useState(false);
   const queueRef = useRef(null);
+  const recalcLockRef = useRef(false);
   const tabScrollRef = useRef(null);
   const [pastExpanded, setPastExpanded] = useState(false);
   const [recalcInProgress, setRecalcInProgress] = useState(false);
@@ -158,6 +163,8 @@ export default function CampaignDetail() {
   }, [id]);
 
   const loadQueue = useCallback(async (page = 1) => {
+    setQueueLoading(true);
+    setQueueError(null);
     try {
       const params = new URLSearchParams({
         page: String(page),
@@ -170,19 +177,25 @@ export default function CampaignDetail() {
       setQueuePage(res.page || page);
       setQueueHasMore(!!res.has_more);
     } catch (e) {
-      notify({ type: 'error', message: 'Failed to load campaign queue' });
+      const msg = e?.message || 'Failed to load campaign queue';
+      setQueueError(msg);
+      notify({ type: 'error', message: msg });
+    } finally {
+      setQueueLoading(false);
     }
   }, [id, queueFilter]);
 
   const loadQueueSummary = useCallback(async () => {
+    setQueueSummaryError(null);
     try {
       setQueueSummary(await api.get(`/campaigns/${id}/queue/summary`));
-    } catch {
-      setQueueSummary(null);
+    } catch (e) {
+      setQueueSummaryError(e?.message || 'Failed to load queue summary');
     }
   }, [id]);
 
   const loadQueueSent = useCallback(async (page = 1) => {
+    setQueueSentError(null);
     try {
       const params = new URLSearchParams({
         page: String(page),
@@ -194,8 +207,8 @@ export default function CampaignDetail() {
       setQueueSentTotal(res.total || 0);
       setQueueSentPage(res.page || page);
       setQueueSentHasMore(!!res.has_more);
-    } catch {
-      setQueueSent([]);
+    } catch (e) {
+      setQueueSentError(e?.message || 'Failed to load sent emails');
     }
   }, [id, queueFilter]);
 
@@ -257,8 +270,15 @@ export default function CampaignDetail() {
     const today    = formatDateKey(new Date(), tz);
     const tomorrow = addDaysToDateKey(today, 1);
 
-    if (!sent.length && !upcoming.length)
+    if (!sent.length && !upcoming.length) {
+      if (queueLoading) {
+        return <p className="text-gray-400">Loading campaign queue…</p>;
+      }
+      if (queueError) {
+        return null;
+      }
       return <p className="text-gray-500">No emails sent or scheduled.</p>;
+    }
 
     return (
       <>
@@ -357,19 +377,31 @@ export default function CampaignDetail() {
   }
 
   async function recalculateQueue() {
+    if (recalcLockRef.current || recalcInProgress) return;
+    recalcLockRef.current = true;
     setRecalcInProgress(true);
+    setQueueError(null);
     try {
-      await api.post(`/campaigns/${id}/recalculate-queue`);
-      notify({ type: 'success', message: 'Queue recalculation started' });
+      const res = await api.post(`/campaigns/${id}/recalculate-queue`);
+      const reopenedCount = Number(res?.reopened || 0);
+      notify({
+        type: 'success',
+        message: reopenedCount > 0
+          ? `Queue recalculation started (${reopenedCount} lead${reopenedCount === 1 ? '' : 's'} reopened for follow-ups)`
+          : 'Queue recalculation started',
+      });
       setTimeout(() => {
         loadQueue(queuePage);
         loadQueueSent(queueSentPage);
         loadQueueSummary();
         refreshLeads();
-      }, 4000);
+      }, 3000);
     } catch (e) {
-      notify({ type: 'error', message: e.message });
+      const msg = e?.message || 'Queue recalculation failed';
+      setQueueError(msg);
+      notify({ type: 'error', message: msg });
     } finally {
+      recalcLockRef.current = false;
       setRecalcInProgress(false);
     }
   }
@@ -467,6 +499,22 @@ export default function CampaignDetail() {
               </span>
             )}
           </div>
+          {(queueError || queueSummaryError || queueSentError) && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+              <span>{queueError || queueSummaryError || queueSentError}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  loadQueue(queuePage);
+                  loadQueueSent(queueSentPage);
+                  loadQueueSummary();
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           {queueSummary && (
             <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4 text-sm">
               {queueSummary.incomplete_leads > 0 && (

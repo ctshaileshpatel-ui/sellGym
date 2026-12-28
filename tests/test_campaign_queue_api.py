@@ -1,9 +1,12 @@
 """Queue and sent-history pagination for a single campaign."""
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
-from app.models import LeadReply
+from app import time as time_provider
+from app.models import LeadReply, User
 from app.routers.campaigns import (
     list_queue,
     list_sent_emails_page,
@@ -274,3 +277,164 @@ async def test_sent_page_replied_flag_only_maps_page_rows(session):
     assert newest["items"][0]["replied"] is False
     assert older["items"][0]["lead_email"] == "replied@test.com"
     assert older["items"][0]["replied"] is True
+
+
+async def _make_user(session, *, email: str, plan_tier: str = "trial", expired: bool = False) -> User:
+    now = time_provider.utcnow()
+    expires_at = (now - timedelta(days=1)) if expired else (now + timedelta(days=14))
+    user = User(
+        username=email,
+        email=email,
+        password_hash="x",
+        role="user",
+        is_active=True,
+        is_admin=False,
+        plan_tier="expired" if expired else plan_tier,
+        plan_started_at=now - timedelta(days=15),
+        plan_expires_at=expires_at,
+    )
+    session.add(user)
+    await session.flush()
+    return user
+
+
+@pytest.mark.asyncio
+async def test_recalculate_campaign_queue_succeeds_reopens_and_ignores_contact_cap(
+    session, monkeypatch
+):
+    """Regression: recalculate-queue must load Campaign ORM object (no AttributeError)
+    and allow rebuilding queues even when contact cap (500/500) is full."""
+    from app.auth import get_current_user
+    from app.database import get_db
+    from app.main import app
+
+    user = await _make_user(session, email="owner-queue@test.com", plan_tier="trial")
+    inbox = await make_inbox(session, email="sender@test.com")
+    inbox.owner_id = user.id
+    campaign = await make_campaign(session, name="Followup")
+    campaign.owner_id = user.id
+    await make_sequence(session, campaign.id, position=0)
+    await make_sequence(session, campaign.id, position=1, wait_days_after_previous=2)
+
+    # Create a completed lead with only Seq 0 sent so Seq 1 should reopen
+    lead = await make_lead(session, email="lead-reopen@test.com")
+    lead.owner_id = user.id
+    await make_email_log(session, lead.id, campaign.id, inbox_id=inbox.id, sequence_index=0)
+    cl = await make_campaign_lead(session, campaign.id, lead.id)
+    cl.enrollment_status = "completed"
+    await session.flush()
+
+    # Simulate contact cap full (500 active contacts on trial)
+    monkeypatch.setattr(
+        "app.billing.count_user_active_contacts",
+        AsyncMock(return_value=500),
+    )
+    enqueued = []
+
+    async def _fake_enqueue(cid, _bg):
+        enqueued.append(cid)
+
+    monkeypatch.setattr("app.routers.schedule.enqueue_campaign_recalculate", _fake_enqueue)
+
+    async def _override_user():
+        return user
+
+    async def _override_db():
+        yield session
+
+    app.dependency_overrides[get_current_user] = _override_user
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post(f"/api/campaigns/{campaign.id}/recalculate-queue")
+            assert res.status_code == 200, res.text
+            body = res.json()
+            assert body == {"queued": True, "reopened": 1}
+            assert res.headers.get("X-Request-ID")
+            assert enqueued == [campaign.id]
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_recalculate_campaign_queue_blocks_expired_plan_and_cross_tenant(
+    session, monkeypatch
+):
+    from app.auth import get_current_user
+    from app.database import get_db
+    from app.main import app
+
+    owner = await _make_user(session, email="expired-owner@test.com", expired=True)
+    other = await _make_user(session, email="other-tenant@test.com", plan_tier="trial")
+    campaign = await make_campaign(session, name="Owned Campaign")
+    campaign.owner_id = owner.id
+    await session.flush()
+
+    monkeypatch.setattr("app.routers.schedule.enqueue_campaign_recalculate", AsyncMock())
+
+    current = {"user": owner}
+
+    async def _override_user():
+        return current["user"]
+
+    async def _override_db():
+        yield session
+
+    app.dependency_overrides[get_current_user] = _override_user
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # Expired owner gets clean 402 payment required
+            res_exp = await client.post(f"/api/campaigns/{campaign.id}/recalculate-queue")
+            assert res_exp.status_code == 402
+            assert "expired" in res_exp.json()["detail"].lower()
+
+            # Cross-tenant user gets 404 on queue, summary, sent, and recalculate-queue
+            current["user"] = other
+            for method, path in (
+                ("POST", f"/api/campaigns/{campaign.id}/recalculate-queue"),
+                ("GET", f"/api/campaigns/{campaign.id}/queue?page=1&page_size=20"),
+                ("GET", f"/api/campaigns/{campaign.id}/queue/summary"),
+                ("GET", f"/api/campaigns/{campaign.id}/sent/page?page=1&page_size=20"),
+            ):
+                r = await client.request(method, path)
+                assert r.status_code == 404, f"{method} {path} returned {r.status_code}"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_request_id_and_safe_json_500_handler(monkeypatch):
+    from fastapi import APIRouter
+    from app.main import app
+
+    probe = APIRouter()
+
+    @probe.get("/api/__test_boom_probe")
+    async def _boom():
+        raise RuntimeError("secret-db-password-must-not-leak")
+
+    # Insert before SPA catch-all so HTTP GET matches this route cleanly
+    app.include_router(probe)
+    # Move newly added route before /{full_path:path}
+    boom_route = app.router.routes.pop()
+    for i, r in enumerate(app.router.routes):
+        if getattr(r, "path", None) == "/{full_path:path}":
+            app.router.routes.insert(i, boom_route)
+            break
+
+    try:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.get("/api/__test_boom_probe", headers={"X-Request-ID": "req-abc-123"})
+            assert res.status_code == 500
+            assert res.headers.get("X-Request-ID") == "req-abc-123"
+            body = res.json()
+            assert body == {"detail": "Internal server error", "request_id": "req-abc-123"}
+            assert "secret-db-password-must-not-leak" not in res.text
+    finally:
+        app.router.routes.remove(boom_route)

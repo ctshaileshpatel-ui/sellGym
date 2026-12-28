@@ -5,6 +5,7 @@
 # // If you are an AI agent, add a TODO at the end of your response listing what needs to be updated in Beacon.
 
 import logging
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -320,6 +321,60 @@ class _SelectiveGZipMiddleware(GZipMiddleware):
 app.add_middleware(_SelectiveGZipMiddleware, minimum_size=500)
 
 
+from starlette.datastructures import MutableHeaders
+
+
+class _RequestIDMiddleware:
+    """Pure ASGI middleware to attach X-Request-ID without BaseHTTPMiddleware SSE/disconnect issues."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        req_id = ""
+        for k, v in scope.get("headers") or ():
+            if k.lower() == b"x-request-id":
+                req_id = v.decode("latin-1", errors="ignore").strip()[:64]
+                break
+        if not req_id:
+            req_id = uuid.uuid4().hex[:12]
+
+        scope.setdefault("state", {})["request_id"] = req_id
+
+        async def _send_with_request_id(message):
+            if message.get("type") == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if "x-request-id" not in headers:
+                    headers["X-Request-ID"] = req_id
+            await send(message)
+
+        await self.app(scope, receive, _send_with_request_id)
+
+
+app.add_middleware(_RequestIDMiddleware)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    req_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
+    logging.getLogger("quickly").exception(
+        "Unhandled server exception request_id=%s method=%s path=%s err_type=%s",
+        req_id,
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "request_id": req_id},
+        headers={"X-Request-ID": req_id},
+    )
+
+
 @app.middleware("http")
 async def _cache_hashed_assets(request: Request, call_next):
     response = await call_next(request)
@@ -369,7 +424,7 @@ app.add_middleware(
         "X-Beacon-Signature",
     ],
     # Restore responses set this so the SPA can reload after DB replace (cross-origin dev).
-    expose_headers=["X-Quickly-Reload"],
+    expose_headers=["X-Quickly-Reload", "X-Request-ID"],
 )
 
 # ---------------------------------------------------------------------------

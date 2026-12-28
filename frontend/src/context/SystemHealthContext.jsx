@@ -543,10 +543,16 @@ function buildChecks(d) {
       action: { label: 'Open Settings', to: '/settings#scheduling-engine' },
     });
   } else if (unresolved > 0) {
+    const lastCodes = Array.isArray(queue?.last_incident?.reason_codes)
+      ? queue.last_incident.reason_codes.filter(Boolean)
+      : [];
     queueStatus = 'warning';
     queueIssues.push({
       level: 'warning',
       text: `${unresolved} scheduling incident${unresolved !== 1 ? 's' : ''} still open.`,
+      fix: lastCodes.length > 0
+        ? `Open finding: ${lastCodes.join(', ')}. Review scheduling settings or run a queue rebuild.`
+        : 'Review scheduling settings or run a queue rebuild to re-check queue invariants.',
       action: { label: 'Open Settings', to: '/settings#scheduling-engine' },
     });
   }

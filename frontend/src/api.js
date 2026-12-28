@@ -106,10 +106,14 @@ async function _refreshAccessToken() {
 
 async function _errorFromResponse(res) {
   const text = await res.text();
-  let detail = text || res.statusText;
+  let detail = text || res.statusText || `Request failed (${res.status})`;
   let retryAfter = null;
+  let requestId = res.headers.get('X-Request-ID') || null;
   try {
     const body = JSON.parse(text);
+    if (body?.request_id && !requestId) {
+      requestId = String(body.request_id);
+    }
     if (typeof body?.detail === 'string') {
       detail = body.detail;
     } else if (body?.detail && typeof body.detail === 'object') {
@@ -120,8 +124,12 @@ async function _errorFromResponse(res) {
   } catch {
     /* not JSON — keep the raw text */
   }
+  if (res.status >= 500 && requestId && !String(detail).includes(requestId)) {
+    detail = `${detail} (Ref: ${requestId})`;
+  }
   const err = new Error(detail);
   err.status = res.status;
+  if (requestId) err.requestId = requestId;
   if (retryAfter != null) err.retryAfter = retryAfter;
   return err;
 }
