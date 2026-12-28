@@ -21,6 +21,7 @@ import {
   RiPaletteLine,
   RiSparkling2Line,
   RiSearchEyeLine,
+  RiShieldCheckLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -36,6 +37,7 @@ const links = [
     ? [{ to: '/studio', label: 'Email Studio', icon: <RiPaletteLine size={19} /> }]
     : []),
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={19} /> },
+  { to: '/email-health', label: 'Email Health', icon: <RiShieldCheckLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={19} /> },
   { to: '/schedule', label: 'Schedule', icon: <RiCalendarScheduleLine size={19} /> },

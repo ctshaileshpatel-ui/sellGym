@@ -766,6 +766,22 @@ async def _handle_lead_finder_discovery(
     )
 
 
+async def _handle_email_health_audit(
+    session: AsyncSession, payload: dict[str, Any]
+) -> None:
+    from app.email_health.auditor import run_campaign_email_health_audit
+
+    audit_job_id = payload.get("audit_job_id")
+    if audit_job_id is None:
+        raise RuntimeError("email_health_audit payload missing audit_job_id")
+    await run_campaign_email_health_audit(
+        session,
+        int(audit_job_id),
+        batch_size=int(payload.get("batch_size", 100)),
+        skip_dns=bool(payload.get("skip_dns", False)),
+    )
+
+
 HANDLERS: dict[str, Handler] = {
     "recalculate_global": _handle_recalculate_global,
     "recalculate_campaign": _handle_recalculate_campaign,
@@ -777,4 +793,5 @@ HANDLERS: dict[str, Handler] = {
     QUEUE_HORIZON_EXTEND_JOB_KIND: _handle_queue_horizon_extend,
     INBOUND_GMAIL_FORWARD_JOB_KIND: _handle_inbound_gmail_forward,
     "lead_finder_discovery": _handle_lead_finder_discovery,
+    "email_health_audit": _handle_email_health_audit,
 }

@@ -136,6 +136,7 @@ export default function LeadFinder() {
 
   const [jobs, setJobs] = useState([]);
   const [providers, setProviders] = useState([]);
+  const [lfConfig, setLfConfig] = useState(null);
   const [leadsData, setLeadsData] = useState({ total: 0, items: [] });
   const [campaigns, setCampaigns] = useState([]);
 
@@ -234,16 +235,18 @@ export default function LeadFinder() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [icpRes, jobsRes, provRes, campsRes] = await Promise.all([
+      const [icpRes, jobsRes, provRes, campsRes, cfgRes] = await Promise.all([
         api.get('/lead-finder/icps'),
         api.get('/lead-finder/jobs'),
         api.get('/lead-finder/providers'),
         api.get('/campaigns'),
+        api.get('/lead-finder/config').catch(() => null),
       ]);
       setIcps(icpRes || []);
       setJobs(jobsRes || []);
       setProviders(provRes || []);
       setCampaigns(Array.isArray(campsRes) ? campsRes : campsRes?.items || []);
+      if (cfgRes) setLfConfig(cfgRes);
     } catch (err) {
       showBanner('error', err?.message || 'Unable to load Lead Finder data');
     } finally {
@@ -277,6 +280,22 @@ export default function LeadFinder() {
   useEffect(() => {
     refreshLeads();
   }, [refreshLeads]);
+
+  // Close drawer/modal on Escape key
+  useEffect(() => {
+    if (evidenceCompanyId === null && !importModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (importModalOpen) setImportModalOpen(false);
+        else {
+          setEvidenceCompanyId(null);
+          setEvidenceDetail(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [evidenceCompanyId, importModalOpen]);
 
   // Poll running jobs automatically
   const hasRunningJob = useMemo(
@@ -524,101 +543,180 @@ export default function LeadFinder() {
     });
   };
 
+  const jobStatusStyle = (status) => {
+    const s = (status || '').toLowerCase();
+    if (s === 'running') return 'bg-sky-100 text-sky-800 border border-sky-200';
+    if (s === 'queued') return 'bg-amber-100 text-amber-800 border border-amber-200';
+    if (s === 'completed') return 'bg-emerald-100 text-emerald-800 border border-emerald-200';
+    if (s === 'failed') return 'bg-rose-100 text-rose-800 border border-rose-200';
+    if (s === 'cancelled' || s === 'paused') return 'bg-slate-200 text-slate-700 border border-slate-300';
+    return 'bg-slate-100 text-slate-700 border border-slate-200';
+  };
+
+  const getProviderKeyHint = (providerKey) => {
+    if (!lfConfig?.optional_providers_configured) return null;
+    if (providerKey === 'brave_search' && !lfConfig.optional_providers_configured.brave_search) {
+      return 'BRAVE_SEARCH_API_KEY';
+    }
+    if (providerKey === 'serper_search' && !lfConfig.optional_providers_configured.serper_search) {
+      return 'SERPER_API_KEY';
+    }
+    return null;
+  };
+
+  const allVisibleSelected =
+    leadsData.items.length > 0 &&
+    leadsData.items.every((r) => Boolean(selectedRows[r.row_key]));
+
+  const toggleSelectAll = (checked) => {
+    const next = {};
+    if (checked) {
+      leadsData.items.forEach((r) => {
+        next[r.row_key] = true;
+      });
+    }
+    setSelectedRows(next);
+  };
+
   if (loading) {
     return (
-      <div className="p-6 max-w-7xl mx-auto">
-        <div className="animate-pulse h-36 rounded-2xl bg-slate-200 mb-6" />
-        <div className="animate-pulse h-64 rounded-2xl bg-slate-100" />
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden w-full">
+        <div className="p-4 sm:p-6 lg:p-8 pb-24 sm:pb-12 max-w-7xl mx-auto space-y-6">
+          <div className="animate-pulse h-36 rounded-2xl bg-slate-200" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-4 animate-pulse h-56 rounded-xl bg-slate-200" />
+            <div className="lg:col-span-8 animate-pulse h-96 rounded-xl bg-slate-100" />
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="rounded-2xl bg-gradient-to-r from-[#0F1F44] via-[#172F66] to-[#102652] text-white p-6 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold mb-2">
-              <RiSearchEyeLine size={14} /> ADMIN-ONLY · ICP-TO-LEAD DISCOVERY ENGINE
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden w-full">
+      <div className="p-4 sm:p-6 lg:p-8 pb-24 sm:pb-12 max-w-7xl mx-auto space-y-5 sm:space-y-6">
+        {/* Header */}
+        <div className="rounded-2xl bg-gradient-to-r from-[#0F1F44] via-[#172F66] to-[#102652] text-white p-5 sm:p-6 shadow-sm">
+          <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] sm:text-xs font-semibold mb-2">
+                <RiSearchEyeLine size={14} className="shrink-0" />
+                <span className="truncate">ADMIN-ONLY · ICP-TO-LEAD DISCOVERY ENGINE</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Lead Finder</h1>
+              <p className="text-slate-300 text-xs sm:text-sm mt-1.5 max-w-2xl leading-relaxed">
+                Discover matching companies, extract verified decision-makers from public sources, inspect exact evidence &amp; MX quality, and import clean leads into sellGym campaigns with zero mandatory paid data subscriptions.
+              </p>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Lead Finder</h1>
-            <p className="text-slate-300 text-sm mt-1 max-w-2xl">
-              Discover matching companies, extract verified decision-makers from public sources, inspect exact evidence & MX quality, and import clean leads into sellGym campaigns with zero mandatory paid data subscriptions.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('builder')}
-              className={`px-3.5 py-2 rounded-lg text-sm font-medium transition ${
-                activeTab === 'builder' ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'
-              }`}
+            <div
+              role="tablist"
+              aria-label="Lead Finder steps"
+              className="grid grid-cols-1 sm:grid-cols-3 xl:flex xl:flex-nowrap gap-2 shrink-0"
             >
-              1. ICP Builder
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('dashboard')}
-              className={`px-3.5 py-2 rounded-lg text-sm font-medium transition ${
-                activeTab === 'dashboard' ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'
-              }`}
-            >
-              2. Jobs & Providers ({jobs.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('results');
-                refreshLeads();
-              }}
-              className={`px-3.5 py-2 rounded-lg text-sm font-medium transition ${
-                activeTab === 'results' ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'
-              }`}
-            >
-              3. Discovered Leads ({leadsData.total})
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'builder'}
+                onClick={() => setActiveTab('builder')}
+                className={`justify-center px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
+                  activeTab === 'builder'
+                    ? 'bg-emerald-500 text-white shadow-sm'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                1. ICP Builder
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'dashboard'}
+                onClick={() => setActiveTab('dashboard')}
+                className={`justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
+                  activeTab === 'dashboard'
+                    ? 'bg-emerald-500 text-white shadow-sm'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                {hasRunningJob && (
+                  <span className="relative flex h-2 w-2 shrink-0">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-200" />
+                  </span>
+                )}
+                <span>2. Jobs &amp; Providers ({jobs.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'results'}
+                onClick={() => {
+                  setActiveTab('results');
+                  refreshLeads();
+                }}
+                className={`justify-center px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
+                  activeTab === 'results'
+                    ? 'bg-emerald-500 text-white shadow-sm'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                3. Discovered Leads ({leadsData.total})
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      {banner && (
-        <div
-          className={`flex items-center justify-between px-4 py-3 rounded-xl border text-sm ${
-            banner.type === 'error'
-              ? 'bg-rose-50 border-rose-200 text-rose-800'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-          }`}
-        >
-          <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="p-1 hover:opacity-70">
-            <RiCloseLine size={16} />
-          </button>
-        </div>
-      )}
+        {banner && (
+          <div
+            role="status"
+            className={`flex items-start sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border text-sm ${
+              banner.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
+            <span className="min-w-0 break-words flex items-start gap-2">
+              {banner.type === 'error' ? (
+                <RiAlertLine size={17} className="shrink-0 mt-0.5" />
+              ) : (
+                <RiCheckDoubleLine size={17} className="shrink-0 mt-0.5" />
+              )}
+              <span>{banner.text}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              aria-label="Dismiss notification"
+              className="p-1 shrink-0 rounded hover:opacity-70"
+            >
+              <RiCloseLine size={16} />
+            </button>
+          </div>
+        )}
 
       {/* TAB 1: ICP BUILDER */}
       {activeTab === 'builder' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
           {/* Saved ICPs sidebar */}
-          <div className="lg:col-span-4 space-y-4">
-            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-semibold text-slate-900">Saved ICP Profiles</h2>
+          <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4 min-w-0">
+            <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h2 className="font-semibold text-slate-900 text-sm sm:text-base">Saved ICP Profiles</h2>
                 <button
                   type="button"
                   onClick={() => loadFormFromIcp(null)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 shrink-0"
                 >
                   <RiAddLine size={15} /> New ICP
                 </button>
               </div>
               {icps.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4">
-                  No saved ICP profiles yet. Fill in target filters on the right to save or launch discovery.
+                <p className="text-xs text-slate-500 py-3 leading-relaxed">
+                  No saved ICP profiles yet. Fill in target filters {''}
+                  <span className="hidden lg:inline">on the right</span>
+                  <span className="lg:hidden">below</span> to save or launch discovery.
                 </p>
               ) : (
-                <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-72 lg:max-h-96 overflow-y-auto pr-1">
                   {icps.map((icp) => (
                     <div
                       key={icp.id}
@@ -629,27 +727,29 @@ export default function LeadFinder() {
                       }`}
                       onClick={() => loadFormFromIcp(icp)}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-semibold text-slate-900">{icp.name}</div>
-                          <div className="text-xs text-slate-500 mt-0.5">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 truncate">{icp.name}</div>
+                          <div className="text-xs text-slate-500 mt-0.5 truncate">
                             {[...(icp.industries || []), ...(icp.countries || [])].slice(0, 3).join(' · ') || 'Custom ICP'}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             title="Duplicate ICP"
+                            aria-label="Duplicate ICP"
                             onClick={() => handleDuplicateIcp(icp.id)}
-                            className="p-1 text-slate-500 hover:text-slate-800"
+                            className="p-1.5 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100"
                           >
                             <RiFileCopyLine size={14} />
                           </button>
                           <button
                             type="button"
                             title="Delete ICP"
+                            aria-label="Delete ICP"
                             onClick={() => handleDeleteIcp(icp.id)}
-                            className="p-1 text-slate-400 hover:text-rose-600"
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                           >
                             <RiDeleteBinLine size={14} />
                           </button>
@@ -662,25 +762,28 @@ export default function LeadFinder() {
             </div>
 
             {/* Generated Queries Preview */}
-            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-slate-900">Generated Search Queries</h3>
                 <button
                   type="button"
                   onClick={handlePreviewQueries}
-                  className="text-xs font-medium text-sky-700 hover:underline"
+                  className="text-xs font-semibold text-sky-700 hover:underline shrink-0"
                 >
                   Refresh Preview
                 </button>
               </div>
               {queryPreview.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Click "Refresh Preview" to inspect the dynamic queries built from your ICP filters.
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Click &ldquo;Refresh Preview&rdquo; to inspect the dynamic queries built from your ICP filters.
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto pr-1">
                   {queryPreview.map((q) => (
-                    <span key={q} className="px-2 py-1 rounded bg-slate-100 text-slate-700 text-xs font-mono">
+                    <span
+                      key={q}
+                      className="px-2 py-1 rounded bg-slate-100 text-slate-700 text-xs font-mono break-all"
+                    >
                       {q}
                     </span>
                   ))}
@@ -690,13 +793,15 @@ export default function LeadFinder() {
           </div>
 
           {/* ICP Form */}
-          <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-              <span className="text-xs font-semibold text-slate-600">Priority ICP Presets:</span>
-              <div className="flex flex-wrap gap-2">
+          <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-5 min-w-0">
+            {/* Presets & Editing state */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-xs font-semibold text-slate-600 shrink-0">Quick Presets:</span>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setSelectedIcpId(null);
                     setForm({
                       ...EMPTY_FORM,
                       name: 'India SaaS & Digital Agency Founders',
@@ -704,15 +809,16 @@ export default function LeadFinder() {
                       countriesText: 'India',
                       keywordsText: 'SaaS, cloud, marketing agency, automation',
                       target_designations: ['founder', 'co_founder', 'executive', 'manager'],
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 transition"
                 >
                   India: SaaS &amp; Agencies
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setSelectedIcpId(null);
                     setForm({
                       ...EMPTY_FORM,
                       name: 'US Manufacturing & Pharma Decision-Makers',
@@ -720,17 +826,32 @@ export default function LeadFinder() {
                       countriesText: 'United States',
                       keywordsText: 'plant, operations, pharma, manufacturing',
                       target_designations: ['founder', 'ceo', 'director', 'manager'],
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 transition"
                 >
                   USA: Manufacturing &amp; Pharma
                 </button>
               </div>
+              {selectedIcpId && (
+                <div className="flex items-center gap-2 text-xs shrink-0">
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium truncate max-w-[180px]">
+                    Editing saved ICP
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => loadFormFromIcp(null)}
+                    className="text-slate-500 hover:text-slate-800 underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
             </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">ICP Profile Name *</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">ICP Profile Name *</label>
                 <input
                   type="text"
                   value={form.name}
@@ -739,59 +860,27 @@ export default function LeadFinder() {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Discovery Mode</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Discovery Mode</label>
                 <select
                   value={form.source_mode}
                   onChange={(e) => setForm({ ...form, source_mode: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 pr-8 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                 >
-                  <option value="free">Free Discovery Mode (Public Sources + Website Intelligence)</option>
-                  <option value="optional_provider">Optional Provider Mode (Uses Configured Keys / AI)</option>
+                  <option value="free">Free Mode (Public Sources + Crawler)</option>
+                  <option value="optional_provider">Provider Mode (API Keys + AI Fallback)</option>
                 </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {form.source_mode === 'free'
+                    ? 'Uses Seed Domains, Wikidata, OpenStreetMap & website crawling (no API keys needed).'
+                    : 'Adds configured Brave/Serper search & optional AI extractor fallback if keys are set.'}
+                </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-              <span className="text-xs font-semibold text-slate-600">Priority ICP Presets:</span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm({
-                      ...EMPTY_FORM,
-                      name: 'India SaaS & Digital Agency Founders',
-                      industriesText: 'B2B SaaS, Software, Digital Agency',
-                      countriesText: 'India',
-                      keywordsText: 'SaaS, cloud, marketing agency, automation',
-                      target_designations: ['founder', 'co_founder', 'executive', 'manager'],
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
-                >
-                  India: SaaS &amp; Agencies
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm({
-                      ...EMPTY_FORM,
-                      name: 'US Manufacturing & Pharma Decision-Makers',
-                      industriesText: 'Manufacturing, Pharmaceutical, Industrial',
-                      countriesText: 'United States',
-                      keywordsText: 'plant, operations, pharma, manufacturing',
-                      target_designations: ['founder', 'ceo', 'director', 'manager'],
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
-                >
-                  USA: Manufacturing &amp; Pharma
-                </button>
-              </div>
-            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div className="min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Industries <span className="text-slate-400 font-normal">(comma-separated)</span>
                 </label>
                 <input
@@ -812,8 +901,8 @@ export default function LeadFinder() {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Countries</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Countries</label>
                 <input
                   type="text"
                   value={form.countriesText}
@@ -822,8 +911,18 @@ export default function LeadFinder() {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">States / Cities</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">States / Regions</label>
+                <input
+                  type="text"
+                  value={form.statesText}
+                  onChange={(e) => setForm({ ...form, statesText: e.target.value })}
+                  placeholder="Texas, Karnataka, Bavaria"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="min-w-0 sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Cities</label>
                 <input
                   type="text"
                   value={form.citiesText}
@@ -852,25 +951,25 @@ export default function LeadFinder() {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Company Size (Employees)</label>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Company Size (Employees)</label>
+                <div className="flex items-center gap-2 min-w-0">
                   <input
                     type="number"
                     min="1"
                     placeholder="Min"
                     value={form.companySizeMin}
                     onChange={(e) => setForm({ ...form, companySizeMin: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                    className="w-full min-w-0 px-3 py-2 rounded-lg border border-slate-300 text-sm"
                   />
-                  <span className="text-slate-400">to</span>
+                  <span className="text-slate-400 text-xs shrink-0">to</span>
                   <input
                     type="number"
                     min="1"
                     placeholder="Max"
                     value={form.companySizeMax}
                     onChange={(e) => setForm({ ...form, companySizeMax: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                    className="w-full min-w-0 px-3 py-2 rounded-lg border border-slate-300 text-sm"
                   />
                 </div>
               </div>
@@ -925,38 +1024,42 @@ export default function LeadFinder() {
             </div>
 
             {/* Quality Controls */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-200 pt-4 text-xs">
-              <label className="flex items-center gap-2 text-slate-700">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-slate-200 pt-4 text-xs">
+              <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-slate-700">
                 <input
                   type="checkbox"
+                  className="mt-0.5 shrink-0 rounded"
                   checked={form.require_public_email}
                   onChange={(e) => setForm({ ...form, require_public_email: e.target.checked })}
                 />
-                Prefer publicly published emails first
+                <span>Prefer publicly published emails first</span>
               </label>
-              <label className="flex items-center gap-2 text-slate-700">
+              <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-slate-700">
                 <input
                   type="checkbox"
+                  className="mt-0.5 shrink-0 rounded"
                   checked={form.allow_inferred_email}
                   onChange={(e) => setForm({ ...form, allow_inferred_email: e.target.checked })}
                 />
-                Allow pattern-inferred emails (strictly labeled INFERRED)
+                <span>Allow pattern-inferred emails (labeled INFERRED)</span>
               </label>
-              <label className="flex items-center gap-2 text-slate-700">
+              <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-slate-700">
                 <input
                   type="checkbox"
+                  className="mt-0.5 shrink-0 rounded"
                   checked={form.exclude_free_emails}
                   onChange={(e) => setForm({ ...form, exclude_free_emails: e.target.checked })}
                 />
-                Exclude free webmail providers (gmail, yahoo, etc.)
+                <span>Exclude free webmail (gmail, yahoo, etc.)</span>
               </label>
-              <label className="flex items-center gap-2 text-slate-700">
+              <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-slate-700">
                 <input
                   type="checkbox"
+                  className="mt-0.5 shrink-0 rounded"
                   checked={form.exclude_role_based_emails}
                   onChange={(e) => setForm({ ...form, exclude_role_based_emails: e.target.checked })}
                 />
-                Exclude role-based emails (info@, sales@, support@)
+                <span>Exclude role-based emails (info@, sales@)</span>
               </label>
             </div>
 
@@ -974,7 +1077,7 @@ export default function LeadFinder() {
                     max="100"
                     value={targetLimit}
                     onChange={(e) => setTargetLimit(e.target.value)}
-                    className="w-20 px-2 py-1 rounded border border-slate-300 text-xs"
+                    className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
                   />
                 </div>
               </div>
@@ -988,20 +1091,20 @@ export default function LeadFinder() {
             </div>
 
             {/* Action buttons */}
-            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-3 border-t border-slate-200">
               <button
                 type="button"
                 onClick={handleSaveIcp}
                 disabled={saving}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-60"
+                className="w-full sm:w-auto px-4 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-60"
               >
-                Save ICP Profile
+                {saving ? 'Saving...' : 'Save ICP Profile'}
               </button>
               <button
                 type="button"
                 onClick={handleStartDiscovery}
                 disabled={saving}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm disabled:opacity-60"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm disabled:opacity-60"
               >
                 <RiPlayLine size={16} /> Start Discovery Run
               </button>
@@ -1014,81 +1117,114 @@ export default function LeadFinder() {
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
           {/* Providers */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-            <h2 className="font-semibold text-slate-900 mb-3">Discovery Sources & Quota Budget</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {providers.map((prov) => (
-                <div key={prov.provider_key} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">{prov.display_name}</div>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                          prov.tier === 'free' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
-                        }`}>
-                          {prov.tier.toUpperCase()}
-                        </span>
-                        <span className="text-xs text-slate-500">{prov.status}</span>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="font-semibold text-slate-900">Discovery Sources &amp; Quota Budget</h2>
+              <span className="text-xs text-slate-500">
+                Free sources work out of the box with zero API keys
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {providers.map((prov) => {
+                const keyHint = getProviderKeyHint(prov.provider_key);
+                const dailyPct = prov.daily_limit ? Math.min(100, Math.round((prov.daily_used / prov.daily_limit) * 100)) : 0;
+                const monthlyPct = prov.monthly_limit ? Math.min(100, Math.round((prov.monthly_used / prov.monthly_limit) * 100)) : 0;
+                return (
+                  <div key={prov.provider_key} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3 min-w-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 break-words">{prov.display_name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                            prov.tier === 'free' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
+                          }`}>
+                            {prov.tier.toUpperCase()}
+                          </span>
+                          <span className="text-xs text-slate-500">{prov.status}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleProvider(prov)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium border shrink-0 transition ${
+                          prov.is_enabled
+                            ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                            : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {prov.is_enabled ? 'Enabled' : 'Disabled'}
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 text-[11px] text-slate-600">
+                      <div>
+                        <div className="flex justify-between mb-0.5">
+                          <span>Daily</span>
+                          <span className="tabular-nums font-medium">{prov.daily_used} / {prov.daily_limit}</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${dailyPct}%` }} />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between mb-0.5">
+                          <span>Monthly</span>
+                          <span className="tabular-nums font-medium">{prov.monthly_used} / {prov.monthly_limit}</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full rounded-full bg-sky-500" style={{ width: `${monthlyPct}%` }} />
+                        </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleProvider(prov)}
-                      className={`px-2.5 py-1 rounded text-xs font-medium border ${
-                        prov.is_enabled
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'bg-white border-slate-300 text-slate-600'
-                      }`}
-                    >
-                      {prov.is_enabled ? 'Enabled' : 'Disabled'}
-                    </button>
+
+                    {keyHint && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        Optional key not set: <code className="font-mono font-semibold">{keyHint}</code>
+                      </div>
+                    )}
+                    {prov.last_error && (
+                      <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 break-words" title={prov.last_error}>
+                        {prov.last_error}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-xs text-slate-600 flex justify-between pt-1">
-                    <span>Daily: {prov.daily_used} / {prov.daily_limit}</span>
-                    <span>Monthly: {prov.monthly_used} / {prov.monthly_limit}</span>
-                  </div>
-                  {prov.last_error && (
-                    <div className="text-[11px] text-rose-600 truncate" title={prov.last_error}>
-                      {prov.last_error}
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
           {/* Jobs */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 mb-4">
               <h2 className="font-semibold text-slate-900">Discovery Runs</h2>
               <button
                 type="button"
                 onClick={refreshAll}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50"
               >
                 <RiRefreshLine size={15} /> Refresh
               </button>
             </div>
             {jobs.length === 0 ? (
-              <p className="text-sm text-slate-500 py-6 text-center">No discovery jobs have been started yet.</p>
+              <p className="text-sm text-slate-500 py-8 text-center">No discovery jobs have been started yet.</p>
             ) : (
               <div className="space-y-3">
                 {jobs.map((job) => (
                   <div key={job.id} className="p-4 rounded-xl border border-slate-200 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-sm text-slate-900">Job #{job.id}</span>
-                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide ${jobStatusStyle(job.status)}`}>
                           {job.status}
                         </span>
                         <span className="text-xs text-slate-500">Mode: {job.source_mode}</span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {(job.status === 'queued' || job.status === 'running') && (
                           <button
                             type="button"
                             onClick={() => handleCancelJob(job.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-300 text-rose-700 text-xs font-medium hover:bg-rose-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 text-xs font-medium hover:bg-rose-50"
                           >
                             <RiStopCircleLine size={14} /> Cancel
                           </button>
@@ -1097,22 +1233,31 @@ export default function LeadFinder() {
                           <button
                             type="button"
                             onClick={() => handleResumeJob(job.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-300 text-emerald-700 text-xs font-medium hover:bg-emerald-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 text-emerald-700 text-xs font-medium hover:bg-emerald-50"
                           >
                             <RiPlayLine size={14} /> Resume
                           </button>
                         )}
                         <button
                           type="button"
-                          onClick={() => setActiveTab('results')}
-                          className="text-xs font-medium text-emerald-700 hover:underline"
+                          onClick={() => {
+                            setActiveTab('results');
+                            refreshLeads();
+                          }}
+                          className="text-xs font-semibold text-emerald-700 hover:underline"
                         >
                           View Leads →
                         </button>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center">
+                    {job.error_message && (
+                      <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 break-words">
+                        {job.error_message}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 text-center">
                       {[
                         ['Companies', job.companies_found],
                         ['Crawled', job.websites_crawled],
@@ -1121,10 +1266,10 @@ export default function LeadFinder() {
                         ['Published', job.published_count],
                         ['Inferred', job.inferred_count],
                         ['AI Calls', job.ai_calls_used],
-                        ['Failed Domains', job.failed_domains],
+                        ['Failed', job.failed_domains],
                       ].map(([label, val]) => (
                         <div key={label} className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                          <div className="text-base font-bold text-slate-900">{val}</div>
+                          <div className="text-base font-bold text-slate-900 tabular-nums">{val}</div>
                           <div className="text-[11px] text-slate-500">{label}</div>
                         </div>
                       ))}
@@ -1263,7 +1408,9 @@ export default function LeadFinder() {
           </div>
 
           {/* Country & Verification Breakdown */}
-          {leadsData.summary && (
+          {leadsData.summary &&
+            (Object.keys(leadsData.summary.country_distribution || {}).length > 0 ||
+              Object.keys(leadsData.summary.verification_breakdown || {}).length > 0) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
                 <div className="text-xs font-semibold text-slate-700 mb-2">Country Distribution</div>
@@ -1288,33 +1435,121 @@ export default function LeadFinder() {
             </div>
           )}
 
-          {/* Results Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
+          {/* Mobile Card List */}
+          <div className="md:hidden space-y-3">
+            {leadsData.items.length > 0 && (
+              <div className="flex items-center justify-between px-1 text-xs text-slate-600">
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    className="rounded"
+                    checked={allVisibleSelected}
+                    onChange={(e) => toggleSelectAll(e.target.checked)}
+                  />
+                  Select all ({leadsData.items.length})
+                </label>
+                {selectedList.length > 0 && (
+                  <span className="font-semibold text-emerald-700">{selectedList.length} selected</span>
+                )}
+              </div>
+            )}
+            {leadsData.items.length === 0 ? (
+              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
+                No discovered leads match these filters yet. Start a discovery run from the ICP Builder tab.
+              </div>
+            ) : (
+              leadsData.items.map((row) => (
+                <div key={row.row_key} className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        className="mt-1 shrink-0 rounded"
+                        checked={Boolean(selectedRows[row.row_key])}
+                        onChange={(e) =>
+                          setSelectedRows((prev) => ({
+                            ...prev,
+                            [row.row_key]: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 break-words">{row.company_name}</div>
+                        <a
+                          href={row.website_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline break-all"
+                        >
+                          <RiGlobalLine size={12} className="shrink-0" /> {row.domain}
+                        </a>
+                      </div>
+                    </div>
+                    {scoreBadge(row.total_score)}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-1.5 text-xs pt-1 border-t border-slate-100">
+                    <div>
+                      <span className="text-slate-500">Contact: </span>
+                      <span className="font-medium text-slate-900">
+                        {row.full_name || 'Company contact only'}
+                      </span>
+                      {row.title_raw && <span className="text-slate-500"> · {row.title_raw}</span>}
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Location: </span>
+                      <span className="text-slate-800">
+                        {[row.city, row.country].filter(Boolean).join(', ') || 'Unknown'}
+                      </span>
+                      {row.iana_timezone && (
+                        <span className="text-slate-500"> · {row.iana_timezone}</span>
+                      )}
+                    </div>
+                    {row.email ? (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="font-mono text-slate-900 break-all">{row.email}</span>
+                        {classificationBadge(row.classification)}
+                        {verificationBadge(row.verification_status)}
+                      </div>
+                    ) : (
+                      <div className="text-slate-400">No public email found</div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <span className="text-[11px] text-slate-500 uppercase font-semibold">
+                      {row.company_status}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openEvidenceDrawer(row.company_id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <RiInformationLine size={14} /> Evidence ({row.evidence_count})
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Results Table */}
+          <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+            <table className="min-w-[820px] w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="p-3 w-10">
                     <input
                       type="checkbox"
-                      checked={
-                        leadsData.items.length > 0 &&
-                        leadsData.items.every((r) => Boolean(selectedRows[r.row_key]))
-                      }
-                      onChange={(e) => {
-                        const next = {};
-                        if (e.target.checked) {
-                          leadsData.items.forEach((r) => {
-                            next[r.row_key] = true;
-                          });
-                        }
-                        setSelectedRows(next);
-                      }}
+                      className="rounded"
+                      checked={allVisibleSelected}
+                      onChange={(e) => toggleSelectAll(e.target.checked)}
                     />
                   </th>
-                  <th className="p-3">Company & Website</th>
-                  <th className="p-3">Country & Timezone</th>
+                  <th className="p-3">Company &amp; Website</th>
+                  <th className="p-3">Country &amp; Timezone</th>
                   <th className="p-3">Decision-Maker</th>
-                  <th className="p-3">Email & Evidence Class</th>
+                  <th className="p-3">Email &amp; Evidence Class</th>
                   <th className="p-3">Verification</th>
                   <th className="p-3">ICP Score</th>
                   <th className="p-3 text-right">Actions</th>
@@ -1424,8 +1659,17 @@ export default function LeadFinder() {
 
       {/* EVIDENCE & SCORE DRAWER */}
       {evidenceCompanyId !== null && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
-          <div className="w-full max-w-xl bg-white h-full overflow-y-auto p-6 shadow-xl space-y-5">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex justify-end"
+          onClick={() => {
+            setEvidenceCompanyId(null);
+            setEvidenceDetail(null);
+          }}
+        >
+          <div
+            className="w-full sm:max-w-xl bg-white h-full max-h-[100dvh] overflow-y-auto p-5 sm:p-6 shadow-xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
@@ -1599,8 +1843,14 @@ export default function LeadFinder() {
 
       {/* IMPORT TO CAMPAIGN MODAL */}
       {importModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl p-6 shadow-xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setImportModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-white rounded-2xl p-5 sm:p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-slate-900">Import to Existing Campaign</h2>
               <button type="button" onClick={() => setImportModalOpen(false)} className="p-1 hover:bg-slate-100 rounded">
@@ -1710,6 +1960,7 @@ export default function LeadFinder() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

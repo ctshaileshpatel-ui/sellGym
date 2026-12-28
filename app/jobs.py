@@ -48,6 +48,8 @@ from app import time as time_provider
 from app.queue_logic import _parse_time, compute_effective_daily_limit
 from app.campaign_lead_status import campaign_lead_may_receive_sends
 from app import pre_send_hook
+from app.email_health.events import classify_send_failure, record_delivery_event
+from app.email_health.pre_send_gate import evaluate_pre_send_safety_gate
 
 log = logging.getLogger(__name__)
 
@@ -786,6 +788,24 @@ async def run_send_job():
                 if not await _pre_send_hook_gate(session, slot, cl, lead, campaign):
                     continue
 
+                # Centralized Email Health 10-point pre-send safety gate
+                eh_decision = await evaluate_pre_send_safety_gate(
+                    session,
+                    campaign=campaign,
+                    cl=cl,
+                    lead=lead,
+                    inbox=inbox,
+                    sequence_index=slot.sequence_index,
+                )
+                if not eh_decision.allow:
+                    log.info(
+                        "send_job: email health gate %s lead=%s campaign=%d reason=%s",
+                        eh_decision.action, lead.email, campaign.id, eh_decision.reason,
+                    )
+                    if eh_decision.action == "block":
+                        await session.delete(slot)
+                    continue
+
                 reply_to_msg_id = None
                 prev_thread_id = None
                 references_chain = None
@@ -1304,6 +1324,20 @@ async def run_send_job():
                         "Permanent send failure for lead_id=%s inbox=%s: [%s] %s",
                         lead.id, inbox.email, result.error_type, result.message,
                     )
+                    ev_t, ev_perm, ev_code = classify_send_failure(result.error_type, result.message)
+                    await record_delivery_event(
+                        session,
+                        owner_id=campaign.owner_id,
+                        campaign_id=campaign.id,
+                        inbox_id=inbox.id,
+                        lead_id=lead.id,
+                        recipient_email=lead.email,
+                        event_type=ev_t,
+                        error_code=ev_code,
+                        reason=result.message,
+                        is_permanent=ev_perm,
+                        source="send_worker",
+                    )
                     # Delete the pre-created log entry
                     await session.delete(email_log_entry)
                     if reply_token_row is not None:
@@ -1356,10 +1390,24 @@ async def run_send_job():
 
                 if not result:
                     # Transient failure — roll back the pre-created log; slot stays for retry
+                    err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
+                    ev_t, ev_perm, ev_code = classify_send_failure("temporary", err_hint)
+                    await record_delivery_event(
+                        session,
+                        owner_id=campaign.owner_id,
+                        campaign_id=campaign.id,
+                        inbox_id=inbox.id,
+                        lead_id=lead.id,
+                        recipient_email=lead.email,
+                        event_type=ev_t,
+                        error_code=ev_code,
+                        reason=err_hint or "Transient send failure",
+                        is_permanent=ev_perm,
+                        source="send_worker",
+                    )
                     await session.delete(email_log_entry)
                     if reply_token_row is not None:
                         await session.delete(reply_token_row)
-                    err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
                     await _alert_repeated_send_failure(
                         session, inbox, err_hint
                     )
@@ -1371,6 +1419,20 @@ async def run_send_job():
                 if reply_token_row is not None:
                     reply_token_row.outbound_message_id = result.message_id
                     reply_token_row.thread_id = email_log_entry.thread_id
+                await record_delivery_event(
+                    session,
+                    owner_id=campaign.owner_id,
+                    campaign_id=campaign.id,
+                    inbox_id=inbox.id,
+                    lead_id=lead.id,
+                    email_log_id=email_log_entry.id,
+                    recipient_email=lead.email,
+                    event_type="sent_api_accepted",
+                    reason="Submitted to provider API (acceptance does not confirm inbox delivery)",
+                    is_permanent=False,
+                    source="send_worker",
+                    dedupe_key=f"sent_log:{email_log_entry.id}",
+                )
                 await session.delete(slot)
                 await _update_enrollment_after_send(session, cl, campaign, sequence)
                 sent_this_inbox += 1
@@ -1932,6 +1994,28 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 await session.commit()
             return
 
+        # ── Centralized Email Health 10-point pre-send safety gate ───────
+        eh_decision = await evaluate_pre_send_safety_gate(
+            session,
+            campaign=campaign,
+            cl=cl,
+            lead=lead,
+            inbox=inbox,
+            sequence_index=slot.sequence_index,
+        )
+        if not eh_decision.allow:
+            log.info(
+                "send_slot_job: email health gate %s lead=%s campaign=%d reason=%s",
+                eh_decision.action, lead.email, campaign.id, eh_decision.reason,
+            )
+            if eh_decision.action == "block":
+                await session.delete(slot)
+            elif slot in session:
+                slot.status = "scheduled"
+                slot.processing_started_at = None
+            await session.commit()
+            return
+
         # ── A/B variant selection ────────────────────────────────────────
         chosen_variant_id = None
         seq_subject      = sequence.subject
@@ -2380,6 +2464,20 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 "send_slot_job: permanent failure for lead_id=%s inbox=%s: [%s] %s",
                 lead.id, inbox.email, result.error_type, result.message,
             )
+            ev_t, ev_perm, ev_code = classify_send_failure(result.error_type, result.message)
+            await record_delivery_event(
+                session,
+                owner_id=campaign.owner_id,
+                campaign_id=campaign.id,
+                inbox_id=inbox.id,
+                lead_id=lead.id,
+                recipient_email=lead.email,
+                event_type=ev_t,
+                error_code=ev_code,
+                reason=result.message,
+                is_permanent=ev_perm,
+                source="send_worker",
+            )
             await session.delete(email_log_entry)
             if reply_token_row is not None:
                 await session.delete(reply_token_row)
@@ -2425,12 +2523,26 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
 
         if not result:
             # Transient failure – roll back the pre-created log; release slot claim for retry
+            err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
+            ev_t, ev_perm, ev_code = classify_send_failure("temporary", err_hint)
+            await record_delivery_event(
+                session,
+                owner_id=campaign.owner_id,
+                campaign_id=campaign.id,
+                inbox_id=inbox.id,
+                lead_id=lead.id,
+                recipient_email=lead.email,
+                event_type=ev_t,
+                error_code=ev_code,
+                reason=err_hint or "Transient send failure",
+                is_permanent=ev_perm,
+                source="send_worker",
+            )
             await session.delete(email_log_entry)
             if reply_token_row is not None:
                 await session.delete(reply_token_row)
             slot.status = "scheduled"
             slot.processing_started_at = None
-            err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
             await _alert_repeated_send_failure(
                 session, inbox, err_hint
             )
@@ -2446,6 +2558,20 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             reply_token_row.thread_id = email_log_entry.thread_id
         slot.status = "sent"
         await session.flush()
+        await record_delivery_event(
+            session,
+            owner_id=campaign.owner_id,
+            campaign_id=campaign.id,
+            inbox_id=inbox.id,
+            lead_id=lead.id,
+            email_log_id=email_log_entry.id,
+            recipient_email=lead.email,
+            event_type="sent_api_accepted",
+            reason="Submitted to provider API (acceptance does not confirm inbox delivery)",
+            is_permanent=False,
+            source="send_worker",
+            dedupe_key=f"sent_log:{email_log_entry.id}",
+        )
         await session.delete(slot)
         await _update_enrollment_after_send(session, cl, campaign, sequence)
 

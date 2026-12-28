@@ -11,6 +11,7 @@ import EmailContent from '../components/EmailContent';
 import DatePicker from '../components/ui/DatePicker';
 import StudioPreviewModal from '../components/studio/StudioPreviewModal';
 import StudioStepControls from '../components/studio/StudioStepControls';
+import CampaignEmailHealthPanel from '../components/CampaignEmailHealthPanel';
 import { ENABLE_EMAIL_STUDIO } from '../config/features';
 import {
   DayOfWeekSelector,
@@ -42,11 +43,12 @@ import {
 } from 'recharts';
 
 // ─── tabs ─────────────────────────────────────────────────────────────────────
-const TABS = ['analytics', 'sequences', 'leads', 'queue', 'settings'];
+const TABS = ['analytics', 'email_health', 'sequences', 'leads', 'queue', 'settings'];
 const TAB_LABELS = {
   sequences: 'Sequences',
   leads: 'Leads',
   analytics: 'Analytics',
+  email_health: 'Email Health',
   queue: 'Queue',
   settings: 'Settings',
 };
@@ -556,6 +558,11 @@ export default function CampaignDetail() {
 
       {/* Scrollable tab body */}
       <div ref={tabScrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 sm:px-6 pt-5 pb-20">
+
+      {/* Email Health tab */}
+      {activeTab === 'email_health' && (
+        <CampaignEmailHealthPanel campaignId={id} />
+      )}
 
       {/* Sequences tab */}
       {activeTab === 'sequences' && (

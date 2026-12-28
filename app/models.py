@@ -1902,3 +1902,169 @@ class LeadScore(Base):
 
     company = relationship("DiscoveredCompany", back_populates="scores")
 
+
+# ---------------------------------------------------------------------------
+# Email Health Intelligence & Campaign Protection models (additive, backward-compatible)
+# ---------------------------------------------------------------------------
+
+class EmailValidationRecord(Base):
+    """Tenant-scoped persistent recipient email validation record with evidence & TTL."""
+
+    __tablename__ = "email_validation_record"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "email_normalized", name="uq_email_val_owner_email"),
+        Index("ix_email_val_owner_status", "owner_id", "status"),
+        Index("ix_email_val_owner_eligibility", "owner_id", "send_eligibility"),
+        Index("ix_email_val_owner_domain", "owner_id", "domain"),
+        Index("ix_email_val_expires_at", "expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    email_normalized = Column(String(255), nullable=False, index=True)
+    domain = Column(String(255), nullable=False, index=True)
+
+    # Canonical status: VALID_SYNTAX | DOMAIN_VALID | MX_VALID | PUBLISHED |
+    # VERIFIED_WITH_EVIDENCE | CATCH_ALL | ROLE_BASED | DISPOSABLE | INVALID |
+    # HARD_BOUNCED | SOFT_BOUNCED | SUPPRESSED | UNSUBSCRIBED | UNKNOWN |
+    # TEMPORARY_CHECK_FAILURE
+    status = Column(String(40), nullable=False, default="UNKNOWN")
+    send_eligibility = Column(String(24), nullable=False, default="unknown")  # eligible | risky | blocked | unknown
+    confidence = Column(String(16), nullable=False, default="low")  # high | medium | low
+
+    evidence_source = Column(String(120), nullable=True)
+    failure_reason = Column(Text, nullable=True)
+
+    syntax_valid = Column(Boolean, nullable=True)
+    domain_exists = Column(Boolean, nullable=True)
+    mx_valid = Column(Boolean, nullable=True)
+    has_null_mx = Column(Boolean, nullable=False, default=False)
+    mx_records = Column(JSON, nullable=False, default=list)
+
+    is_disposable = Column(Boolean, nullable=False, default=False)
+    is_role_based = Column(Boolean, nullable=False, default=False)
+    is_catch_all = Column(Boolean, nullable=False, default=False)
+    is_published_evidence = Column(Boolean, nullable=False, default=False)
+    is_suppressed = Column(Boolean, nullable=False, default=False)
+    is_unsubscribed = Column(Boolean, nullable=False, default=False)
+
+    historical_hard_bounces = Column(Integer, nullable=False, default=0)
+    historical_soft_bounces = Column(Integer, nullable=False, default=0)
+    historical_sends = Column(Integer, nullable=False, default=0)
+    last_bounce_at = Column(DateTime, nullable=True)
+    last_send_at = Column(DateTime, nullable=True)
+
+    raw_details = Column(JSON, nullable=False, default=dict)
+    last_validated_at = Column(DateTime, default=_utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class EmailDomainHealthCache(Base):
+    """Cached DNS health records for recipient and sender domains."""
+
+    __tablename__ = "email_domain_health_cache"
+    __table_args__ = (
+        UniqueConstraint("domain", "domain_type", name="uq_domain_health_domain_type"),
+        Index("ix_domain_health_expires", "expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    domain = Column(String(255), nullable=False, index=True)
+    domain_type = Column(String(16), nullable=False, default="recipient")  # recipient | sender
+
+    domain_exists = Column(Boolean, nullable=True)
+    mx_valid = Column(Boolean, nullable=True)
+    has_null_mx = Column(Boolean, nullable=False, default=False)
+    mx_records = Column(JSON, nullable=False, default=list)
+
+    spf_status = Column(String(24), nullable=False, default="UNKNOWN")  # PASS | MISSING | INVALID | WARNING | UNKNOWN
+    spf_record = Column(Text, nullable=True)
+    dkim_status = Column(String(24), nullable=False, default="UNKNOWN")
+    dkim_selector = Column(String(64), nullable=True)
+    dmarc_status = Column(String(24), nullable=False, default="UNKNOWN")
+    dmarc_record = Column(Text, nullable=True)
+    alignment_status = Column(String(24), nullable=False, default="UNKNOWN")
+    tls_support = Column(String(24), nullable=False, default="UNKNOWN")
+
+    warnings = Column(JSON, nullable=False, default=list)
+    dns_error = Column(Text, nullable=True)
+    is_temporary_error = Column(Boolean, nullable=False, default=False)
+
+    checked_at = Column(DateTime, default=_utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+
+
+class EmailHealthAuditJob(Base):
+    """Resumable, checkpointed email health audit job for existing campaigns."""
+
+    __tablename__ = "email_health_audit_job"
+    __table_args__ = (
+        Index("ix_eh_audit_owner_campaign", "owner_id", "campaign_id"),
+        Index("ix_eh_audit_status", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="CASCADE"), nullable=False, index=True)
+    background_job_id = Column(Integer, nullable=True)
+
+    status = Column(String(24), nullable=False, default="queued")  # queued | running | completed | failed | cancelled
+    total_prospects = Column(Integer, nullable=False, default=0)
+    processed_prospects = Column(Integer, nullable=False, default=0)
+    last_campaign_lead_id = Column(Integer, nullable=False, default=0)
+
+    eligible_count = Column(Integer, nullable=False, default=0)
+    risky_count = Column(Integer, nullable=False, default=0)
+    blocked_count = Column(Integer, nullable=False, default=0)
+    unknown_count = Column(Integer, nullable=False, default=0)
+    hard_bounced_count = Column(Integer, nullable=False, default=0)
+    soft_bounced_count = Column(Integer, nullable=False, default=0)
+    suppressed_count = Column(Integer, nullable=False, default=0)
+    unsubscribed_count = Column(Integer, nullable=False, default=0)
+    already_contacted_count = Column(Integer, nullable=False, default=0)
+    duplicate_count = Column(Integer, nullable=False, default=0)
+    temporary_failure_count = Column(Integer, nullable=False, default=0)
+
+    summary = Column(JSON, nullable=False, default=dict)
+    error_message = Column(Text, nullable=True)
+
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class EmailDeliveryEvent(Base):
+    """Normalized delivery, failure, bounce, rate-limit, and auth event ledger."""
+
+    __tablename__ = "email_delivery_event"
+    __table_args__ = (
+        Index("ix_ede_owner_occurred", "owner_id", "occurred_at"),
+        Index("ix_ede_campaign_event", "campaign_id", "event_type"),
+        Index("ix_ede_inbox_event", "inbox_id", "event_type"),
+        Index("ix_ede_lead_event", "lead_id", "event_type"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="SET NULL"), nullable=True, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="SET NULL"), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True, index=True)
+    email_log_id = Column(Integer, ForeignKey("email_log.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    recipient_email = Column(String(255), nullable=True, index=True)
+    # sent_api_accepted | permanent_failure | temporary_failure | hard_bounce |
+    # soft_bounce | auth_failure | rate_limited | quota_exceeded | mail_blocked |
+    # unsubscribe | complaint | pre_send_blocked
+    event_type = Column(String(40), nullable=False, index=True)
+    error_code = Column(String(64), nullable=True)
+    reason = Column(Text, nullable=True)
+    is_permanent = Column(Boolean, nullable=False, default=False)
+    source = Column(String(40), nullable=False, default="send_worker")  # send_worker | dsn_reply | pre_send_gate | webhook | audit
+    dedupe_key = Column(String(255), nullable=True, unique=True)
+    metadata_json = Column(JSON, nullable=False, default=dict)
+    occurred_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+
+
