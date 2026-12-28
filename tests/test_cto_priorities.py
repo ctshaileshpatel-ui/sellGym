@@ -417,3 +417,52 @@ async def test_email_open_tracking_excludes_sender_and_classifies_proxies_vs_hum
     assert bd["opens"]["human_likely"] == 1
     assert bd["opens"]["automated_or_proxy"] == 1
     assert "cannot guarantee" in bd["open_tracking_disclaimer"].lower()
+
+
+@pytest.mark.asyncio
+async def test_razorpay_live_collection_blocked_by_default(engine, monkeypatch):
+    _u, tok = await _mk_user("rzp_guard", "rzp_guard@example.com")
+    client = TestClient(app)
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_live_blocked_123")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "rzp_live_secret_xyz")
+    monkeypatch.delenv("RAZORPAY_LIVE_COLLECTION_ENABLED", raising=False)
+
+    st = client.get("/api/billing/status", headers=hdr)
+    assert st.status_code == 200
+    sj = st.json()
+    assert sj["checkout_mode"] == "live_blocked"
+    assert sj["live_collection_blocked"] is True
+    assert sj["razorpay_configured"] is False
+
+    r_ord = client.post("/api/billing/create-order", headers=hdr, json={"plan_tier": "solo_monthly"})
+    assert r_ord.status_code == 503
+    r_sub = client.post("/api/billing/create-subscription", headers=hdr, json={"plan_tier": "solo_monthly"})
+    assert r_sub.status_code == 503
+
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_ok_123")
+    st_test = client.get("/api/billing/status", headers=hdr)
+    assert st_test.status_code == 200
+    assert st_test.json()["checkout_mode"] == "test_only"
+    assert st_test.json()["razorpay_configured"] is True
+
+
+def test_postgresql_ddl_and_migration_compatibility():
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    dialect = postgresql.dialect()
+    for table in adb.Base.metadata.sorted_tables:
+        ddl_sql = str(CreateTable(table).compile(dialect=dialect))
+        assert f"CREATE TABLE {table.name}" in ddl_sql
+        for idx in table.indexes:
+            idx_sql = str(CreateIndex(idx).compile(dialect=dialect))
+            assert "CREATE" in idx_sql
+
+    with open("app/database.py", encoding="utf-8") as fh:
+        db_src = fh.read()
+    pos_create_payments = db_src.find("CREATE TABLE IF NOT EXISTS payments")
+    pos_alter_payments = db_src.find("ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_subscription_id")
+    assert 0 < pos_create_payments < pos_alter_payments
+    assert "engine.dialect.name" not in db_src.split("async def _run_migrations", 1)[1].split("async def init_db", 1)[0]

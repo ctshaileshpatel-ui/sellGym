@@ -347,6 +347,28 @@ def get_razorpay_credentials() -> tuple[str, str, str]:
     return key_id, key_secret, webhook_secret
 
 
+def is_razorpay_live_collection_enabled() -> bool:
+    return os.getenv("RAZORPAY_LIVE_COLLECTION_ENABLED", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def get_razorpay_checkout_mode(key_id: str | None = None, key_secret: str | None = None) -> str:
+    """Return checkout posture: disabled, test_only, live_blocked, or live_enabled."""
+    if key_id is None or key_secret is None:
+        k_id, k_sec, _ = get_razorpay_credentials()
+    else:
+        k_id, k_sec = (key_id or "").strip(), (key_secret or "").strip()
+    if not k_id or not k_sec:
+        return "disabled"
+    if k_id.startswith("rzp_live_"):
+        return "live_enabled" if is_razorpay_live_collection_enabled() else "live_blocked"
+    return "test_only"
+
+
 def ensure_user_billing_defaults(user: User, now: datetime | None = None) -> None:
     """Ensure super-admins hold unlimited access and new users get 14-day trial defaults without altering existing expirations."""
     ref = now or time_provider.utcnow()

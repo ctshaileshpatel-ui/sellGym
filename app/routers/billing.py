@@ -40,6 +40,7 @@ from app.billing import (
     generate_receipt_pdf_bytes,
     get_plan_display_name,
     get_plan_limits,
+    get_razorpay_checkout_mode,
     get_razorpay_credentials,
     get_razorpay_plan_id,
     get_receipt_raw_token,
@@ -114,9 +115,21 @@ async def billing_status(
     ensure_user_billing_defaults(user)
     snapshot = await get_user_usage_counters(db, user)
     key_id, key_secret, _wh = get_razorpay_credentials()
+    checkout_mode = get_razorpay_checkout_mode(key_id, key_secret)
     catalog = _public_plan_catalog()
-    snapshot["razorpay_configured"] = bool(key_id and key_secret)
-    snapshot["subscriptions_configured"] = any(p["subscription_enabled"] for p in catalog if p["paid"])
+    live_blocked = checkout_mode == "live_blocked"
+    snapshot["razorpay_configured"] = bool(key_id and key_secret) and not live_blocked
+    snapshot["checkout_mode"] = checkout_mode
+    snapshot["live_collection_blocked"] = live_blocked
+    snapshot["subscriptions_configured"] = (not live_blocked) and any(
+        p["subscription_enabled"] for p in catalog if p["paid"]
+    )
+    snapshot["checkout_paths"] = {
+        "order_based": checkout_mode if (key_id and key_secret) else "inactive",
+        "recurring_subscription": (
+            checkout_mode if (key_id and key_secret and any(p["subscription_enabled"] for p in catalog if p["paid"])) else "inactive"
+        ),
+    }
     snapshot["plans"] = catalog
     await db.commit()
     return snapshot
@@ -140,6 +153,11 @@ async def create_billing_order(
         raise HTTPException(
             503,
             "Billing checkout is not configured on this server (missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).",
+        )
+    if get_razorpay_checkout_mode(key_id, key_secret) == "live_blocked":
+        raise HTTPException(
+            503,
+            "Live Razorpay collection is disabled pending payment provider eligibility approval.",
         )
 
     amount_cents = int(plan["amount_usd_cents"])
@@ -332,6 +350,11 @@ async def create_billing_subscription(
         raise HTTPException(
             503,
             "Billing checkout is not configured on this server (missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).",
+        )
+    if get_razorpay_checkout_mode(key_id, key_secret) == "live_blocked":
+        raise HTTPException(
+            503,
+            "Live Razorpay collection is disabled pending payment provider eligibility approval.",
         )
 
     plan_id = get_razorpay_plan_id(requested_tier)

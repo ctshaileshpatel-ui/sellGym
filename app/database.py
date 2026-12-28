@@ -546,6 +546,22 @@ async def _run_migrations(conn) -> None:
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS razorpay_subscription_id VARCHAR(128) NULL",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(32) NULL",
         "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS subscription_current_end TIMESTAMP WITHOUT TIME ZONE NULL",
+        """
+        CREATE TABLE IF NOT EXISTS payments (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+            plan_tier VARCHAR(32) NOT NULL,
+            amount_usd_cents INTEGER NOT NULL,
+            currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+            razorpay_order_id VARCHAR(128) NOT NULL UNIQUE,
+            razorpay_payment_id VARCHAR(128) UNIQUE,
+            razorpay_signature VARCHAR(256),
+            status VARCHAR(32) NOT NULL DEFAULT 'created',
+            billing_period_start TIMESTAMP WITHOUT TIME ZONE,
+            billing_period_end TIMESTAMP WITHOUT TIME ZONE,
+            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+        )
+        """,
         "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_subscription_id VARCHAR(128) NULL",
         "ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_invoice_id VARCHAR(128) NULL",
         """
@@ -563,22 +579,6 @@ async def _run_migrations(conn) -> None:
         "CREATE INDEX IF NOT EXISTS ix_app_user_rzp_sub_id ON app_user (razorpay_subscription_id)",
         "CREATE INDEX IF NOT EXISTS ix_payments_rzp_sub_id ON payments (razorpay_subscription_id)",
         "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'active'",
-        """
-        CREATE TABLE IF NOT EXISTS payments (
-            id SERIAL PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-            plan_tier VARCHAR(32) NOT NULL,
-            amount_usd_cents INTEGER NOT NULL,
-            currency VARCHAR(8) NOT NULL DEFAULT 'USD',
-            razorpay_order_id VARCHAR(128) NOT NULL UNIQUE,
-            razorpay_payment_id VARCHAR(128) UNIQUE,
-            razorpay_signature VARCHAR(256),
-            status VARCHAR(32) NOT NULL DEFAULT 'created',
-            billing_period_start TIMESTAMP WITHOUT TIME ZONE,
-            billing_period_end TIMESTAMP WITHOUT TIME ZONE,
-            created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
-        )
-        """,
         "CREATE INDEX IF NOT EXISTS ix_payments_user_id ON payments (user_id)",
         """
         CREATE TABLE IF NOT EXISTS payment_receipts (
@@ -1072,7 +1072,7 @@ async def _run_migrations(conn) -> None:
     # 2026-12-22: Replace global unique ix_inbox_email with active-only partial unique
     # index uq_inbox_email_active so soft-deleted inboxes never block re-adding an email
     # in another workspace while keeping active email addresses unique across tenants.
-    if engine.dialect.name == "postgresql":
+    if conn.dialect.name == "postgresql":
         uniq_row = (
             await conn.execute(
                 text(

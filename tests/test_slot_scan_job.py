@@ -162,6 +162,9 @@ async def test_scan_skips_paused_but_keeps_slots_for_resume(session, monkeypatch
     assert dispatched == [active.id, null_flag.id]
 
     paused_campaign.paused = False
+    paused_campaign.approval_status = "APPROVED"
+    paused_campaign.approved_version = 1
+    paused_campaign.status = "active"
     dispatched = await _scan(session, monkeypatch, now=NOW + timedelta(minutes=1))
     assert paused_campaign_slot.id in dispatched
     assert paused_inbox_slot.id not in dispatched

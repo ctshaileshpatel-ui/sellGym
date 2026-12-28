@@ -319,7 +319,7 @@ class Campaign(Base):
     owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     public_id = Column(String(16), unique=True, nullable=False, index=True, default=_make_public_id)
     name = Column(String(255), nullable=False)
-    paused = Column(Boolean, default=True, nullable=False)  # True until explicitly started & approved
+    paused = Column(Boolean, default=True)  # True until explicitly started & approved
     status = Column(String(32), default="draft", nullable=False)  # draft | pending_approval | active | paused | paused_billing | cancelled
     approval_status = Column(String(32), default="DRAFT", nullable=False)  # DRAFT | PENDING_APPROVAL | APPROVED | PAUSED | CANCELLED
     approved_by_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True)

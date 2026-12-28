@@ -532,7 +532,9 @@ export default function Billing() {
           <div className="flex flex-wrap items-center gap-3">
             {status && !status.razorpay_configured && (
               <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1">
-                Checkout keys not configured in environment yet
+                {status.live_collection_blocked
+                  ? 'Live payment collection paused pending payment provider eligibility approval'
+                  : 'Checkout keys not configured in environment yet'}
               </span>
             )}
             <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
