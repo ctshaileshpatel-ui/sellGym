@@ -1123,7 +1123,7 @@ async def known_ip_heartbeat(
     if not ip:
         return {"ok": False, "error": "Could not determine IP"}
     now = _time.utcnow()
-    result = await db.execute(select(KnownIP).where(KnownIP.ip_address == ip))
+    result = await db.execute(select(KnownIP).where(KnownIP.ip_address == ip).limit(1))
     existing = result.scalar_one_or_none()
     if existing:
         existing.last_seen_at = now
@@ -1138,9 +1138,10 @@ async def known_ip_heartbeat(
         expires_at=now + timedelta(days=_IP_EXPIRY_DAYS),
     )
     db.add(entry)
+    await db.flush()
+    known_ip_id = entry.id
     await db.commit()
-    await db.refresh(entry)
-    return {"ok": True, "ip": ip, "known_ip_id": entry.id}
+    return {"ok": True, "ip": ip, "known_ip_id": known_ip_id}
 
 
 # ---------------------------------------------------------------------------

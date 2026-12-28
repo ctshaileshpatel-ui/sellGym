@@ -3733,31 +3733,12 @@ async def import_campaign_leads(
         raise HTTPException(404, "Campaign not found")
     match_provider = getattr(campaign_obj, "match_lead_provider", False)
 
-    # Enforce active contact quota for newly created leads upfront
-    candidate_emails = {
-        entry.email.strip().lower()
-        for entry in leads_data
-        if entry.email and entry.email.strip()
-    }
-    if candidate_emails:
-        lead_owner_id = campaign_obj.owner_id if campaign_obj.owner_id is not None else user.id
-        owner_filter = (
-            (Lead.owner_id == lead_owner_id) | (Lead.owner_id.is_(None))
-            if user.role == "admin"
-            else (Lead.owner_id == user.id)
-        )
-        existing_emails = set(
-            (
-                await db.execute(
-                    select(Lead.email).where(Lead.email.in_(candidate_emails), owner_filter)
-                )
-            ).scalars().all()
-        )
-        new_leads_needed = len(candidate_emails - existing_emails)
-        if new_leads_needed > 0:
-            from app.billing import enforce_contact_quota
+    if campaign_obj.owner_id is not None:
+        from app.billing import enforce_contact_quota
 
-            await enforce_contact_quota(db, user, adding_count=new_leads_needed)
+        owner_u = await db.get(User, campaign_obj.owner_id)
+        if owner_u is not None:
+            await enforce_contact_quota(db, owner_u, adding_count=0)
 
     uploaded_size = getattr(file, "size", None)
     if uploaded_size and uploaded_size > IMPORT_MAX_BYTES:
