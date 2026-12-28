@@ -110,6 +110,7 @@ def build_studio_lead_data(
             "email": "{{email}}",
             "company": "{{company}}",
             "company_name": "{{company_name}}",
+            "companyname": "{{companyname}}",
             "website": "{{website}}",
             "job_title": "{{job_title}}",
             "title": "{{job_title}}",
@@ -150,6 +151,15 @@ def build_studio_lead_data(
         data["company"] = data["company_name"]
     elif data.get("company") and not data.get("company_name"):
         data["company_name"] = data["company"]
+    if not data.get("companyname"):
+        _c_val = data.get("company_name") or data.get("company")
+        if _c_val:
+            data["companyname"] = _c_val
+    elif data.get("companyname"):
+        if not data.get("company_name"):
+            data["company_name"] = data["companyname"]
+        if not data.get("company"):
+            data["company"] = data["companyname"]
     if data.get("first_name") and not data.get("name"):
         data["name"] = " ".join(p for p in (data.get("first_name", ""), data.get("last_name", "")) if p).strip()
     if data.get("job_title") and not data.get("title"):

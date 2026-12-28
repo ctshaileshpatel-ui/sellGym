@@ -65,6 +65,12 @@ function validateRawBeforeCopy(subject, html) {
   return issues;
 }
 
+const ORDERED_SEQUENCE_TEMPLATE_IDS = [
+  { id: 'live-autopilot-proof', label: '1. Live Autopilot Proof', defaultWait: 0 },
+  { id: 'cut-outbound-bill', label: '2. Cut Your Outbound Bill', defaultWait: 2 },
+  { id: 'trial-nudge-14d', label: '3. 14-Day Trial Nudge', defaultWait: 4 },
+];
+
 export default function AdminMarketingTemplates() {
   const { user } = useAuth();
   const notify = useNotify();
@@ -94,6 +100,19 @@ export default function AdminMarketingTemplates() {
   const [validation, setValidation] = useState({ valid: true, errors: [], warnings: [], merge_tags_found: [] });
   const [rendering, setRendering] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
+  const [showCampaignModal, setShowCampaignModal] = useState(false);
+  const [campaignsList, setCampaignsList] = useState([]);
+  const [loadingCampaigns, setLoadingCampaigns] = useState(false);
+  const [selectedCampaignId, setSelectedCampaignId] = useState('');
+  const [applyMode, setApplyMode] = useState('all3'); // 'all3' | 'single'
+  const [replaceExisting, setReplaceExisting] = useState(false);
+  const [singleWaitDays, setSingleWaitDays] = useState(0);
+  const [stepWaits, setStepWaits] = useState({
+    'live-autopilot-proof': 0,
+    'cut-outbound-bill': 2,
+    'trial-nudge-14d': 4,
+  });
+  const [applyingToCampaign, setApplyingToCampaign] = useState(false);
 
   const renderSeqRef = useRef(0);
   const debounceRef = useRef(null);
@@ -331,6 +350,59 @@ export default function AdminMarketingTemplates() {
     });
   };
 
+  const openCampaignModal = async () => {
+    setShowCampaignModal(true);
+    setLoadingCampaigns(true);
+    try {
+      const res = await api.get('/campaigns?page=1&page_size=100');
+      const list = Array.isArray(res) ? res : (res?.items || []);
+      setCampaignsList(list);
+      if (list.length > 0 && !selectedCampaignId) {
+        const preferred = list.find((c) => /sellgym marketing/i.test(c.name || '')) || list[0];
+        setSelectedCampaignId(String(preferred.id));
+      }
+    } catch (e) {
+      notify({ type: 'error', message: e.message || 'Could not load campaigns' });
+    } finally {
+      setLoadingCampaigns(false);
+    }
+  };
+
+  const handleApplyToOutreachCampaign = async () => {
+    if (!selectedCampaignId || applyingToCampaign) return;
+    setApplyingToCampaign(true);
+    try {
+      const steps = applyMode === 'all3'
+        ? ORDERED_SEQUENCE_TEMPLATE_IDS.map((item) => ({
+            template_id: item.id,
+            ...(item.id === selectedId ? { subject, fields } : {}),
+            wait_days_after_previous: Number(stepWaits[item.id] ?? item.defaultWait) || 0,
+          }))
+        : [{
+            template_id: selectedId,
+            subject,
+            fields,
+            wait_days_after_previous: Number(singleWaitDays) || 0,
+          }];
+
+      const res = await api.post('/admin/marketing-templates/apply-sequence', {
+        campaign_id: Number(selectedCampaignId),
+        steps,
+        replace_existing: replaceExisting,
+      });
+      notify({
+        type: 'success',
+        message: `Added ${res?.created_steps?.length || steps.length} step(s) to "${res?.campaign_name || 'campaign'}".`,
+      });
+      setShowCampaignModal(false);
+      navigate(`/campaigns/${selectedCampaignId}#sequences`);
+    } catch (e) {
+      notify({ type: 'error', message: e.message || 'Failed to apply templates to campaign' });
+    } finally {
+      setApplyingToCampaign(false);
+    }
+  };
+
   const insertMergeTagIntoSubject = (tag) => {
     setSubject((prev) => (prev ? `${prev} ${tag}` : tag));
   };
@@ -524,12 +596,21 @@ export default function AdminMarketingTemplates() {
               </button>
               <button
                 type="button"
-                onClick={handleLoadIntoCampaign}
-                data-load-campaign
+                onClick={openCampaignModal}
+                data-apply-outreach-campaign
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#7CFF00] px-3.5 py-2 text-xs font-extrabold text-[#001B5E] hover:bg-[#72e800]"
               >
                 <RiSendPlaneLine size={14} />
-                <span>Load into Admin Campaign</span>
+                <span>Add to Outreach Campaign</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadIntoCampaign}
+                data-load-campaign
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#001B5E]/25 bg-white px-3.5 py-2 text-xs font-bold text-[#001B5E] hover:bg-slate-50"
+              >
+                <RiSendPlaneLine size={14} />
+                <span>Test Email Blasts</span>
               </button>
             </div>
           </div>
@@ -668,6 +749,146 @@ export default function AdminMarketingTemplates() {
           </div>
         )}
       </div>
+
+      {showCampaignModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Admin Templates to Outreach Campaign"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#001B5E]">Add Templates to Outreach Campaign</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Directly add HTML sequence steps into an admin campaign (e.g., sellGym Marketing 1).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCampaignModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-lg leading-none"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                Target Campaign
+              </label>
+              {loadingCampaigns ? (
+                <div className="text-xs text-slate-500 py-2">Loading campaigns…</div>
+              ) : campaignsList.length === 0 ? (
+                <div className="text-xs text-red-600 py-2">No campaigns found. Create one in Campaigns first.</div>
+              ) : (
+                <select
+                  value={selectedCampaignId}
+                  onChange={(e) => setSelectedCampaignId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-[#001B5E] font-semibold focus:border-[#001B5E] focus:outline-none"
+                >
+                  {campaignsList.map((c) => (
+                    <option key={c.id} value={String(c.id)}>
+                      {c.name} (#{c.id})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setApplyMode('all3')}
+                className={`rounded-xl border p-3 text-left transition-all ${
+                  applyMode === 'all3'
+                    ? 'border-[#001B5E] bg-[#001B5E]/5 ring-1 ring-[#001B5E]'
+                    : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="text-xs font-extrabold text-[#001B5E]">All 3 Steps Sequence</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Autopilot Proof → Outbound Bill → Trial Nudge</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setApplyMode('single')}
+                className={`rounded-xl border p-3 text-left transition-all ${
+                  applyMode === 'single'
+                    ? 'border-[#001B5E] bg-[#001B5E]/5 ring-1 ring-[#001B5E]'
+                    : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="text-xs font-extrabold text-[#001B5E]">Current Template Only</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 truncate">{activeTemplate?.name || 'Selected'}</div>
+              </button>
+            </div>
+
+            {applyMode === 'all3' ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                {ORDERED_SEQUENCE_TEMPLATE_IDS.map((item, idx) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="font-semibold text-[#001B5E]">{item.label}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-500">{idx === 0 ? 'Start day' : 'Wait days'}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={365}
+                        disabled={idx === 0}
+                        value={idx === 0 ? 0 : (stepWaits[item.id] ?? item.defaultWait)}
+                        onChange={(e) =>
+                          setStepWaits((prev) => ({ ...prev, [item.id]: Number(e.target.value) || 0 }))
+                        }
+                        className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold disabled:bg-slate-200"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                <span className="font-semibold text-[#001B5E]">Wait days after previous step</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={singleWaitDays}
+                  onChange={(e) => setSingleWaitDays(Number(e.target.value) || 0)}
+                  className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
+                />
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={replaceExisting}
+                onChange={(e) => setReplaceExisting(e.target.checked)}
+              />
+              <span>Replace existing sequence steps in this campaign (unchecked appends after existing steps)</span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowCampaignModal(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedCampaignId || applyingToCampaign || campaignsList.length === 0}
+                onClick={handleApplyToOutreachCampaign}
+                className="rounded-xl bg-[#001B5E] px-4 py-2 text-xs font-extrabold text-[#7CFF00] hover:bg-[#0B2F70] disabled:opacity-50"
+              >
+                {applyingToCampaign ? 'Applying…' : 'Apply & Open Campaign'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

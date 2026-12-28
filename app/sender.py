@@ -362,6 +362,15 @@ def get_lead_data(lead) -> Dict[str, Any]:
         data["company_name"] = str(data["company"])
     if "company" not in data and data.get("company_name"):
         data["company"] = str(data["company_name"])
+    if "companyname" not in data:
+        company_val = data.get("company_name") or data.get("company")
+        if company_val:
+            data["companyname"] = str(company_val)
+    elif data.get("companyname"):
+        if not data.get("company_name"):
+            data["company_name"] = str(data["companyname"])
+        if not data.get("company"):
+            data["company"] = str(data["companyname"])
     if "job_title" not in data and data.get("title"):
         data["job_title"] = str(data["title"])
     if "title" not in data and data.get("job_title"):

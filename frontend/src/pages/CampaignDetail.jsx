@@ -2,6 +2,7 @@ import { useParams } from 'react-router-dom';
 import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNotify } from '../context/NotificationContext';
 import { useLoading } from '../context/LoadingContext';
+import { useAuth } from '../context/AuthContext';
 import { api, apiCache } from '../api';
 import { Button } from '../components/ui/Button';
 import { FileUploadArea } from '../components/ui/FileUploadArea';
@@ -3017,6 +3018,8 @@ function VariablesGuide() {
   );
 }
 
+const RAW_HTML_STRUCTURE_RE = /<(table|style|html|head|body)\b|<!doctype/i;
+
 function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewText, onPreviewTextChange, isFirstSequence, campaign, required }) {
   const notify = useNotify();
 
@@ -3027,6 +3030,13 @@ function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewTe
   // Tracking needs HTML: if sequence is plain text but tracking is on, it will be upgraded
   const trackingUpgrade = !isHtml && trackingEnabled && !isOverridden;
   const effectiveHtml   = (isHtml || trackingUpgrade) && !isOverridden;
+  const hasComplexHtml  = RAW_HTML_STRUCTURE_RE.test(value || '');
+  const [rawHtmlMode, setRawHtmlMode] = useState(() => hasComplexHtml);
+  const [showRawPreview, setShowRawPreview] = useState(true);
+
+  useEffect(() => {
+    if (hasComplexHtml) setRawHtmlMode(true);
+  }, [hasComplexHtml]);
 
   const overrideMsg = forcePlainAll
     ? 'Campaign is set to send all emails as plain text — HTML will be ignored. Tracking will also be disabled for these emails.'
@@ -3038,30 +3048,85 @@ function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewTe
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-3 mb-1">
-        <label className="flex items-center gap-1.5 cursor-pointer select-none">
-          <input type="checkbox" checked={isHtml} onChange={e=>onIsHtmlChange(e.target.checked)} />
-          <span className="text-sm font-medium">Send as HTML</span>
-        </label>
-        {isOverridden && isHtml && (
-          <span className="text-xs font-medium text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
-            ⚠ {overrideMsg}
-          </span>
-        )}
-        {trackingUpgrade && (
-          <span className="text-xs font-medium text-blue-600 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
-            ℹ {overrideMsg}
-          </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" checked={isHtml} onChange={e=>onIsHtmlChange(e.target.checked)} />
+            <span className="text-sm font-medium">Send as HTML</span>
+          </label>
+          {isOverridden && isHtml && (
+            <span className="text-xs font-medium text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+              ⚠ {overrideMsg}
+            </span>
+          )}
+          {trackingUpgrade && (
+            <span className="text-xs font-medium text-blue-600 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
+              ℹ {overrideMsg}
+            </span>
+          )}
+        </div>
+        {effectiveHtml && (
+          <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <button
+              type="button"
+              disabled={hasComplexHtml}
+              title={hasComplexHtml ? 'Table/CSS template HTML requires Raw HTML mode to preserve styling' : ''}
+              onClick={() => setRawHtmlMode(false)}
+              className={`px-2 py-0.5 rounded font-medium ${!rawHtmlMode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 disabled:opacity-40'}`}
+            >
+              Rich Editor
+            </button>
+            <button
+              type="button"
+              onClick={() => setRawHtmlMode(true)}
+              className={`px-2 py-0.5 rounded font-medium ${rawHtmlMode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+            >
+              Raw HTML
+            </button>
+          </div>
         )}
       </div>
       {effectiveHtml ? (
-        <div className="border rounded overflow-hidden">
-          <ReactQuill
-            theme="snow" value={value} onChange={onChange}
-            modules={QUILL_MODULES} formats={QUILL_FORMATS}
-            style={{ minHeight: '160px' }}
-          />
-        </div>
+        rawHtmlMode ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1">
+              <span>Full HTML mode preserves responsive email tables, buttons, and animations.</span>
+              <button
+                type="button"
+                onClick={() => setShowRawPreview(p => !p)}
+                className="font-semibold text-[#062056] hover:underline"
+              >
+                {showRawPreview ? 'Hide Preview' : 'Show Preview'}
+              </button>
+            </div>
+            {showRawPreview && (value || '').trim() && (
+              <div className="border rounded-lg overflow-hidden bg-[#F4F7FA]">
+                <iframe
+                  title="HTML email draft preview"
+                  srcDoc={value}
+                  sandbox=""
+                  className="w-full h-72 border-0 block bg-white"
+                />
+              </div>
+            )}
+            <textarea
+              className="w-full border rounded-lg p-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-teal-300"
+              required={required}
+              value={value}
+              onChange={e => onChange(e.target.value)}
+              rows={7}
+              placeholder="Paste or edit full HTML email…"
+            />
+          </div>
+        ) : (
+          <div className="border rounded overflow-hidden">
+            <ReactQuill
+              theme="snow" value={value} onChange={onChange}
+              modules={QUILL_MODULES} formats={QUILL_FORMATS}
+              style={{ minHeight: '160px' }}
+            />
+          </div>
+        )
       ) : (
         <textarea
           className="w-full border rounded-lg p-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
@@ -3691,7 +3756,15 @@ function CustomEmailEditorModal({ target, campaignId, onClose, onSaved }) {
   );
 }
 
+const ADMIN_MARKETING_ORDERED_IDS = [
+  { id: 'live-autopilot-proof', waitDays: 0, stepLabel: '1. Live Autopilot Proof' },
+  { id: 'cut-outbound-bill', waitDays: 2, stepLabel: '2. Cut Your Outbound Bill' },
+  { id: 'trial-nudge-14d', waitDays: 4, stepLabel: '3. 14-Day Trial Nudge' },
+];
+
 function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
+  const { user }    = useAuth();
+  const isAdmin     = Boolean(user?.is_super_admin || user?.is_admin);
   const notify      = useNotify();
   const confirm     = useConfirm();
   const loadingCtrl = useLoading();
@@ -3699,6 +3772,8 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   const [form, setForm] = useState({ subject: '', body: '', wait_days_after_previous: 0, is_html: false, preview_text: '', sequence_type: 'standard', fallback_subject: '', fallback_body: '', template_id: null, signature_mode: 'default', signature_id: null, template_snapshot_json: null, signature_snapshot_json: null });
   const [studioTemplates, setStudioTemplates] = useState([]);
   const [studioSignatures, setStudioSignatures] = useState([]);
+  const [adminMktData, setAdminMktData] = useState(null);
+  const [applyingAdminSeq, setApplyingAdminSeq] = useState(false);
   const [varWarnings, setVarWarnings] = useState(null);
   const [studioPreviewData, setStudioPreviewData] = useState(null);
   const [msg,  setMsg]  = useState(null);
@@ -3721,6 +3796,61 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
     api.get('/studio/templates').then((r) => setStudioTemplates(r?.items || [])).catch(() => {});
     api.get('/studio/signatures').then((r) => setStudioSignatures(r?.items || [])).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api.get('/admin/marketing-templates').then((res) => setAdminMktData(res)).catch(() => {});
+  }, [isAdmin]);
+
+  const loadAdminTemplateInto = (tplId, targetMode) => {
+    const tpls = adminMktData?.templates || [];
+    const tpl = tpls.find((t) => t.id === tplId);
+    const rendered = adminMktData?.defaults_rendered?.[tplId];
+    if (!tpl || !rendered) return;
+    const patch = {
+      subject: rendered.subject || tpl.default_subject || '',
+      body: rendered.html || '',
+      is_html: true,
+      preview_text: (tpl.default_fields?.headline || '').slice(0, 150),
+      signature_mode: 'none',
+    };
+    if (targetMode === 'edit') {
+      updateEditing(patch);
+    } else {
+      setForm((f) => ({ ...f, ...patch }));
+    }
+    notify({ type: 'success', message: `Loaded "${tpl.name}" template HTML.` });
+  };
+
+  const applyAllThreeAdminTemplates = async () => {
+    if (applyingAdminSeq) return;
+    const replaceExisting = sequences.length > 0
+      ? await confirm('Replace existing sequence steps with the 3-step sellGym Marketing sequence (1. Live Autopilot Proof → 2. Cut Your Outbound Bill → 3. 14-Day Trial Nudge)?')
+      : true;
+    setApplyingAdminSeq(true);
+    try {
+      const res = await api.post('/admin/marketing-templates/apply-sequence', {
+        campaign_id: Number(campaignId),
+        replace_existing: replaceExisting,
+        steps: ADMIN_MARKETING_ORDERED_IDS.map((s) => ({
+          template_id: s.id,
+          wait_days_after_previous: s.waitDays,
+        })),
+      });
+      notify({
+        type: 'success',
+        message: `Added ${res?.created_steps?.length || 3} Admin Marketing steps to campaign.`,
+      });
+      setShowAddForm(false);
+      setEditing(null);
+      setSelectedIdx(0);
+      refresh();
+    } catch (e) {
+      notify({ type: 'error', message: e.message || 'Failed to apply admin templates' });
+    } finally {
+      setApplyingAdminSeq(false);
+    }
+  };
 
   useEffect(() => {
     if (!campaignId || sequences.length === 0) {
@@ -4039,6 +4169,26 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                       }
                     />
                   )}
+                  {isAdmin && adminMktData?.templates?.length > 0 && (
+                    <div className="rounded-xl border border-[#001B5E]/20 bg-[#001B5E]/5 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#001B5E]">Admin Internal Marketing Templates</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#001B5E] text-[#7CFF00]">Admin Only</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ADMIN_MARKETING_ORDERED_IDS.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => loadAdminTemplateInto(item.id, 'edit')}
+                            className="px-2.5 py-1 rounded-lg border border-[#001B5E]/20 bg-white text-xs font-semibold text-[#001B5E] hover:bg-[#7CFF00]/25 transition-colors"
+                          >
+                            {item.stepLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
                     <input className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300" value={editing.subject || ''} onChange={e => updateEditing({ subject: e.target.value })} placeholder="Leave blank to reply in same thread" />
@@ -4148,7 +4298,18 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                   <div>
                     <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide block mb-2">Body</span>
                     {selectedSeq.is_html ? (
-                      <div className="border rounded-lg p-5 bg-white min-h-[200px]" dangerouslySetInnerHTML={{ __html: selectedSeq.body }} />
+                      RAW_HTML_STRUCTURE_RE.test(selectedSeq.body || '') ? (
+                        <div className="border rounded-lg overflow-hidden bg-[#F4F7FA]">
+                          <iframe
+                            title={`Step ${selectedSeq.position + 1} preview`}
+                            srcDoc={selectedSeq.body}
+                            sandbox=""
+                            className="w-full h-[540px] border-0 block bg-white"
+                          />
+                        </div>
+                      ) : (
+                        <div className="border rounded-lg p-5 bg-white min-h-[200px]" dangerouslySetInnerHTML={{ __html: selectedSeq.body }} />
+                      )
                     ) : (
                       <pre className="border rounded-lg p-5 bg-gray-50 text-sm whitespace-pre-wrap font-sans text-gray-800 min-h-[200px]">{selectedSeq.body || '(empty)'}</pre>
                     )}
@@ -4294,6 +4455,36 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                         })
                       }
                     />
+                  )}
+                  {isAdmin && adminMktData?.templates?.length > 0 && (
+                    <div className="rounded-xl border border-[#001B5E]/20 bg-[#001B5E]/5 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-[#001B5E] block">Admin Internal Marketing Templates</span>
+                          <span className="text-[11px] text-slate-500">Insert one template into this step or load all 3 in one click.</span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={applyingAdminSeq}
+                          onClick={applyAllThreeAdminTemplates}
+                          className="px-3 py-1.5 rounded-lg bg-[#001B5E] text-[#7CFF00] text-xs font-extrabold hover:bg-[#0B2F70] disabled:opacity-50"
+                        >
+                          {applyingAdminSeq ? 'Adding 3 Steps…' : 'Load All 3 Steps (0d / +2d / +4d)'}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ADMIN_MARKETING_ORDERED_IDS.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => loadAdminTemplateInto(item.id, 'add')}
+                            className="px-2.5 py-1 rounded-lg border border-[#001B5E]/20 bg-white text-xs font-semibold text-[#001B5E] hover:bg-[#7CFF00]/25 transition-colors"
+                          >
+                            {item.stepLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
