@@ -74,6 +74,10 @@ class CompanyExtractionReport:
     company_name: Optional[str] = None
     description: Optional[str] = None
     address: Optional[str] = None
+    address_country: Optional[str] = None
+    address_region: Optional[str] = None
+    address_city: Optional[str] = None
+    location_source_url: Optional[str] = None
     industry_hints: list[str] = field(default_factory=list)
     pages_crawled: list[str] = field(default_factory=list)
     failed_pages: list[dict[str, str]] = field(default_factory=list)
@@ -254,11 +258,18 @@ def _extract_from_json_ld(raw_blocks: list[str], source_url: str) -> tuple[dict[
                     node["address"].get("streetAddress"),
                     node["address"].get("addressLocality"),
                     node["address"].get("addressRegion"),
+                    node["address"].get("postalCode"),
                     node["address"].get("addressCountry"),
                 ]
                 addr = ", ".join(str(p).strip() for p in parts if p)
                 if addr:
                     org_info["address"] = addr
+                if node["address"].get("addressCountry"):
+                    org_info["address_country"] = str(node["address"]["addressCountry"]).strip()
+                if node["address"].get("addressRegion"):
+                    org_info["address_region"] = str(node["address"]["addressRegion"]).strip()
+                if node["address"].get("addressLocality"):
+                    org_info["address_city"] = str(node["address"]["addressLocality"]).strip()
             if node.get("email"):
                 em = str(node["email"]).replace("mailto:", "").strip().lower()
                 if EMAIL_REGEX.fullmatch(em):
@@ -602,6 +613,22 @@ async def crawl_company_website(
                 report.description = org_ld["description"][:500]
             if org_ld.get("address"):
                 report.address = org_ld["address"]
+                report.location_source_url = res.final_url
+            if org_ld.get("address_country") and not report.address_country:
+                report.address_country = org_ld["address_country"]
+            if org_ld.get("address_region") and not report.address_region:
+                report.address_region = org_ld["address_region"]
+            if org_ld.get("address_city") and not report.address_city:
+                report.address_city = org_ld["address_city"]
+
+            # Extract textual address hints from contact/about/footer text if structured LD missing
+            if not report.address and any(k in lower_url for k in ("contact", "about", "company")) or (not report.address and len(report.pages_crawled) == 1):
+                for seg in segments:
+                    if re.search(r"\b(?:India|United States|USA|United Arab Emirates|UAE|Dubai|Bengaluru|Mumbai|Delhi|Austin|New York|San Francisco|Chicago|Boston)\b", seg, re.I) and len(seg) < 220:
+                        if any(clue in seg.lower() for clue in ("address", "hq", "headquarter", "office", "located", "street", "road", "ave", "blvd", "india", "usa", "uae", "dubai")):
+                            report.address = seg
+                            report.location_source_url = res.final_url
+                            break
 
             for p in ld_people:
                 pk = p.full_name.lower()

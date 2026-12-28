@@ -83,6 +83,10 @@ export default function CampaignDetail() {
   const tabScrollRef = useRef(null);
   const [pastExpanded, setPastExpanded] = useState(false);
   const [recalcInProgress, setRecalcInProgress] = useState(false);
+  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
+  const [approvalSummary, setApprovalSummary] = useState(null);
+  const [approvalLoading, setApprovalLoading] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(() => !apiCache.get(`/campaigns/${id}`));
   const [activeTab, setActiveTab] = useState(() => {
@@ -407,18 +411,126 @@ export default function CampaignDetail() {
     }
   }
 
+  async function openStartApprovalModal() {
+    setApprovalModalOpen(true);
+    setApprovalLoading(true);
+    try {
+      const sum = await api.get(`/campaigns/${id}/approval-summary`);
+      setApprovalSummary(sum);
+    } catch (e) {
+      notify({ type: 'error', message: e?.message || 'Failed to load approval summary' });
+      setApprovalModalOpen(false);
+    } finally {
+      setApprovalLoading(false);
+    }
+  }
+
+  async function handleConfirmStartCampaign() {
+    if (approvalBusy) return;
+    setApprovalBusy(true);
+    try {
+      const updated = await api.post(`/campaigns/${id}/start`, {
+        confirm: true,
+        expected_config_version: approvalSummary?.config_version ?? campaign?.config_version ?? 1,
+      });
+      setCampaign(updated);
+      setApprovalModalOpen(false);
+      notify({ type: 'success', message: 'Campaign approved and started!' });
+      loadAll();
+    } catch (e) {
+      notify({ type: 'error', message: e?.message || 'Unable to start campaign' });
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
+
+  async function handlePauseCampaign() {
+    try {
+      const updated = await api.post(`/campaigns/${id}/pause`, {});
+      setCampaign(updated);
+      notify({ type: 'success', message: 'Campaign paused' });
+    } catch (e) {
+      notify({ type: 'error', message: e?.message || 'Failed to pause campaign' });
+    }
+  }
+
+  async function handleResumeCampaign() {
+    const appStatus = (campaign?.approval_status || 'DRAFT').toUpperCase();
+    const verMatch = campaign?.approved_version != null && campaign?.approved_version === campaign?.config_version;
+    if (appStatus !== 'PAUSED' || !verMatch) {
+      return openStartApprovalModal();
+    }
+    try {
+      const updated = await api.post(`/campaigns/${id}/resume`, { confirm: true });
+      setCampaign(updated);
+      notify({ type: 'success', message: 'Campaign resumed' });
+      loadAll();
+    } catch (e) {
+      notify({ type: 'error', message: e?.message || 'Failed to resume campaign' });
+    }
+  }
+
+  async function handleCancelCampaign() {
+    if (!(await confirm('Cancel this campaign and clear remaining queued slots? Sent history is preserved.'))) return;
+    try {
+      const updated = await api.post(`/campaigns/${id}/cancel`, {});
+      setCampaign(updated);
+      notify({ type: 'success', message: 'Campaign cancelled and queue cleared' });
+      loadAll();
+    } catch (e) {
+      notify({ type: 'error', message: e?.message || 'Failed to cancel campaign' });
+    }
+  }
+
   if (error)            return <div className="min-h-0 flex-1 overflow-y-auto p-8 text-red-600">{error}</div>;
   if (loading||!campaign) return <div className="min-h-0 flex-1 overflow-y-auto p-8 text-gray-400">Loading…</div>;
+
+  const approvalState = (campaign.approval_status || (campaign.paused ? 'PAUSED' : 'APPROVED')).toUpperCase();
+  const isApprovedRunning = !campaign.paused && approvalState === 'APPROVED' && campaign.approved_version === campaign.config_version;
 
   return (
     <div className="flex max-w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Pinned campaign header + sub-navigation bar so tabs never clip while scrolling */}
       <div className="shrink-0 px-6 pt-6 border-b border-gray-200 bg-white/75 backdrop-blur-sm">
-        <div className="flex items-center gap-3 mb-4">
-          <h1 className="text-2xl font-bold flex-1 truncate">{campaign.name}</h1>
-          {campaign.paused && (
-            <span className="px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-full text-xs font-semibold">Paused</span>
-          )}
+        <div className="flex flex-wrap items-center gap-3 mb-4">
+          <h1 className="text-2xl font-bold flex-1 min-w-[200px] truncate">{campaign.name}</h1>
+          <span
+            className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+              isApprovedRunning
+                ? 'bg-emerald-100 text-emerald-800'
+                : approvalState === 'PENDING_APPROVAL'
+                  ? 'bg-amber-100 text-amber-800'
+                  : approvalState === 'CANCELLED'
+                    ? 'bg-rose-100 text-rose-800'
+                    : approvalState === 'PAUSED'
+                      ? 'bg-yellow-100 text-yellow-800'
+                      : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {isApprovedRunning ? 'Approved · Active' : approvalState.replace(/_/g, ' ')}
+          </span>
+          <div className="flex items-center gap-2">
+            {!isApprovedRunning && approvalState !== 'PAUSED' && (
+              <Button type="button" variant="default" onClick={openStartApprovalModal}>
+                Start Campaign
+              </Button>
+            )}
+            {approvalState === 'PAUSED' && (
+              <Button type="button" variant="default" onClick={handleResumeCampaign}>
+                Resume Campaign
+              </Button>
+            )}
+            {isApprovedRunning && (
+              <Button type="button" variant="secondary" onClick={handlePauseCampaign}>
+                Pause Campaign
+              </Button>
+            )}
+            {approvalState !== 'CANCELLED' && (
+              <Button type="button" variant="ghost" onClick={handleCancelCampaign}>
+                Cancel
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex gap-1 overflow-x-auto">
@@ -574,6 +686,98 @@ export default function CampaignDetail() {
         />
       )}
       </div>
+
+      {/* Explicit Campaign Start Approval Modal */}
+      {approvalModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Confirm campaign start">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-[#062056]">Review &amp; Approve Campaign Start</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sending begins only after explicit confirmation. Any future edit to sequences, schedule, or inboxes will require fresh approval.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApprovalModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 text-lg leading-none px-1"
+              >
+                ×
+              </button>
+            </div>
+
+            {approvalLoading || !approvalSummary ? (
+              <div className="py-8 text-center text-sm text-slate-500">Validating campaign readiness…</div>
+            ) : (
+              <div className="space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs">
+                  <div>
+                    <div className="text-slate-500">Campaign</div>
+                    <div className="font-semibold text-slate-900 truncate">{approvalSummary.name}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Config Version</div>
+                    <div className="font-semibold text-slate-900">v{approvalSummary.config_version}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Active Inboxes</div>
+                    <div className="font-semibold text-slate-900">{approvalSummary.active_inboxes} ({(approvalSummary.inbox_emails || []).slice(0, 2).join(', ') || 'None'})</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Sequence Steps &amp; Leads</div>
+                    <div className="font-semibold text-slate-900">{approvalSummary.sequence_steps} step(s) · {approvalSummary.total_leads} lead(s)</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Schedule Mode</div>
+                    <div className="font-semibold text-slate-900">
+                      {approvalSummary.schedule_mode === 'prospect_local_timezone'
+                        ? `Prospect Local (${approvalSummary.fallback_timezone} fallback)`
+                        : `Sender (${approvalSummary.timezone || 'UTC'})`}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Sending Window</div>
+                    <div className="font-semibold text-slate-900">{approvalSummary.sending_hours_start} – {approvalSummary.sending_hours_end}</div>
+                  </div>
+                </div>
+
+                {approvalSummary.blockers?.length > 0 && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 space-y-1">
+                    <div className="font-semibold">Fix these blockers before starting:</div>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {approvalSummary.blockers.map((b, i) => <li key={i}>{b}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                {approvalSummary.warnings?.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                    <div className="font-semibold">Heads up:</div>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {approvalSummary.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setApprovalModalOpen(false)}>
+                    Keep in Draft
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    disabled={!approvalSummary.ready || approvalBusy}
+                    onClick={handleConfirmStartCampaign}
+                  >
+                    {approvalBusy ? 'Approving…' : 'Confirm & Start Campaign'}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2256,8 +2460,10 @@ function _campaignToForm(campaign) {
     send_all_as_text: Boolean(campaign.send_all_as_text ?? false),
     match_lead_provider: Boolean(campaign.match_lead_provider ?? true),
     custom_sequence_mode: campaign.custom_sequence_mode ?? 'wait_for_all',
-    paused: Boolean(campaign.paused ?? false),
+    paused: Boolean(campaign.paused ?? true),
     timezone: campaign.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    schedule_mode: campaign.schedule_mode ?? 'sender_timezone',
+    fallback_timezone: campaign.fallback_timezone ?? 'UTC',
   };
 }
 
@@ -2406,20 +2612,26 @@ function SettingsTab({ campaign, inboxes, onSave, campaignId }) {
     setSaving(true);
     setMsg(null);
     try {
-      await api.patch(`/campaigns/${campaignId}`, form);
-      const tzChanged = form.timezone !== (campaign.timezone ?? '');
-      if (tzChanged) {
-        try {
-          await api.post(`/campaigns/${campaignId}/recalculate-queue`);
-          notify({ type: 'success', message: 'Settings saved and queue recalculated for new timezone.' });
-          setMsg({ type: 'success', text: 'Settings saved · Queue recalculated for new timezone' });
-        } catch (_) {
-          notify({ type: 'success', message: 'Settings saved (queue recalculation needs manual refresh).' });
-          setMsg({ type: 'success', text: 'Settings saved (queue recalculation failed — run it manually if needed)' });
-        }
+      const { paused: _ignoredPaused, ...patchBody } = form;
+      const updatedCamp = await api.patch(`/campaigns/${campaignId}`, patchBody);
+      if (updatedCamp?.approval_status === 'PENDING_APPROVAL') {
+        notify({ type: 'info', message: 'Settings updated — click Start Campaign to review & approve before sending resumes.' });
+        setMsg({ type: 'success', text: 'Settings saved · Approval required before resuming sends' });
       } else {
-        notify({ type: 'success', message: 'Campaign settings saved' });
-        setMsg({ type: 'success', text: 'Settings saved' });
+        const tzChanged = form.timezone !== (campaign.timezone ?? '');
+        if (tzChanged) {
+          try {
+            await api.post(`/campaigns/${campaignId}/recalculate-queue`);
+            notify({ type: 'success', message: 'Settings saved and queue recalculated for new timezone.' });
+            setMsg({ type: 'success', text: 'Settings saved · Queue recalculated for new timezone' });
+          } catch (_) {
+            notify({ type: 'success', message: 'Settings saved (queue recalculation needs manual refresh).' });
+            setMsg({ type: 'success', text: 'Settings saved (queue recalculation failed — run it manually if needed)' });
+          }
+        } else {
+          notify({ type: 'success', message: 'Campaign settings saved' });
+          setMsg({ type: 'success', text: 'Settings saved' });
+        }
       }
       onSave();
     } catch (err) {
@@ -2739,7 +2951,42 @@ function SettingsTab({ campaign, inboxes, onSave, campaignId }) {
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-100">
+            <div className="pt-2 border-t border-slate-100 space-y-3">
+              <div>
+                <div className="text-sm font-medium text-slate-700 mb-2">Sending Schedule Mode</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, schedule_mode: 'sender_timezone' }))}
+                    className={`text-left rounded-xl border p-3.5 transition ${form.schedule_mode === 'sender_timezone' ? 'border-emerald-500 bg-emerald-50/70' : 'border-slate-200 hover:border-slate-300'}`}
+                  >
+                    <div className="text-sm font-semibold text-slate-900">Sender&apos;s Timezone</div>
+                    <div className="text-xs text-slate-500 mt-0.5">All prospects follow the campaign timezone below.</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, schedule_mode: 'prospect_local_timezone' }))}
+                    className={`text-left rounded-xl border p-3.5 transition ${form.schedule_mode === 'prospect_local_timezone' ? 'border-emerald-500 bg-emerald-50/70' : 'border-slate-200 hover:border-slate-300'}`}
+                  >
+                    <div className="text-sm font-semibold text-slate-900">Prospect&apos;s Local Timezone</div>
+                    <div className="text-xs text-slate-500 mt-0.5">Schedules each lead inside their own local business hours.</div>
+                  </button>
+                </div>
+              </div>
+              {form.schedule_mode === 'prospect_local_timezone' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Fallback IANA Timezone (when prospect location is unknown)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.fallback_timezone}
+                    onChange={(e) => setForm((f) => ({ ...f, fallback_timezone: e.target.value }))}
+                    placeholder="UTC"
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm bg-white"
+                  />
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label htmlFor="campaign-tz-input" className="block text-sm font-medium text-slate-700">
                   Timezone

@@ -662,6 +662,21 @@ export default function Unibox() {
                                 Campaign Reply
                               </span>
                             )}
+                            {msg.reply_classification && (
+                              <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                                msg.reply_classification === 'HUMAN_REPLY'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : msg.reply_classification === 'OUT_OF_OFFICE'
+                                  ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                  : msg.reply_classification === 'AUTOMATED_REPLY'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                  : ['BOUNCE', 'MAIL_BLOCKED', 'DELIVERY_FAILURE'].includes(msg.reply_classification)
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}>
+                                {msg.reply_classification.replace(/_/g, ' ')}
+                              </span>
+                            )}
                           </div>
                           <span className="text-xs text-gray-500">{formatDateTime(msg.timestamp)}</span>
                         </div>

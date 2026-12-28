@@ -507,8 +507,8 @@ app.include_router(inbound_router.admin_router, dependencies=_auth_deps)
 app.include_router(studio_router.public_router)
 app.include_router(studio_router.router, dependencies=_auth_deps)
 
-# ICP-to-Lead Discovery Engine (feature-flagged: returns 404 when disabled)
-app.include_router(lead_finder_router.router, dependencies=_auth_deps)
+# Admin-only ICP-to-Lead Discovery Engine (returns non-disclosing 404 to non-admins)
+app.include_router(lead_finder_router.router)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

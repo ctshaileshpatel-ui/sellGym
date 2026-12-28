@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from datetime import date
 from typing import Annotated, Any, List, Literal
 
+from app import time as time_provider
 from app.auth import ensure_owner, get_current_user, owner_clause
 from app.database import get_db
 from app.email_html import normalize_email_html
@@ -45,6 +46,7 @@ from app.campaign_lead_status import (
     normalize_interest,
 )
 from app.schemas import (
+    CampaignApprovalAction,
     CampaignCreate,
     CampaignUpdate,
     CampaignResponse,
@@ -128,8 +130,15 @@ def _campaign_to_response(
         sending_hours_start=campaign.sending_hours_start or "09:00",
         sending_hours_end=campaign.sending_hours_end or "17:00",
         stop_on_reply=campaign.stop_on_reply,
-        paused=campaign.paused if hasattr(campaign, 'paused') else False,
-        status=getattr(campaign, 'status', None) or ('paused' if getattr(campaign, 'paused', False) else 'active'),
+        paused=campaign.paused if hasattr(campaign, 'paused') else True,
+        status=getattr(campaign, 'status', None) or ('paused' if getattr(campaign, 'paused', True) else 'active'),
+        approval_status=getattr(campaign, 'approval_status', 'DRAFT') or 'DRAFT',
+        approved_by_user_id=getattr(campaign, 'approved_by_user_id', None),
+        approved_at=getattr(campaign, 'approved_at', None),
+        config_version=int(getattr(campaign, 'config_version', 1) or 1),
+        approved_version=getattr(campaign, 'approved_version', None),
+        schedule_mode=getattr(campaign, 'schedule_mode', 'sender_timezone') or 'sender_timezone',
+        fallback_timezone=getattr(campaign, 'fallback_timezone', None) or 'UTC',
         priority=campaign.priority if hasattr(campaign, 'priority') else 0,
         track_opens=bool(getattr(campaign, 'track_opens', False)),
         track_clicks=bool(getattr(campaign, 'track_clicks', False)),
@@ -209,7 +218,7 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
         )
         for cid, cnt in res.all():
             stats_map.setdefault(cid, {})["scheduled"] = cnt
-        # reply counts (excluding OOO and auto-reply)
+        # reply counts (HUMAN_REPLY only; excluding OOO, auto-reply, bounces, unsubscribes)
         res = await db.execute(
             select(LeadReply.campaign_id, func.count())
             .join(
@@ -219,6 +228,10 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
             )
             .where(
                 LeadReply.campaign_id.in_(campaign_ids),
+                or_(
+                    LeadReply.classification.is_(None),
+                    LeadReply.classification == "HUMAN_REPLY",
+                ),
                 or_(
                     CampaignLead.interest_status.is_(None),
                     CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
@@ -394,8 +407,6 @@ async def create_campaign(
 ):
     from app.billing import enforce_send_quota_or_raise
 
-    if not data.paused:
-        await enforce_send_quota_or_raise(db, user)
     if data.inbox_ids:
         owned_cnt = await db.scalar(
             select(func.count(Inbox.id)).where(
@@ -405,6 +416,10 @@ async def create_campaign(
         )
         if int(owned_cnt or 0) != len(set(data.inbox_ids)):
             raise HTTPException(404, "One or more inboxes not found")
+    sched_mode = (getattr(data, "schedule_mode", None) or "sender_timezone").strip().lower()
+    if sched_mode not in ("sender_timezone", "prospect_local_timezone"):
+        sched_mode = "sender_timezone"
+    # Always require explicit user approval before any campaign may start sending.
     campaign = Campaign(
         owner_id=user.id,
         name=data.name,
@@ -412,8 +427,15 @@ async def create_campaign(
         sending_hours_start=data.sending_hours_start,
         sending_hours_end=data.sending_hours_end,
         stop_on_reply=data.stop_on_reply,
-        paused=data.paused,
-        status="paused" if data.paused else "active",
+        paused=True,
+        status="draft",
+        approval_status="DRAFT",
+        approved_by_user_id=None,
+        approved_at=None,
+        config_version=1,
+        approved_version=None,
+        schedule_mode=sched_mode,
+        fallback_timezone=getattr(data, "fallback_timezone", None) or "UTC",
         priority=data.priority,
         track_opens=data.track_opens,
         track_clicks=data.track_clicks,
@@ -519,7 +541,7 @@ async def get_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
         .where(CampaignLead.campaign_id == campaign_id, _one_eligible)
     )
     stats["scheduled"] = res.scalar() or 0
-    # replies (excluding OOO and auto-reply)
+    # replies (HUMAN_REPLY only; excluding OOO, auto-reply, bounces, unsubscribes)
     res = await db.execute(
         select(func.count())
         .select_from(LeadReply)
@@ -530,6 +552,10 @@ async def get_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
         )
         .where(
             LeadReply.campaign_id == campaign_id,
+            or_(
+                LeadReply.classification.is_(None),
+                LeadReply.classification == "HUMAN_REPLY",
+            ),
             or_(
                 CampaignLead.interest_status.is_(None),
                 CampaignLead.interest_status.notin_(["out_of_office", "auto_reply"]),
@@ -615,7 +641,10 @@ async def update_campaign(
     campaign = result.scalar_one_or_none()
     if not campaign:
         raise HTTPException(404, "Campaign not found")
+    from app.campaign_approval import invalidate_campaign_approval, is_campaign_authorized_to_send
+
     needs_global_recalc = False
+    critical_config_changed = False
     if data.name is not None:
         campaign.name = data.name
     if data.inbox_ids is not None:
@@ -628,32 +657,35 @@ async def update_campaign(
             )
             if int(owned_cnt or 0) != len(set(data.inbox_ids)):
                 raise HTTPException(404, "One or more inboxes not found")
+        existing_ids = set(
+            (await db.execute(select(CampaignInbox.inbox_id).where(CampaignInbox.campaign_id == campaign_id))).scalars().all()
+        )
         await db.execute(delete(CampaignInbox).where(CampaignInbox.campaign_id == campaign_id))
         await db.flush()
         for pos, inbox_id in enumerate(data.inbox_ids):
             db.add(CampaignInbox(campaign_id=campaign_id, inbox_id=inbox_id, position=pos))
         await db.flush()
-        # Recalculate queue since inbox assignments changed
+        if existing_ids != set(data.inbox_ids):
+            critical_config_changed = True
         log.info("Campaign %s inbox list changed; triggering queue recalculation", campaign_id)
-        # gather all campaign lead ids; run full recalculation to ensure
-        # other campaigns can take advantage of capacity changes too
         cl_res = await db.execute(select(CampaignLead.id).where(CampaignLead.campaign_id == campaign_id))
         cl_ids = [r[0] for r in cl_res.all()]
         if cl_ids:
             needs_global_recalc = True
 
     schedule_changed = False
-    if data.sending_days is not None:
+    if data.sending_days is not None and data.sending_days != campaign.sending_days:
         campaign.sending_days = data.sending_days
         schedule_changed = True
-    if data.sending_hours_start is not None:
+    if data.sending_hours_start is not None and data.sending_hours_start != campaign.sending_hours_start:
         campaign.sending_hours_start = data.sending_hours_start
         schedule_changed = True
-    if data.sending_hours_end is not None:
+    if data.sending_hours_end is not None and data.sending_hours_end != campaign.sending_hours_end:
         campaign.sending_hours_end = data.sending_hours_end
         schedule_changed = True
-    
+
     if schedule_changed:
+        critical_config_changed = True
         await db.flush()
         log.info("Campaign %s sending schedule changed; triggering queue recalculation", campaign_id)
         cl_res = await db.execute(select(CampaignLead.id).where(CampaignLead.campaign_id == campaign_id))
@@ -661,29 +693,56 @@ async def update_campaign(
         if cl_ids:
             needs_global_recalc = True
 
-    if data.stop_on_reply is not None:
+    if data.stop_on_reply is not None and data.stop_on_reply != campaign.stop_on_reply:
         campaign.stop_on_reply = data.stop_on_reply
+        critical_config_changed = True
+
+    if getattr(data, "schedule_mode", None) is not None:
+        sm = str(data.schedule_mode).strip().lower()
+        if sm not in ("sender_timezone", "prospect_local_timezone"):
+            raise HTTPException(400, "Invalid schedule_mode; must be sender_timezone or prospect_local_timezone")
+        if sm != getattr(campaign, "schedule_mode", "sender_timezone"):
+            campaign.schedule_mode = sm
+            critical_config_changed = True
+            needs_global_recalc = True
+
+    if getattr(data, "fallback_timezone", None) is not None:
+        fb = data.fallback_timezone.strip() if data.fallback_timezone else "UTC"
+        if fb != getattr(campaign, "fallback_timezone", "UTC"):
+            campaign.fallback_timezone = fb
+            critical_config_changed = True
+            needs_global_recalc = True
+
     if data.paused is not None:
         if data.paused is False:
+            if critical_config_changed or not is_campaign_authorized_to_send(
+                # temporarily inspect if approval exists for current config_version
+                campaign
+            )[0]:
+                # Never allow unapproved activation via PATCH
+                if (
+                    str(getattr(campaign, "approval_status", "DRAFT") or "").upper() != "APPROVED"
+                    or getattr(campaign, "approved_version", None) != getattr(campaign, "config_version", 1)
+                    or critical_config_changed
+                ):
+                    raise HTTPException(
+                        400,
+                        "Campaign must be explicitly reviewed and confirmed via Start Campaign before sending.",
+                    )
             from app.billing import enforce_send_quota_or_raise
 
             await enforce_send_quota_or_raise(db, user)
-        # paused toggle impacts scheduling order and slot existence
-        old_paused = campaign.paused
-        campaign.paused = data.paused
-        campaign.status = "paused" if data.paused else "active"
-        if old_paused != data.paused:
-            # run a full recalculation so that paused campaigns drop out of the
-            # schedule (or are added back when resumed) and other campaigns can
-            # move into the newly freed capacity.  Using the global routine is
-            # simpler than trying to reason about individual leads.
-            log.info(
-                "Campaign %s paused state changed (%s -> %s); triggering full recalculation",
-                campaign_id,
-                old_paused,
-                data.paused,
-            )
+            campaign.paused = False
+            campaign.status = "active"
             needs_global_recalc = True
+        else:
+            old_paused = campaign.paused
+            campaign.paused = True
+            campaign.status = "paused"
+            if str(getattr(campaign, "approval_status", "")).upper() == "APPROVED":
+                campaign.approval_status = "PAUSED"
+            if old_paused is False:
+                needs_global_recalc = True
     if data.priority is not None:
         campaign.priority = data.priority
         # Changing priority affects the order campaigns are scheduled, so
@@ -730,9 +789,14 @@ async def update_campaign(
         old_tz = campaign.timezone
         campaign.timezone = data.timezone if data.timezone else None
         if campaign.timezone != old_tz:
+            critical_config_changed = True
             await db.flush()
             log.info("Campaign %s timezone changed (%s -> %s); triggering queue recalculation", campaign_id, old_tz, campaign.timezone)
             needs_global_recalc = True
+    if critical_config_changed:
+        if invalidate_campaign_approval(campaign):
+            needs_global_recalc = True
+            log.info("Campaign %s approval invalidated due to critical settings update (new version=%s)", campaign_id, campaign.config_version)
     await db.flush()
     if needs_global_recalc:
         await db.commit()
@@ -762,10 +826,17 @@ async def duplicate_campaign(campaign_id: int, db: AsyncSession = Depends(get_db
     )
     sequences = seq_result.scalars().all()
     
-    # Create new campaign
+    # Create new campaign (always starts safely in DRAFT requiring approval)
     new_campaign = Campaign(
         owner_id=original.owner_id,
         name=f"{original.name} (Copy)",
+        paused=True,
+        status="draft",
+        approval_status="DRAFT",
+        config_version=1,
+        approved_version=None,
+        schedule_mode=getattr(original, "schedule_mode", "sender_timezone") or "sender_timezone",
+        fallback_timezone=getattr(original, "fallback_timezone", None) or "UTC",
         sending_days=original.sending_days,
         sending_hours_start=original.sending_hours_start,
         sending_hours_end=original.sending_hours_end,
@@ -924,6 +995,9 @@ async def create_sequence(
     db.add(seq)
     await db.flush()
     log.info("create_sequence: campaign=%s position=%s type=%s id=%s", campaign_id, data.position, seq.sequence_type, seq.id)
+    from app.campaign_approval import invalidate_campaign_approval
+
+    invalidate_campaign_approval(campaign)
     from app.queue_logic import reopen_completed_leads_for_new_steps
     await reopen_completed_leads_for_new_steps(db, campaign_id)
 
@@ -985,6 +1059,12 @@ async def update_sequence(
         seq.fallback_body = data.fallback_body
     if data.wait_days_after_previous is not None:
         seq.wait_days_after_previous = data.wait_days_after_previous
+    camp_obj = await db.scalar(select(Campaign).where(Campaign.id == campaign_id))
+    if camp_obj is not None:
+        from app.campaign_approval import invalidate_campaign_approval
+
+        invalidate_campaign_approval(camp_obj)
+    if data.wait_days_after_previous is not None or camp_obj is not None:
         await db.flush()
         cl_res = await db.execute(select(CampaignLead.id).where(CampaignLead.campaign_id == campaign_id))
         cl_ids = [r[0] for r in cl_res.all()]
@@ -1034,6 +1114,11 @@ async def delete_sequence(
     # If we deleted a personalized sequence, reconcile leads' statuses
     if was_personalized:
         await reconcile_personalized_status(db, campaign_id, background_tasks)
+    camp_obj = await db.scalar(select(Campaign).where(Campaign.id == campaign_id))
+    if camp_obj is not None:
+        from app.campaign_approval import invalidate_campaign_approval
+
+        invalidate_campaign_approval(camp_obj)
     cl_res = await db.execute(select(CampaignLead.id).where(CampaignLead.campaign_id == campaign_id))
     cl_ids = [r[0] for r in cl_res.all()]
     if cl_ids:
@@ -2602,10 +2687,16 @@ async def step_analytics(campaign_id: int, db: AsyncSession = Depends(get_db)):
     )
     interested_lead_ids = {r[0] for r in interested_result.all()}
 
-    # Replied lead IDs for this campaign
+    # Replied lead IDs for this campaign (HUMAN_REPLY only)
     replied_result = await db.execute(
         select(LeadReply.lead_id)
-        .where(LeadReply.campaign_id == campaign_id)
+        .where(
+            LeadReply.campaign_id == campaign_id,
+            or_(
+                LeadReply.classification.is_(None),
+                LeadReply.classification == "HUMAN_REPLY",
+            ),
+        )
         .distinct()
     )
     replied_lead_ids = {r[0] for r in replied_result.all()}
@@ -2719,6 +2810,10 @@ def _sent_filter_clause(campaign_id: int, sent_filter: str):
             .where(
                 LeadReply.campaign_id == campaign_id,
                 LeadReply.lead_id == EmailLog.lead_id,
+                or_(
+                    LeadReply.classification.is_(None),
+                    LeadReply.classification == "HUMAN_REPLY",
+                ),
             )
             .correlate(EmailLog)
             .exists()
@@ -3932,3 +4027,279 @@ async def detect_campaign_lead_providers(
         asyncio.create_task(_detect_providers_background(pairs))
 
     return {"ok": True, "queued": len(pairs)}
+
+
+# ---------------------------------------------------------------------------
+# Explicit Campaign Approval, Start, Pause, Resume & Cancel Controls
+# ---------------------------------------------------------------------------
+
+
+async def _validate_campaign_ready_for_approval(
+    db: AsyncSession, campaign: Campaign, user: User
+) -> dict:
+    from app.billing import enforce_send_quota_or_raise
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+
+    inbox_rows = (
+        await db.execute(
+            select(Inbox)
+            .join(CampaignInbox, CampaignInbox.inbox_id == Inbox.id)
+            .where(
+                CampaignInbox.campaign_id == campaign.id,
+                Inbox.is_deleted.isnot(True),
+                Inbox.paused.isnot(True),
+            )
+        )
+    ).scalars().all()
+    if not inbox_rows:
+        blockers.append("Assign at least one active, non-paused sending inbox.")
+
+    seq_count = int(
+        (
+            await db.scalar(
+                select(func.count(Sequence.id)).where(Sequence.campaign_id == campaign.id)
+            )
+        )
+        or 0
+    )
+    if seq_count <= 0:
+        blockers.append("Add at least one email sequence step before starting.")
+
+    days = campaign.sending_days or []
+    if not days:
+        blockers.append("Select at least one sending day.")
+    start_h = campaign.sending_hours_start or "09:00"
+    end_h = campaign.sending_hours_end or "17:00"
+    if end_h <= start_h:
+        blockers.append("Sending window end time must be after start time.")
+
+    total_leads = int(
+        (
+            await db.scalar(
+                select(func.count(CampaignLead.id)).where(CampaignLead.campaign_id == campaign.id)
+            )
+        )
+        or 0
+    )
+    if total_leads == 0:
+        warnings.append("No leads are enrolled yet. You can still start or add leads afterward.")
+
+    unknown_tz_leads = int(
+        (
+            await db.scalar(
+                select(func.count(CampaignLead.id))
+                .join(Lead, Lead.id == CampaignLead.lead_id)
+                .where(
+                    CampaignLead.campaign_id == campaign.id,
+                    or_(Lead.timezone.is_(None), Lead.timezone == ""),
+                )
+            )
+        )
+        or 0
+    )
+    if getattr(campaign, "schedule_mode", "sender_timezone") == "prospect_local_timezone" and unknown_tz_leads > 0:
+        fb = getattr(campaign, "fallback_timezone", None) or "UTC"
+        warnings.append(
+            f"{unknown_tz_leads} enrolled lead(s) have an unknown timezone and will use fallback timezone '{fb}'."
+        )
+
+    await enforce_send_quota_or_raise(db, user)
+
+    return {
+        "campaign_id": campaign.id,
+        "name": campaign.name,
+        "approval_status": getattr(campaign, "approval_status", "DRAFT") or "DRAFT",
+        "status": campaign.status,
+        "paused": bool(campaign.paused),
+        "config_version": int(getattr(campaign, "config_version", 1) or 1),
+        "approved_version": getattr(campaign, "approved_version", None),
+        "active_inboxes": len(inbox_rows),
+        "inbox_emails": [ib.email for ib in inbox_rows],
+        "sequence_steps": seq_count,
+        "total_leads": total_leads,
+        "unknown_timezone_leads": unknown_tz_leads,
+        "schedule_mode": getattr(campaign, "schedule_mode", "sender_timezone") or "sender_timezone",
+        "timezone": campaign.timezone,
+        "fallback_timezone": getattr(campaign, "fallback_timezone", None) or "UTC",
+        "sending_days": days,
+        "sending_hours_start": start_h,
+        "sending_hours_end": end_h,
+        "ready": len(blockers) == 0,
+        "blockers": blockers,
+        "warnings": warnings,
+    }
+
+
+@router.get("/{campaign_id}/approval-summary")
+async def get_campaign_approval_summary(
+    campaign_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    campaign = (
+        await db.execute(select(Campaign).where(Campaign.id == campaign_id))
+    ).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    return await _validate_campaign_ready_for_approval(db, campaign, user)
+
+
+@router.post("/{campaign_id}/start", response_model=CampaignResponse)
+async def start_campaign(
+    campaign_id: int,
+    body: CampaignApprovalAction,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Explicitly approve and activate a campaign for sending."""
+    if not body.confirm:
+        raise HTTPException(
+            400,
+            "Explicit user confirmation (confirm=true) is required to start sending.",
+        )
+
+    stmt = select(Campaign).where(Campaign.id == campaign_id)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    campaign = (await db.execute(stmt)).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    cur_ver = int(getattr(campaign, "config_version", 1) or 1)
+    if body.expected_config_version is not None and int(body.expected_config_version) != cur_ver:
+        raise HTTPException(
+            409,
+            f"Campaign configuration changed (expected version {body.expected_config_version}, current {cur_ver}). Review summary again before starting.",
+        )
+
+    # Idempotent handling for accidental double-clicks at same config version
+    if (
+        str(getattr(campaign, "approval_status", "DRAFT") or "").upper() == "APPROVED"
+        and not bool(campaign.paused)
+        and getattr(campaign, "approved_version", None) == cur_ver
+    ):
+        inbox_map = await _get_inbox_ids_for_campaigns(db, [campaign_id])
+        return _campaign_to_response(campaign, inbox_map.get(campaign_id, []))
+
+    summary = await _validate_campaign_ready_for_approval(db, campaign, user)
+    if not summary["ready"]:
+        raise HTTPException(400, "; ".join(summary["blockers"]))
+
+    campaign.approval_status = "APPROVED"
+    campaign.approved_by_user_id = user.id
+    campaign.approved_at = time_provider.utcnow()
+    campaign.approved_version = cur_ver
+    campaign.paused = False
+    campaign.status = "active"
+    await db.commit()
+
+    from app.routers.schedule import enqueue_campaign_recalculate
+
+    await enqueue_campaign_recalculate(campaign_id, background_tasks)
+    inbox_map = await _get_inbox_ids_for_campaigns(db, [campaign_id])
+    return _campaign_to_response(campaign, inbox_map.get(campaign_id, []))
+
+
+@router.post("/{campaign_id}/pause", response_model=CampaignResponse)
+async def pause_campaign(
+    campaign_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    campaign = (
+        await db.execute(select(Campaign).where(Campaign.id == campaign_id))
+    ).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    campaign.paused = True
+    campaign.status = "paused"
+    if str(getattr(campaign, "approval_status", "DRAFT") or "").upper() == "APPROVED":
+        campaign.approval_status = "PAUSED"
+    await db.commit()
+
+    from app.routers.schedule import enqueue_global_recalculate
+
+    await enqueue_global_recalculate(background_tasks)
+    inbox_map = await _get_inbox_ids_for_campaigns(db, [campaign_id])
+    return _campaign_to_response(campaign, inbox_map.get(campaign_id, []))
+
+
+@router.post("/{campaign_id}/resume", response_model=CampaignResponse)
+async def resume_campaign(
+    campaign_id: int,
+    background_tasks: BackgroundTasks,
+    body: Optional[CampaignApprovalAction] = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Resume a paused campaign while preserving approval version integrity."""
+    stmt = select(Campaign).where(Campaign.id == campaign_id)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    campaign = (await db.execute(stmt)).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    cur_ver = int(getattr(campaign, "config_version", 1) or 1)
+    cur_approval = str(getattr(campaign, "approval_status", "DRAFT") or "DRAFT").upper()
+    if cur_approval in ("DRAFT", "PENDING_APPROVAL", "CANCELLED") or getattr(campaign, "approved_version", None) != cur_ver:
+        if body is None or not body.confirm:
+            raise HTTPException(
+                400,
+                "Campaign requires explicit Start confirmation before resuming after edits or cancellation.",
+            )
+        campaign.approved_by_user_id = user.id
+        campaign.approved_at = time_provider.utcnow()
+        campaign.approved_version = cur_ver
+
+    summary = await _validate_campaign_ready_for_approval(db, campaign, user)
+    if not summary["ready"]:
+        raise HTTPException(400, "; ".join(summary["blockers"]))
+
+    campaign.approval_status = "APPROVED"
+    campaign.paused = False
+    campaign.status = "active"
+    await db.commit()
+
+    from app.routers.schedule import enqueue_campaign_recalculate
+
+    await enqueue_campaign_recalculate(campaign_id, background_tasks)
+    inbox_map = await _get_inbox_ids_for_campaigns(db, [campaign_id])
+    return _campaign_to_response(campaign, inbox_map.get(campaign_id, []))
+
+
+@router.post("/{campaign_id}/cancel", response_model=CampaignResponse)
+async def cancel_campaign(
+    campaign_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Cancel a campaign, revoking approval and clearing unsent queue slots without deleting sent history."""
+    campaign = (
+        await db.execute(select(Campaign).where(Campaign.id == campaign_id))
+    ).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+
+    campaign.paused = True
+    campaign.status = "cancelled"
+    campaign.approval_status = "CANCELLED"
+    campaign.approved_version = None
+    cl_ids = (
+        await db.execute(select(CampaignLead.id).where(CampaignLead.campaign_id == campaign_id))
+    ).scalars().all()
+    if cl_ids:
+        await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(cl_ids)))
+    await db.commit()
+
+    from app.routers.schedule import enqueue_global_recalculate
+
+    await enqueue_global_recalculate(background_tasks)
+    inbox_map = await _get_inbox_ids_for_campaigns(db, [campaign_id])
+    return _campaign_to_response(campaign, inbox_map.get(campaign_id, []))

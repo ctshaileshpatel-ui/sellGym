@@ -12,7 +12,7 @@ import re
 import secrets
 from datetime import datetime, date, time, timedelta
 from email.utils import make_msgid
-from sqlalchemy import select, func, update as sa_update
+from sqlalchemy import or_, select, func, update as sa_update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -456,15 +456,16 @@ last_send_job_sent_count: int = 0
 
 
 
-def _in_sending_window(now_utc: datetime, campaign: Campaign) -> bool:
+def _in_sending_window(now_utc: datetime, campaign: Campaign, lead: Lead | None = None) -> bool:
     """Check if *now_utc* falls within the campaign's sending days and hours.
 
-    The campaign's ``sending_hours_start`` / ``sending_hours_end`` are expressed
-    in its configured timezone (e.g. Africa/Cairo).  We convert ``now_utc`` to
-    that timezone before comparing so the gate-check is always correct regardless
-    of which UTC offset the server runs at.
+    When ``campaign.schedule_mode == 'prospect_local_timezone'`` and *lead* is
+    provided, evaluates the sending window in the prospect's local IANA
+    timezone (with deterministic fallback). Otherwise uses ``campaign.timezone``.
     """
-    tz_name = getattr(campaign, "timezone", None)
+    from app.lead_finder.location import resolve_effective_lead_timezone
+
+    tz_name = resolve_effective_lead_timezone(campaign, lead)
     if ZoneInfo and tz_name:
         try:
             tz = ZoneInfo(tz_name)
@@ -483,9 +484,11 @@ def _in_sending_window(now_utc: datetime, campaign: Campaign) -> bool:
     return start <= now_local.time() <= end
 
 
-def _next_sending_window_start(now_utc: datetime, campaign: Campaign) -> datetime:
+def _next_sending_window_start(now_utc: datetime, campaign: Campaign, lead: Lead | None = None) -> datetime:
     """Return the earliest naive-UTC datetime >= *now_utc* inside *campaign*'s window."""
-    tz_name = getattr(campaign, "timezone", None)
+    from app.lead_finder.location import resolve_effective_lead_timezone
+
+    tz_name = resolve_effective_lead_timezone(campaign, lead)
     tz = None
     if ZoneInfo and tz_name:
         try:
@@ -727,8 +730,12 @@ async def run_send_job():
                              "recalculated": True, "resolved": False, "recalc_queued": True},
                         )
                         break
-                if getattr(campaign, 'paused', False) or getattr(campaign, 'status', 'active') == 'paused_billing':
-                    continue  # Skip paused or billing-paused campaigns
+                from app.campaign_approval import is_campaign_authorized_to_send
+
+                auth_ok, auth_reason = is_campaign_authorized_to_send(campaign)
+                if not auth_ok:
+                    log.debug("send_job: campaign %d not authorized (%s) — skipping slot %d", campaign.id, auth_reason, slot.id)
+                    continue
                 owner_id = campaign.owner_id or inbox.owner_id
                 owner_user = None
                 if owner_id is not None:
@@ -752,7 +759,9 @@ async def run_send_job():
                             )
                             await session.delete(slot)
                             continue
-                if not _in_sending_window(now, campaign):
+                if not _in_sending_window(now, campaign, lead=lead):
+                    if (getattr(campaign, "schedule_mode", None) or "sender_timezone") == "prospect_local_timezone":
+                        continue
                     break
 
                 if not campaign_lead_may_receive_sends(cl, lead):
@@ -763,6 +772,10 @@ async def run_send_job():
                         select(LeadReply).where(
                             LeadReply.lead_id == lead.id,
                             LeadReply.campaign_id == campaign.id,
+                            or_(
+                                LeadReply.classification.is_(None),
+                                LeadReply.classification.in_(("HUMAN_REPLY", "UNSUBSCRIBE")),
+                            ),
                         )
                     )
                     if reply_check.scalar_one_or_none():
@@ -1694,8 +1707,11 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             )
             await _release_claim()
             return
-        if getattr(campaign, "paused", False) or getattr(campaign, "status", "active") == "paused_billing":
-            log.info("send_slot_job: campaign %d paused (status=%s), releasing slot %d", campaign.id, getattr(campaign, "status", "active"), slot_id)
+        from app.campaign_approval import is_campaign_authorized_to_send
+
+        auth_ok, auth_reason = is_campaign_authorized_to_send(campaign)
+        if not auth_ok:
+            log.info("send_slot_job: campaign %d not authorized (%s), releasing slot %d", campaign.id, auth_reason, slot_id)
             await _release_claim()
             return
         owner_id = campaign.owner_id or inbox.owner_id
@@ -1732,8 +1748,8 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             await session.delete(slot)
             await session.commit()
             return
-        if not _in_sending_window(now, campaign):
-            next_win = _next_sending_window_start(now, campaign)
+        if not _in_sending_window(now, campaign, lead=lead):
+            next_win = _next_sending_window_start(now, campaign, lead=lead)
             log.info(
                 "send_slot_job: outside sending window for campaign %d, moving slot %d to %s",
                 campaign.id, slot_id, next_win.isoformat(),
@@ -1761,6 +1777,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             next_day_win = _next_sending_window_start(
                 datetime.combine(now.date() + timedelta(days=1), time(0, 0)),
                 campaign,
+                lead=lead,
             )
             log.warning(
                 "send_slot_job: daily limit hit for inbox %s (sent=%d cap=%d), moving slot %d to %s",
@@ -1786,8 +1803,8 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             required = timedelta(minutes=inbox.wait_minutes_between)
             if delta + timedelta(seconds=20) < required:
                 next_due = now + (required - delta)
-                if not _in_sending_window(next_due, campaign):
-                    next_due = _next_sending_window_start(next_due, campaign)
+                if not _in_sending_window(next_due, campaign, lead=lead):
+                    next_due = _next_sending_window_start(next_due, campaign, lead=lead)
                 log.info(
                     "send_slot_job: rate limit for inbox %s – "
                     "last sent %s ago (need %s), rescheduling slot %d to %s",
@@ -2619,14 +2636,19 @@ async def _reconcile_overdue_slots(
       ``inbox.wait_minutes_between`` + jitter so a restart never bursts.
     """
     res = await session.execute(
-        select(QueueSlot, Campaign, Inbox)
+        select(QueueSlot, Campaign, Inbox, Lead)
         .join(CampaignLead, QueueSlot.campaign_lead_id == CampaignLead.id)
         .join(Campaign, CampaignLead.campaign_id == Campaign.id)
+        .join(Lead, CampaignLead.lead_id == Lead.id)
         .join(Inbox, QueueSlot.inbox_id == Inbox.id)
         .where(
             QueueSlot.status == "scheduled",
             QueueSlot.scheduled_date <= now,
             Campaign.paused.isnot(True),
+            Campaign.status.in_(("active", "scheduled", "running")),
+            Campaign.approval_status == "APPROVED",
+            Campaign.approved_version.isnot(None),
+            Campaign.approved_version == Campaign.config_version,
             Inbox.paused.isnot(True),
             Inbox.is_deleted.isnot(True),
         )
@@ -2637,11 +2659,11 @@ async def _reconcile_overdue_slots(
     if not overdue_rows:
         return 0
 
-    by_inbox: dict[int, list[tuple[QueueSlot, Campaign, Inbox]]] = {}
-    for slot, campaign, inbox in overdue_rows:
+    by_inbox: dict[int, list[tuple[QueueSlot, Campaign, Inbox, Lead]]] = {}
+    for slot, campaign, inbox, lead in overdue_rows:
         if slot.id in _pending_slot_ids:
             continue
-        by_inbox.setdefault(inbox.id, []).append((slot, campaign, inbox))
+        by_inbox.setdefault(inbox.id, []).append((slot, campaign, inbox, lead))
 
     if not by_inbox:
         return 0
@@ -2681,10 +2703,10 @@ async def _reconcile_overdue_slots(
                 cursor = now + (required - delta)
 
         tracked_day = cursor.date()
-        for idx, (slot, campaign, _inbox) in enumerate(items):
-            in_win = _in_sending_window(cursor, campaign)
+        for idx, (slot, campaign, _inbox, lead) in enumerate(items):
+            in_win = _in_sending_window(cursor, campaign, lead=lead)
             if not in_win:
-                cursor = _next_sending_window_start(cursor, campaign)
+                cursor = _next_sending_window_start(cursor, campaign, lead=lead)
             if cursor.date() != tracked_day:
                 tracked_day = cursor.date()
                 used_on_day = 0
@@ -2692,7 +2714,7 @@ async def _reconcile_overdue_slots(
             cap_hit = used_on_day >= max_per_day
             if cap_hit:
                 next_day_midnight = datetime.combine(cursor.date() + timedelta(days=1), time(0, 0))
-                cursor = _next_sending_window_start(next_day_midnight, campaign)
+                cursor = _next_sending_window_start(next_day_midnight, campaign, lead=lead)
                 tracked_day = cursor.date()
                 used_on_day = 0
 
@@ -2772,6 +2794,10 @@ def _slot_scan_stmt(
         QueueSlot.status == "scheduled",
         QueueSlot.scheduled_date <= now + timedelta(seconds=60),
         Campaign.paused.isnot(True),
+        Campaign.status.in_(("active", "scheduled", "running")),
+        Campaign.approval_status == "APPROVED",
+        Campaign.approved_version.isnot(None),
+        Campaign.approved_version == Campaign.config_version,
         Inbox.paused.isnot(True),
         Inbox.is_deleted.isnot(True),
     ]
@@ -2967,6 +2993,10 @@ async def run_startup_slot_catchup() -> None:
                     QueueSlot.status == "scheduled",
                     QueueSlot.scheduled_date <= now,
                     Campaign.paused.isnot(True),
+                    Campaign.status.in_(("active", "scheduled", "running")),
+                    Campaign.approval_status == "APPROVED",
+                    Campaign.approved_version.isnot(None),
+                    Campaign.approved_version == Campaign.config_version,
                     Inbox.paused.isnot(True),
                     Inbox.is_deleted.isnot(True),
                 )

@@ -248,6 +248,18 @@ async def get_current_user(
     return await resolve_current_user(request, db, credentials)
 
 
+async def get_optional_current_user(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+) -> Optional[User]:
+    """Return the authenticated user if credentials/cookie exist, else None."""
+    try:
+        return await resolve_current_user(request, db, credentials)
+    except HTTPException:
+        return None
+
+
 async def require_admin_short_session(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),

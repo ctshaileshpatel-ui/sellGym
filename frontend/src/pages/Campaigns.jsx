@@ -134,10 +134,20 @@ export default function Campaigns() {
     }
   };
 
-  const togglePause = async (id, paused, name) => {
+  const togglePause = async (id, paused, name, approvalStatus) => {
+    const isCancelled = (approvalStatus || '').toUpperCase() === 'CANCELLED';
+    const isDraftOrPending = ['DRAFT', 'PENDING_APPROVAL'].includes((approvalStatus || '').toUpperCase());
+    if (paused && (isDraftOrPending || isCancelled)) {
+      notify({ type: 'info', message: 'Open the campaign to review settings and click Start Campaign to approve sending.' });
+      return;
+    }
     const ok = await confirm(`${paused ? 'Resume' : 'Pause'} campaign "${name}"?`);
     if (!ok) return;
-    await api.patch(`/campaigns/${id}`, { paused: !paused });
+    if (paused) {
+      await api.post(`/campaigns/${id}/resume`);
+    } else {
+      await api.post(`/campaigns/${id}/pause`);
+    }
     load();
   };
   const deleteCampaign = async (id, name) => {
@@ -290,8 +300,18 @@ export default function Campaigns() {
                 if (needsCustom > 0) reasonParts.push(`${needsCustom} needs custom`);
 
                 // Status display
+                const approval = (c.approval_status || (c.paused ? 'PAUSED' : 'APPROVED')).toUpperCase();
                 let statusLabel, statusClass;
-                if (isPaused) {
+                if (approval === 'CANCELLED' || c.status === 'cancelled') {
+                  statusLabel = 'Cancelled';
+                  statusClass = 'inline-flex items-center rounded-full bg-rose-100 text-rose-700 px-2.5 py-0.5 text-xs font-semibold';
+                } else if (approval === 'DRAFT' || c.status === 'draft') {
+                  statusLabel = 'Draft · Not Sending';
+                  statusClass = 'inline-flex items-center rounded-full bg-slate-100 text-slate-600 px-2.5 py-0.5 text-xs font-semibold';
+                } else if (approval === 'PENDING_APPROVAL' || c.status === 'pending_approval') {
+                  statusLabel = 'Pending Approval';
+                  statusClass = 'inline-flex items-center rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-xs font-semibold';
+                } else if (isPaused) {
                   statusLabel = 'Paused';
                   statusClass = 'inline-flex items-center rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-xs font-semibold';
                 } else if (isCompleted) {
@@ -301,7 +321,7 @@ export default function Campaigns() {
                   statusLabel = 'Needs Writing';
                   statusClass = 'inline-flex items-center rounded-full bg-purple-100 text-purple-800 px-2.5 py-0.5 text-xs font-semibold';
                 } else if (totalLeads === 0) {
-                  statusLabel = 'Draft';
+                  statusLabel = 'Ready · 0 Leads';
                   statusClass = 'inline-flex items-center rounded-full bg-slate-100 text-slate-600 px-2.5 py-0.5 text-xs font-semibold';
                 } else {
                   statusLabel = 'Active';
@@ -367,9 +387,13 @@ export default function Campaigns() {
                     <td className="py-3 px-4">
                       <div className="flex flex-wrap justify-end gap-2">
                         <Button as={Link} to={`/campaigns/${c.id}`} variant="outline" size="sm">View</Button>
-                        <Button variant="outline" size="sm" onClick={() => togglePause(c.id, c.paused, c.name)}>
-                          {c.paused ? 'Resume' : 'Pause'}
-                        </Button>
+                        {['DRAFT', 'PENDING_APPROVAL', 'CANCELLED'].includes(approval) ? (
+                          <Button as={Link} to={`/campaigns/${c.id}`} variant="outline" size="sm">Review & Start</Button>
+                        ) : (
+                          <Button variant="outline" size="sm" onClick={() => togglePause(c.id, c.paused, c.name, approval)}>
+                            {c.paused ? 'Resume' : 'Pause'}
+                          </Button>
+                        )}
                         <Button variant="outline" size="sm" onClick={() => duplicateCampaign(c.id, c.name)}>Duplicate</Button>
                         <Button variant="danger" size="sm" onClick={() => deleteCampaign(c.id, c.name)}>Delete</Button>
                       </div>

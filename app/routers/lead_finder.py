@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import ensure_owner, get_current_user, owner_clause
+from app.auth import ensure_owner, owner_clause
+from app.routers.admin_marketing_templates import require_admin_silent
 from app.billing import enforce_contact_quota
 from app.campaign_lead_status import campaign_lead_may_receive_sends
 from app.database import get_db
@@ -60,7 +61,7 @@ def _require_enabled() -> None:
 router = APIRouter(
     prefix="/api/lead-finder",
     tags=["lead-finder"],
-    dependencies=[Depends(_require_enabled)],
+    dependencies=[Depends(_require_enabled), Depends(require_admin_silent)],
 )
 
 
@@ -218,7 +219,7 @@ def _serialize_job(job: DiscoveryJob) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 @router.get("/config")
-async def get_lead_finder_config(user: User = Depends(get_current_user)):
+async def get_lead_finder_config(user: User = Depends(require_admin_silent)):
     opt = optional_search_config()
     return {
         "enabled": True,
@@ -237,7 +238,7 @@ async def get_lead_finder_config(user: User = Depends(get_current_user)):
 @router.get("/providers")
 async def list_providers(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     rows = await ensure_provider_rows(db, user.id)
     await db.commit()
@@ -264,7 +265,7 @@ async def toggle_provider(
     provider_key: str,
     payload: ProviderTogglePayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     rows = await ensure_provider_rows(db, user.id)
     target = next((r for r in rows if r.provider_key == provider_key), None)
@@ -283,7 +284,7 @@ async def toggle_provider(
 @router.post("/icps/preview-queries")
 async def preview_icp_queries(
     payload: ICPPayload,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     plan = generate_icp_queries(payload.model_dump())
     return {
@@ -298,7 +299,7 @@ async def preview_icp_queries(
 @router.get("/icps")
 async def list_icps(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     rows = (
         await db.execute(
@@ -314,7 +315,7 @@ async def list_icps(
 async def create_icp(
     payload: ICPPayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     icp = ICPProfile(
         owner_id=user.id,
@@ -350,7 +351,7 @@ async def update_icp(
     icp_id: int,
     payload: ICPPayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     icp = (
         await db.execute(select(ICPProfile).where(ICPProfile.id == icp_id, ICPProfile.owner_id == user.id))
@@ -370,7 +371,7 @@ async def update_icp(
 async def duplicate_icp(
     icp_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     src = (
         await db.execute(select(ICPProfile).where(ICPProfile.id == icp_id, ICPProfile.owner_id == user.id))
@@ -411,7 +412,7 @@ async def duplicate_icp(
 async def delete_icp(
     icp_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     icp = (
         await db.execute(select(ICPProfile).where(ICPProfile.id == icp_id, ICPProfile.owner_id == user.id))
@@ -430,7 +431,7 @@ async def delete_icp(
 @router.get("/jobs")
 async def list_discovery_jobs(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     rows = (
         await db.execute(
@@ -447,7 +448,7 @@ async def list_discovery_jobs(
 async def get_discovery_job(
     job_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     job = (
         await db.execute(
@@ -464,7 +465,7 @@ async def create_discovery_job(
     payload: DiscoveryJobCreate,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     import os
 
@@ -534,7 +535,7 @@ async def create_discovery_job(
 async def cancel_discovery_job(
     job_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     job = (
         await db.execute(
@@ -556,7 +557,7 @@ async def resume_discovery_job(
     job_id: int,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     job = (
         await db.execute(
@@ -726,7 +727,12 @@ async def _build_lead_items(
                     "website_url": co.website_url,
                     "industry": co.industry,
                     "country": co.country,
+                    "country_code": co.country_code,
+                    "state": co.state,
                     "city": co.city,
+                    "iana_timezone": (p.iana_timezone if p and p.iana_timezone else co.iana_timezone),
+                    "timezone_confidence": (p.timezone_confidence if p and p.timezone_confidence else co.timezone_confidence) or "unknown",
+                    "location_evidence_url": co.location_evidence_url,
                     "company_status": co.status,
                     "crawl_status": co.crawl_status,
                     "person_id": p.id if p else None,
@@ -775,7 +781,7 @@ async def list_discovered_leads(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     all_rows = await _build_lead_items(
         db,
@@ -793,9 +799,25 @@ async def list_discovered_leads(
         include_unemailed=include_unemailed,
         sort=sort,
     )
+    from collections import Counter
+
+    country_dist = dict(
+        Counter((r.get("country") or "Unknown") for r in all_rows)
+    )
+    ver_dist = dict(
+        Counter((r.get("verification_status") or "NO_EMAIL") for r in all_rows)
+    )
+    cls_dist = dict(
+        Counter((r.get("classification") or "NONE") for r in all_rows)
+    )
     return {
         "total": len(all_rows),
         "items": all_rows[offset : offset + limit],
+        "summary": {
+            "country_distribution": country_dist,
+            "verification_breakdown": ver_dist,
+            "classification_breakdown": cls_dist,
+        },
     }
 
 
@@ -803,7 +825,7 @@ async def list_discovered_leads(
 async def get_company_evidence(
     company_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     co = (
         await db.execute(
@@ -857,8 +879,13 @@ async def get_company_evidence(
             "website_url": co.website_url,
             "industry": co.industry,
             "country": co.country,
+            "country_code": co.country_code,
+            "state": co.state,
             "city": co.city,
             "address": co.address,
+            "iana_timezone": co.iana_timezone,
+            "timezone_confidence": co.timezone_confidence or "unknown",
+            "location_evidence_url": co.location_evidence_url,
             "description": co.description,
             "legitimacy_signals": co.legitimacy_signals or {},
             "crawl_status": co.crawl_status,
@@ -931,7 +958,7 @@ async def update_discovered_company(
     company_id: int,
     payload: CompanyPatchPayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     co = (
         await db.execute(
@@ -956,7 +983,7 @@ async def update_discovered_person(
     person_id: int,
     payload: PersonPatchPayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     person = (
         await db.execute(
@@ -998,7 +1025,7 @@ async def export_discovered_leads_csv(
     min_score: int = Query(default=0, ge=0, le=100),
     classification: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     rows = await _build_lead_items(
         db,
@@ -1056,7 +1083,7 @@ async def export_discovered_leads_csv(
 async def import_discovered_leads_to_campaign(
     payload: ImportToCampaignPayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     campaign = (
         await db.execute(select(Campaign).where(Campaign.id == payload.campaign_id))
@@ -1210,12 +1237,22 @@ async def import_discovered_leads_to_campaign(
                 owner_id=user.id,
                 email=addr,
                 name=(p.full_name if p else "") or "",
+                country_code=(p.country_code if p and p.country_code else co.country_code),
+                country_name=(p.country_name if p and p.country_name else co.country),
+                city=(p.city if p and p.city else co.city),
+                region=(p.region if p and p.region else co.state),
+                timezone=(p.iana_timezone if p and p.iana_timezone else co.iana_timezone),
+                timezone_confidence=(p.timezone_confidence if p and p.timezone_confidence else co.timezone_confidence) or "unknown",
+                location_evidence_url=co.location_evidence_url,
                 custom_data={
                     "company": co.name,
                     "companyname": co.name,
                     "website": co.website_url,
                     "title": (p.title_raw if p else "") or "",
                     "role_category": (p.role_category if p else "") or "",
+                    "country": co.country or "",
+                    "city": co.city or "",
+                    "timezone": (p.iana_timezone if p and p.iana_timezone else co.iana_timezone) or "",
                     "email_classification": em.classification,
                     "source": "lead_finder",
                 },
@@ -1273,7 +1310,7 @@ async def import_discovered_leads_to_campaign(
 async def purge_expired_discovery_data(
     payload: RetentionPurgePayload,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin_silent),
 ):
     """Purge unsaved/excluded discovered companies & evidence older than retention window."""
     cutoff = utcnow() - timedelta(days=int(payload.older_than_days))

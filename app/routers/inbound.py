@@ -226,6 +226,22 @@ async def _process_unibox_inbound(
     if inbound.in_reply_to:
         headers_list.append({"name": "In-Reply-To", "value": inbound.in_reply_to})
 
+    from app.reply_classification import (
+        classify_reply_deterministic,
+        should_stop_campaign_sequence,
+    )
+
+    cls_res = classify_reply_deterministic(
+        from_email=inbound.from_email or "",
+        subject=inbound.subject or "",
+        text_body=inbound.text_body or "",
+        html_body=inbound.html_body or "",
+        raw_headers=inbound.raw_headers,
+        is_dsn=bool(getattr(inbound, "is_dsn_bounce", False)),
+        is_auto_submitted=bool(getattr(inbound, "is_auto_submitted", False)),
+    )
+    canonical_cls = cls_res.classification
+
     inb_msg_id = f"inb-{event_row.id}"
     existing_synced_msg = await _find_gmail_message_by_rfc_id(
         db,
@@ -239,6 +255,8 @@ async def _process_unibox_inbound(
             existing_synced_msg.body_fetched = True
             existing_synced_msg.body_plain = inbound.text_body or existing_synced_msg.body_plain
             existing_synced_msg.body_html = inbound.html_body or existing_synced_msg.body_html
+        if not getattr(existing_synced_msg, "reply_classification", None):
+            existing_synced_msg.reply_classification = canonical_cls
         if existing_synced_msg.inbound_event_id is None:
             existing_synced_msg.inbound_event_id = event_row.id
     else:
@@ -255,6 +273,7 @@ async def _process_unibox_inbound(
             body_html=inbound.html_body,
             source="inbound_reply",
             inbound_event_id=event_row.id,
+            reply_classification=canonical_cls,
         )
         db.add(gm_msg)
 
@@ -329,11 +348,29 @@ async def _process_unibox_inbound(
                         LeadReply.campaign_id == cl.campaign_id,
                     )
                 )
-                if existing_rep.scalar_one_or_none() is None:
-                    db.add(LeadReply(lead_id=lead.id, campaign_id=cl.campaign_id, replied_at=now))
+                rep_obj = existing_rep.scalar_one_or_none()
+                if rep_obj is None:
+                    db.add(
+                        LeadReply(
+                            lead_id=lead.id,
+                            campaign_id=cl.campaign_id,
+                            replied_at=now,
+                            classification=canonical_cls,
+                            classification_source=cls_res.source,
+                            classification_reason=cls_res.reason[:255],
+                        )
+                    )
                     new_lead_reply_recorded = True
+                elif canonical_cls == "HUMAN_REPLY" and rep_obj.classification in (
+                    "OUT_OF_OFFICE",
+                    "AUTOMATED_REPLY",
+                    "UNKNOWN",
+                ):
+                    rep_obj.classification = "HUMAN_REPLY"
+                    rep_obj.classification_source = cls_res.source
+                    rep_obj.classification_reason = cls_res.reason[:255]
 
-                if det_class == "unsubscribed":
+                if det_class == "unsubscribed" or canonical_cls == "UNSUBSCRIBE":
                     cl.enrollment_status = "unsubscribed"
                     cl.interest_status = None
                     lead.status = "unsubscribed"
@@ -348,17 +385,17 @@ async def _process_unibox_inbound(
                         },
                     ))
                 else:
-                    if cl.enrollment_status == "active":
+                    if cl.enrollment_status == "active" and canonical_cls == "HUMAN_REPLY":
                         cl.enrollment_status = "contacted"
                     if det_class in ("out_of_office", "auto_reply"):
                         cl.interest_status = det_class
 
-                if det_class == "unsubscribed" or (camp is None or camp.stop_on_reply):
+                if should_stop_campaign_sequence(canonical_cls, camp is None or camp.stop_on_reply):
                     await db.execute(
                         delete(QueueSlot).where(QueueSlot.campaign_lead_id == cl.id)
                     )
 
-            if existing_synced_msg is None or new_lead_reply_recorded:
+            if (existing_synced_msg is None or new_lead_reply_recorded) and canonical_cls == "HUMAN_REPLY":
                 lead_reply_payload = {
                     "lead_email": inbound.from_email or lead.email,
                     "lead_id": lead.id,
@@ -720,6 +757,11 @@ async def receive_inbound_reply(
             "status": "processed" if unibox_outcome is not None else "gmail_forward_retry_queued",
             "event_id": event_row.id,
             "classification": event_row.classification,
+            "canonical_classification": (
+                event_row.classification.upper()
+                if event_row.classification in ("out_of_office", "auto_reply", "bounce")
+                else ("UNSUBSCRIBE" if event_row.classification == "unsubscribed" else "HUMAN_REPLY")
+            ),
             "thread_id": unibox_outcome["thread_id"] if unibox_outcome is not None else None,
             "unibox_status": event_row.unibox_status,
             "gmail_forward_status": event_row.gmail_forward_status,

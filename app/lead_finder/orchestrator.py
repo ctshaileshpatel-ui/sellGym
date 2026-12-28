@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lead_finder.config import DEFAULT_COMPANY_LIMIT, MAX_COMPANY_LIMIT
 from app.lead_finder.extractor import crawl_company_website
+from app.lead_finder.location import resolve_country_and_timezone
 from app.lead_finder.providers import (
     CompanyCandidate,
     build_providers,
@@ -279,6 +280,34 @@ async def run_discovery_job(
                 company.description = report.description
             if report.address and not company.address:
                 company.address = report.address
+
+            # Priority country & timezone resolution (explicit provider -> JSON-LD/contact -> address)
+            loc = resolve_country_and_timezone(
+                explicit_country=company.country or report.address_country,
+                explicit_region=company.state or report.address_region,
+                explicit_city=company.city or report.address_city,
+                address_text=company.address or report.address or report.description,
+                evidence_url=report.location_source_url or (cand.get("source_url") if company.country else None) or (report.pages_crawled[0] if report.pages_crawled else company.website_url),
+            )
+            company.country = loc.country_name or company.country
+            company.country_code = loc.country_code
+            company.state = loc.region or company.state
+            company.city = loc.city or company.city
+            company.iana_timezone = loc.iana_timezone
+            company.timezone_confidence = loc.timezone_confidence
+            company.location_evidence_url = loc.location_evidence_url
+            if loc.country_code or loc.iana_timezone:
+                await _add_evidence(
+                    db,
+                    owner_id=job.owner_id,
+                    company_id=company.id,
+                    field_name="location",
+                    source_provider="website_html" if report.location_source_url else (cand.get("source_provider") or "location_resolver"),
+                    source_url=loc.location_evidence_url,
+                    source_license="Public website",
+                    snippet=loc.evidence_snippet,
+                )
+
             company.legitimacy_signals = report.legitimacy_signals
 
             if report.pages_crawled:
@@ -321,6 +350,13 @@ async def run_discovery_job(
                     is_decision_maker=is_dm,
                     source_type="user_seed",
                     confidence="high",
+                    country_code=company.country_code,
+                    country_name=company.country,
+                    city=company.city,
+                    region=company.state,
+                    iana_timezone=company.iana_timezone,
+                    timezone_confidence=company.timezone_confidence,
+                    location_evidence_url=company.location_evidence_url,
                 )
                 db.add(person)
                 await db.flush()
@@ -362,6 +398,13 @@ async def run_discovery_job(
                         linkedin_url=ep.linkedin_url,
                         source_type=ep.source_type,
                         confidence=ep.confidence,
+                        country_code=company.country_code,
+                        country_name=company.country,
+                        city=company.city,
+                        region=company.state,
+                        iana_timezone=company.iana_timezone,
+                        timezone_confidence=company.timezone_confidence,
+                        location_evidence_url=company.location_evidence_url,
                     )
                     db.add(person)
                     await db.flush()

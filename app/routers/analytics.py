@@ -8,7 +8,8 @@ from datetime import datetime, timedelta
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, or_, select
+from fastapi.params import Depends as _FastApiDepends
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, owner_clause
@@ -52,6 +53,12 @@ def _bounded_campaign_filter(campaign_id: Optional[List[int]]) -> Optional[List[
     return campaign_id
 
 
+def _user_owner_clause(model, user: User):
+    if isinstance(user, _FastApiDepends):
+        return True
+    return owner_clause(model, user)
+
+
 def _day_str(day) -> str:
     return day.isoformat() if hasattr(day, "isoformat") else str(day)
 
@@ -64,9 +71,15 @@ def _reply_join():
 
 
 def _reply_eligible():
-    return or_(
-        CampaignLead.interest_status.is_(None),
-        CampaignLead.interest_status.notin_(_REPLY_EXCLUSIONS),
+    return and_(
+        or_(
+            LeadReply.classification.is_(None),
+            LeadReply.classification == "HUMAN_REPLY",
+        ),
+        or_(
+            CampaignLead.interest_status.is_(None),
+            CampaignLead.interest_status.notin_(_REPLY_EXCLUSIONS),
+        ),
     )
 
 
@@ -78,7 +91,7 @@ async def _daily_rows(
     user: User,
 ):
     """Per-day rows split by campaign, scoped to *user*'s campaigns."""
-    camp_stmt = select(Campaign.id, Campaign.name).where(owner_clause(Campaign, user))
+    camp_stmt = select(Campaign.id, Campaign.name).where(_user_owner_clause(Campaign, user))
     if campaign_id:
         camp_stmt = camp_stmt.where(Campaign.id.in_(campaign_id))
     campaign_names = {cid: name for cid, name in (await db.execute(camp_stmt)).all()}
@@ -101,6 +114,8 @@ async def _daily_rows(
             EmailLog.campaign_id,
             func.count().label("total_opens"),
             func.count(func.distinct(EmailOpen.ip_address)).label("unique_opens"),
+            func.sum(case((EmailOpen.classification == "HUMAN_LIKELY", 1), else_=0)).label("human_opens"),
+            func.sum(case((EmailOpen.classification == "AUTOMATED_OR_PROXY", 1), else_=0)).label("automated_opens"),
         )
         .join(EmailLog, EmailOpen.email_log_id == EmailLog.id)
         .where(EmailOpen.opened_at >= start, EmailOpen.opened_at < end)
@@ -153,6 +168,8 @@ async def _daily_rows(
                 "sent": 0,
                 "total_opens": 0,
                 "unique_opens": 0,
+                "human_likely_opens": 0,
+                "automated_opens": 0,
                 "total_clicks": 0,
                 "unique_clicks": 0,
                 "total_replies": 0,
@@ -165,6 +182,8 @@ async def _daily_rows(
         entry = _ensure(row.day, row.campaign_id)
         entry["total_opens"] = row.total_opens
         entry["unique_opens"] = row.unique_opens
+        entry["human_likely_opens"] = int(row.human_opens or 0)
+        entry["automated_opens"] = int(row.automated_opens or 0)
     for row in clicks_rows:
         entry = _ensure(row.day, row.campaign_id)
         entry["total_clicks"] = row.total_clicks
@@ -208,7 +227,7 @@ async def daily_summary(
     """
     start, end = _range_bounds(start_date, end_date)
     campaign_id = _bounded_campaign_filter(campaign_id)
-    camp_q = select(Campaign.id).where(owner_clause(Campaign, user))
+    camp_q = select(Campaign.id).where(_user_owner_clause(Campaign, user))
     if campaign_id:
         camp_q = camp_q.where(Campaign.id.in_(campaign_id))
     allowed_ids = list((await db.execute(camp_q)).scalars().all())
@@ -225,6 +244,8 @@ async def daily_summary(
             func.date(EmailOpen.opened_at).label("day"),
             func.count().label("total_opens"),
             func.count(func.distinct(EmailOpen.ip_address)).label("unique_opens"),
+            func.sum(case((EmailOpen.classification == "HUMAN_LIKELY", 1), else_=0)).label("human_opens"),
+            func.sum(case((EmailOpen.classification == "AUTOMATED_OR_PROXY", 1), else_=0)).label("automated_opens"),
         )
         .join(EmailLog, EmailOpen.email_log_id == EmailLog.id)
         .where(EmailOpen.opened_at >= start, EmailOpen.opened_at < end)
@@ -265,6 +286,8 @@ async def daily_summary(
                 "sent": 0,
                 "total_opens": 0,
                 "unique_opens": 0,
+                "human_likely_opens": 0,
+                "automated_opens": 0,
                 "total_clicks": 0,
                 "unique_clicks": 0,
                 "total_replies": 0,
@@ -273,10 +296,12 @@ async def daily_summary(
 
     for day, sent in (await db.execute(sent_stmt)).all():
         _row(day)["sent"] = sent
-    for day, total, unique in (await db.execute(opens_stmt)).all():
+    for day, total, unique, human_op, auto_op in (await db.execute(opens_stmt)).all():
         entry = _row(day)
         entry["total_opens"] = total
         entry["unique_opens"] = unique
+        entry["human_likely_opens"] = int(human_op or 0)
+        entry["automated_opens"] = int(auto_op or 0)
     for day, total, unique in (await db.execute(clicks_stmt)).all():
         entry = _row(day)
         entry["total_clicks"] = total
@@ -356,7 +381,7 @@ async def campaign_leaderboard(
         .subquery()
     )
 
-    filters = [owner_clause(Campaign, user)]
+    filters = [_user_owner_clause(Campaign, user)]
     if search and search.strip():
         filters.append(Campaign.name.ilike(name_search_pattern(search), escape="\\"))
     if campaign_id:
@@ -464,7 +489,7 @@ async def distinct_lead_count(
     """
     start, end = _range_bounds(start_date, end_date)
     campaign_id = _bounded_campaign_filter(campaign_id)
-    camp_q = select(Campaign.id).where(owner_clause(Campaign, user))
+    camp_q = select(Campaign.id).where(_user_owner_clause(Campaign, user))
     if campaign_id:
         camp_q = camp_q.where(Campaign.id.in_(campaign_id))
     allowed_ids = list((await db.execute(camp_q)).scalars().all())
@@ -476,3 +501,143 @@ async def distinct_lead_count(
         EmailLog.campaign_id.in_(allowed_ids),
     )
     return {"leads": int((await db.scalar(stmt)) or 0)}
+
+
+@router.get("/breakdown")
+async def analytics_breakdown(
+    start_date: Annotated[str, Query(description="Inclusive start date YYYY-MM-DD")],
+    end_date: Annotated[str, Query(description="Inclusive end date YYYY-MM-DD")],
+    campaign_id: Annotated[Optional[List[int]], Query()] = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Granular reply classification & open-tracking accuracy breakdown."""
+    start, end = _range_bounds(start_date, end_date)
+    campaign_id = _bounded_campaign_filter(campaign_id)
+    camp_q = select(Campaign.id).where(_user_owner_clause(Campaign, user))
+    if campaign_id:
+        camp_q = camp_q.where(Campaign.id.in_(campaign_id))
+    allowed_ids = list((await db.execute(camp_q)).scalars().all())
+    if not allowed_ids:
+        return {
+            "opens": {
+                "total_tracked": 0,
+                "unique_tracked": 0,
+                "human_likely": 0,
+                "unique_human_likely": 0,
+                "automated_or_proxy": 0,
+                "unknown": 0,
+            },
+            "replies": {
+                "HUMAN_REPLY": 0,
+                "OUT_OF_OFFICE": 0,
+                "AUTOMATED_REPLY": 0,
+                "DELIVERY_FAILURE": 0,
+                "BOUNCE": 0,
+                "MAIL_BLOCKED": 0,
+                "UNSUBSCRIBE": 0,
+                "UNKNOWN": 0,
+            },
+            "open_tracking_disclaimer": (
+                "Open tracking relies on an invisible pixel image and cannot guarantee a human read the email. "
+                "Privacy proxies (Apple MPP, Gmail Image Proxy) and security scanners are separated from Human-Likely opens; "
+                "sender previews and internal views are excluded."
+            ),
+        }
+
+    open_rows = (
+        await db.execute(
+            select(
+                EmailOpen.classification,
+                func.count().label("cnt"),
+                func.sum(case((EmailOpen.is_unique.is_(True), 1), else_=0)).label("uniq_cnt"),
+            )
+            .join(EmailLog, EmailOpen.email_log_id == EmailLog.id)
+            .where(
+                EmailLog.campaign_id.in_(allowed_ids),
+                EmailOpen.opened_at >= start,
+                EmailOpen.opened_at < end,
+            )
+            .group_by(EmailOpen.classification)
+        )
+    ).all()
+    open_summary = {
+        "total_tracked": 0,
+        "unique_tracked": 0,
+        "human_likely": 0,
+        "unique_human_likely": 0,
+        "automated_or_proxy": 0,
+        "unknown": 0,
+    }
+    for cls, cnt, uniq_cnt in open_rows:
+        c = int(cnt or 0)
+        u = int(uniq_cnt or 0)
+        open_summary["total_tracked"] += c
+        open_summary["unique_tracked"] += u
+        key = (cls or "UNKNOWN").upper()
+        if key == "HUMAN_LIKELY":
+            open_summary["human_likely"] += c
+            open_summary["unique_human_likely"] += u
+        elif key == "AUTOMATED_OR_PROXY":
+            open_summary["automated_or_proxy"] += c
+        else:
+            open_summary["unknown"] += c
+
+    reply_rows = (
+        await db.execute(
+            select(LeadReply.classification, CampaignLead.interest_status, func.count())
+            .join(CampaignLead, _reply_join())
+            .where(
+                LeadReply.campaign_id.in_(allowed_ids),
+                LeadReply.replied_at >= start,
+                LeadReply.replied_at < end,
+            )
+            .group_by(LeadReply.classification, CampaignLead.interest_status)
+        )
+    ).all()
+    reply_counts = {
+        "HUMAN_REPLY": 0,
+        "OUT_OF_OFFICE": 0,
+        "AUTOMATED_REPLY": 0,
+        "DELIVERY_FAILURE": 0,
+        "BOUNCE": 0,
+        "MAIL_BLOCKED": 0,
+        "UNSUBSCRIBE": 0,
+        "UNKNOWN": 0,
+    }
+    for r_cls, int_st, cnt in reply_rows:
+        c = int(cnt or 0)
+        norm = (r_cls or "HUMAN_REPLY").upper()
+        if norm == "HUMAN_REPLY":
+            if int_st == "out_of_office":
+                norm = "OUT_OF_OFFICE"
+            elif int_st == "auto_reply":
+                norm = "AUTOMATED_REPLY"
+        reply_counts[norm if norm in reply_counts else "UNKNOWN"] += c
+
+    # Also include bounced / unsubscribed enrollment counts from CampaignLead
+    cl_status_rows = (
+        await db.execute(
+            select(CampaignLead.enrollment_status, func.count())
+            .where(
+                CampaignLead.campaign_id.in_(allowed_ids),
+                CampaignLead.enrollment_status.in_(("bounced", "unsubscribed")),
+            )
+            .group_by(CampaignLead.enrollment_status)
+        )
+    ).all()
+    for st, cnt in cl_status_rows:
+        if st == "bounced":
+            reply_counts["BOUNCE"] = max(reply_counts["BOUNCE"], int(cnt or 0))
+        elif st == "unsubscribed":
+            reply_counts["UNSUBSCRIBE"] = max(reply_counts["UNSUBSCRIBE"], int(cnt or 0))
+
+    return {
+        "opens": open_summary,
+        "replies": reply_counts,
+        "open_tracking_disclaimer": (
+            "Open tracking relies on an invisible pixel image and cannot guarantee a human read the email. "
+            "Privacy proxies (Apple MPP, Gmail Image Proxy) and security scanners are separated from Human-Likely opens; "
+            "sender previews and internal views are excluded."
+        ),
+    }

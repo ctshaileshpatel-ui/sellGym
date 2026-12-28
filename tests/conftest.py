@@ -233,6 +233,10 @@ async def make_campaign(
         wait_minutes_between=wait_minutes_between,
         stop_on_reply=stop_on_reply,
         paused=paused,
+        status="paused" if paused else "active",
+        approval_status="DRAFT" if paused else "APPROVED",
+        config_version=1,
+        approved_version=None if paused else 1,
         custom_sequence_mode=custom_sequence_mode,
     )
     session.add(campaign)

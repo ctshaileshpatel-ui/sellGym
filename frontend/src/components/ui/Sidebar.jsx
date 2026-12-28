@@ -35,9 +35,6 @@ const links = [
   ...(ENABLE_EMAIL_STUDIO
     ? [{ to: '/studio', label: 'Email Studio', icon: <RiPaletteLine size={19} /> }]
     : []),
-  ...(ENABLE_LEAD_FINDER
-    ? [{ to: '/lead-finder', label: 'Lead Finder', icon: <RiSearchEyeLine size={19} /> }]
-    : []),
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={19} /> },
@@ -157,6 +154,9 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, onMob
   const navLinks = isAdmin
     ? [
         ...links,
+        ...(ENABLE_LEAD_FINDER
+          ? [{ to: '/admin/lead-finder', label: 'Lead Finder', icon: <RiSearchEyeLine size={19} />, section: 'Admin' }]
+          : []),
         { to: '/admin/customers', label: 'Customer Mgmt', icon: <RiUserSettingsLine size={19} />, section: 'Admin' },
         { to: '/admin/email-marketing', label: 'Email Marketing', icon: <RiMailCheckLine size={19} />, section: 'Admin' },
         { to: '/admin/marketing-templates', label: 'Marketing Templates', icon: <RiSparkling2Line size={19} />, section: 'Admin' },

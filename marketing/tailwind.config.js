@@ -4,6 +4,7 @@ export default {
     './guide/**/*.html',
     './privacy/**/*.html',
     './terms/**/*.html',
+    './refund-policy/**/*.html',
     './acceptable-use/**/*.html',
     './data-deletion/**/*.html',
     './security/**/*.html',

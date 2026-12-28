@@ -42,23 +42,15 @@ def _truthy(val: str | None) -> bool | None:
 
 
 def is_lead_finder_enabled() -> bool:
-    """Return True only when Lead Finder should be active.
+    """Return True unless explicitly disabled via ``SELLGYM_LEAD_FINDER_ENABLED=false``.
 
-    Production stays dark unless ``SELLGYM_LEAD_FINDER_ENABLED=true`` is
-    explicitly configured. Local test runs (`PYTEST_CURRENT_TEST`) and local
-    non-production dev environments default enabled unless explicitly disabled.
+    Lead Finder is strictly gated by server-side super-admin authorization
+    (``require_admin_silent`` returns non-disclosing 404 to all customers), so it
+    can be safely enabled inside the Admin Dashboard in production and tests.
     """
     override = _truthy(os.getenv("SELLGYM_LEAD_FINDER_ENABLED"))
     if override is not None:
         return override
-    if os.getenv("PYTEST_CURRENT_TEST"):
-        return True
-    mode = (os.getenv("QUICKLY_MODE") or "").strip().lower()
-    if mode == "production":
-        return False
-    # Render runtime sets RENDER=true unless explicitly configured for staging
-    if os.getenv("RENDER") and (os.getenv("SELLGYM_ENVIRONMENT") or "").strip().lower() != "staging":
-        return False
     return True
 
 

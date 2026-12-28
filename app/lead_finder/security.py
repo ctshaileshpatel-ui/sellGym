@@ -93,6 +93,10 @@ def normalize_website_url(raw: str | None) -> str:
 
 def validate_public_url(url: str, *, strict_dns: bool = True, allow_test_localhost: bool = False) -> tuple[bool, str]:
     """Validate scheme + SSRF safety (private/reserved IPs & cloud metadata blocked)."""
+    import ipaddress
+    import socket
+    from app.security import is_private_ip
+
     parsed = urlparse((url or "").strip())
     if parsed.scheme.lower() not in ("http", "https"):
         return False, "Only http and https URLs are allowed"
@@ -101,7 +105,39 @@ def validate_public_url(url: str, *, strict_dns: bool = True, allow_test_localho
         return False, "Missing hostname"
     if allow_test_localhost and host in ("127.0.0.1", "localhost", "::1"):
         return True, host
-    return resolve_and_check(host, strict_dns=strict_dns)
+    ok, reason = resolve_and_check(host, strict_dns=strict_dns)
+    if ok:
+        return True, reason
+
+    # Handle RFC 6052 NAT64 well-known prefix (64:ff9b::/96) synthesized by IPv6-only ISP
+    # networks when resolving public hostnames: allow ONLY when host is a DNS domain (not raw IP)
+    # and every resolved address is either a public IP or 64:ff9b::<public_ipv4>.
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return False, reason  # Raw IP literal stayed blocked
+    except ValueError:
+        pass
+
+    nat64_wk = ipaddress.IPv6Network("64:ff9b::/96")
+    try:
+        addrs = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        checked = []
+        for _fam, _typ, _pro, _can, sockaddr in addrs:
+            ip_obj = ipaddress.ip_address(sockaddr[0])
+            if ip_obj.version == 6 and ip_obj in nat64_wk:
+                embedded_v4 = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
+                if is_private_ip(str(embedded_v4)):
+                    return False, reason
+                checked.append(str(embedded_v4))
+            elif is_private_ip(str(ip_obj)):
+                return False, reason
+            else:
+                checked.append(str(ip_obj))
+        if checked:
+            return True, checked[0]
+    except Exception:
+        pass
+    return False, reason
 
 
 async def _respect_host_rate_limit(host: str) -> None:

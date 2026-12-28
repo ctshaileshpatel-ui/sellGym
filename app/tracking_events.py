@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import timedelta
-from typing import TYPE_CHECKING
+import re
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +51,50 @@ def _dedupe_seconds_from_env() -> int:
 
 
 TRACKING_DEDUPE_SECONDS = _dedupe_seconds_from_env()
+
+_BOT_PROXY_UA_PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"GoogleImageProxy|googleusercontent\.com", re.I), "Google Gmail image proxy prefetch"),
+    (re.compile(r"YahooMailProxy", re.I), "Yahoo Mail image proxy prefetch"),
+    (re.compile(r"AppleMail|Apple-Mail|CFNetwork|Darwin/", re.I), "Apple Mail / Privacy Protection proxy fetch"),
+    (re.compile(r"Microsoft\s+Office|ms-office|Outlook|BingPreview|SafeLinks", re.I), "Microsoft Outlook / SafeLinks scanner"),
+    (re.compile(r"Barracuda|Proofpoint|Mimecast|Symantec|FireEye|FortiMail|Sophos|SpamAssassin|Defender", re.I), "Email security gateway scanner"),
+    (re.compile(r"bot|crawler|spider|slurp|curl/|wget/|python-requests|httpx|aiohttp|java/|okhttp|headlesschrome|playwright|puppeteer|zgrab|censys|scanner", re.I), "Automated HTTP client or security bot"),
+]
+
+_MIN_HUMAN_OPEN_DELAY_SECONDS = 3
+
+
+def classify_open_user_agent(
+    *,
+    user_agent: Optional[str],
+    opened_at: datetime,
+    sent_at: Optional[datetime] = None,
+) -> tuple[str, str]:
+    """Classify an open pixel fetch into HUMAN_LIKELY, AUTOMATED_OR_PROXY, or UNKNOWN.
+
+    Does NOT claim pixel proof of human reading; signals automated proxies/scanners
+    separately so open metrics are transparent.
+    """
+    ua = (user_agent or "").strip()
+    if sent_at is not None:
+        try:
+            delta_s = (opened_at - sent_at).total_seconds()
+            if -5 <= delta_s < _MIN_HUMAN_OPEN_DELAY_SECONDS:
+                return (
+                    "AUTOMATED_OR_PROXY",
+                    f"Fetched {max(0.0, delta_s):.1f}s after send (pre-delivery security/proxy prefetch)",
+                )
+        except Exception:
+            pass
+
+    if not ua:
+        return ("UNKNOWN", "No User-Agent header supplied")
+
+    for pat, reason in _BOT_PROXY_UA_PATTERNS:
+        if pat.search(ua):
+            return ("AUTOMATED_OR_PROXY", reason)
+
+    return ("HUMAN_LIKELY", "Recipient client load outside automated scanner signatures")
 
 _UNSUBSCRIBE_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -146,8 +191,36 @@ async def _duplicate_tracking_event(
     return duplicate is not None
 
 
-async def record_email_open(db: AsyncSession, token: str, ip: str | None) -> bool:
-    """Persist open event if applicable. Returns True if an open was recorded."""
+async def record_email_open(
+    db: AsyncSession,
+    token: str,
+    ip: str | None,
+    *,
+    user_agent: str | None = None,
+    referer: str | None = None,
+    authenticated_user_id: int | None = None,
+    is_preview: bool = False,
+) -> bool:
+    """Persist open event if applicable. Returns True if an open was recorded.
+
+    Excludes:
+    - Invalid/missing tokens
+    - Explicit preview/internal test requests (``is_preview=True``)
+    - Authenticated SellGym users viewing previews or sent email HTML in-app
+    - Known internal/sender IPs configured in KnownIP
+    - Duplicate retries inside TRACKING_DEDUPE_SECONDS
+    """
+    if is_preview:
+        log.debug("open: skipping preview/test pixel load token=%s", token[:12])
+        return False
+    if authenticated_user_id is not None:
+        log.debug("open: skipping sender/authenticated-user pixel load user_id=%s", authenticated_user_id)
+        return False
+    ref_low = (referer or "").lower()
+    if any(marker in ref_low for marker in ("/studio", "/campaigns/", "/unibox", "/admin/", "/settings", "app.sellgym.in")):
+        log.debug("open: skipping internal app referer %s", referer)
+        return False
+
     email_log = await resolve_email_log_for_open(db, token)
     if not email_log:
         return False
@@ -156,13 +229,29 @@ async def record_email_open(db: AsyncSession, token: str, ip: str | None) -> boo
         return False
     if await _duplicate_tracking_event(db, EmailOpen, EmailOpen.opened_at, email_log.id, ip):
         return False
+
+    now_utc = time_provider.utcnow()
+    classification, reason = classify_open_user_agent(
+        user_agent=user_agent,
+        opened_at=now_utc,
+        sent_at=getattr(email_log, "sent_at", None),
+    )
+    prior_open = await db.scalar(
+        select(EmailOpen.id).where(EmailOpen.email_log_id == email_log.id).limit(1)
+    )
+    is_unique = prior_open is None
+
     if not email_log.opened:
         email_log.opened = True
     db.add(
         EmailOpen(
             email_log_id=email_log.id,
             ip_address=ip,
-            opened_at=time_provider.utcnow(),
+            opened_at=now_utc,
+            classification=classification,
+            user_agent=(user_agent or "")[:500] or None,
+            detection_reason=reason[:255],
+            is_unique=is_unique,
         )
     )
     await db.commit()
@@ -174,7 +263,9 @@ async def record_email_open(db: AsyncSession, token: str, ip: str | None) -> boo
             "lead_id": email_log.lead_id,
             "campaign_id": email_log.campaign_id,
             "ip_address": ip,
-            "timestamp": time_provider.utcnow().isoformat() + "Z",
+            "classification": classification,
+            "is_unique": is_unique,
+            "timestamp": now_utc.isoformat() + "Z",
         },
     )
     return True

@@ -344,8 +344,11 @@ class CampaignCreate(BaseModel):
     sending_hours_start: str = "09:00"
     sending_hours_end: str = "17:00"
     stop_on_reply: bool = True
-    paused: bool = False
+    paused: bool = True
     priority: int = 0  # Lower value = processed first in priority scheduling
+    # Schedule mode: sender_timezone (default) | prospect_local_timezone
+    schedule_mode: str = "sender_timezone"
+    fallback_timezone: Optional[str] = "UTC"
     # Tracking (off by default for better deliverability)
     track_opens: bool = False
     track_clicks: bool = False
@@ -381,6 +384,8 @@ class CampaignUpdate(BaseModel):
     send_first_as_text: Optional[bool] = None
     send_all_as_text: Optional[bool] = None
     timezone: Optional[str] = None
+    schedule_mode: Optional[str] = None
+    fallback_timezone: Optional[str] = None
     match_lead_provider: Optional[bool] = None
     custom_sequence_mode: Optional[str] = None
 
@@ -432,7 +437,14 @@ class CampaignResponse(BaseModel):
     sending_hours_end: str
     stop_on_reply: bool
     paused: bool
-    status: str = "active"
+    status: str = "draft"
+    approval_status: str = "DRAFT"
+    approved_by_user_id: Optional[int] = None
+    approved_at: Optional[datetime] = None
+    config_version: int = 1
+    approved_version: Optional[int] = None
+    schedule_mode: str = "sender_timezone"
+    fallback_timezone: Optional[str] = "UTC"
     priority: int
     track_opens: bool = False
     track_clicks: bool = False
@@ -542,3 +554,8 @@ class WebhookResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class CampaignApprovalAction(BaseModel):
+    confirm: bool = False
+    expected_config_version: Optional[int] = None

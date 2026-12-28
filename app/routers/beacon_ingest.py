@@ -64,7 +64,17 @@ async def beacon_ingest(request: Request, db: AsyncSession = Depends(get_db)):
         raise HTTPException(422, "invalid ip_address")
 
     if kind == "open":
-        await record_email_open(db, path_token, ip)
+        ua = data.get("user_agent") or request.headers.get("user-agent")
+        referer = data.get("referer")
+        is_preview = bool(data.get("is_preview", False))
+        await record_email_open(
+            db,
+            path_token,
+            ip,
+            user_agent=ua if isinstance(ua, str) else None,
+            referer=referer if isinstance(referer, str) else None,
+            is_preview=is_preview,
+        )
         return {"ok": True}
 
     if kind == "click":

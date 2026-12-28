@@ -24,6 +24,7 @@ const ROUTES = [
   { key: 'guide', file: 'guide/index.html', path: '/guide', changefreq: 'weekly', priority: '0.8' },
   { key: 'privacy', file: 'privacy/index.html', path: '/privacy', changefreq: 'monthly', priority: '0.6' },
   { key: 'terms', file: 'terms/index.html', path: '/terms', changefreq: 'monthly', priority: '0.6' },
+  { key: 'refundPolicy', file: 'refund-policy/index.html', path: '/refund-policy', changefreq: 'monthly', priority: '0.6' },
   { key: 'acceptableUse', file: 'acceptable-use/index.html', path: '/acceptable-use', changefreq: 'monthly', priority: '0.5' },
   { key: 'dataDeletion', file: 'data-deletion/index.html', path: '/data-deletion', changefreq: 'monthly', priority: '0.5' },
   { key: 'security', file: 'security/index.html', path: '/security', changefreq: 'monthly', priority: '0.5' },

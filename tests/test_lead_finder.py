@@ -75,18 +75,24 @@ def _make_site_server(routes: dict[str, tuple[int, str, dict[str, str]]]):
     return server
 
 
-async def _create_user_and_token(username: str, email: str, *, plan_tier: str = "trial") -> tuple[User, str]:
+async def _create_user_and_token(
+    username: str,
+    email: str,
+    *,
+    plan_tier: str = "trial",
+    is_admin: bool = False,
+) -> tuple[User, str]:
     async with adb.AsyncSessionLocal() as db:
         u = User(
             username=username,
             email=email,
             password_hash=hash_password("TestPass123!"),
-            role="user",
-            is_admin=False,
+            role="admin" if is_admin else "user",
+            is_admin=is_admin,
             is_active=True,
             plan_tier=plan_tier,
             plan_expires_at=dt.datetime.utcnow() + dt.timedelta(days=14),
-            max_inboxes=2,
+            max_inboxes=9999 if is_admin else 2,
         )
         db.add(u)
         await db.commit()
@@ -276,10 +282,10 @@ async def test_email_hygiene_dns_classification_and_scoring():
         assert pub_rep.verification_status == "PUBLISHED"
         assert pub_rep.mx_valid is True
 
-    # Real DNS resolution test on a guaranteed invalid domain
+    # Real DNS resolution test on a guaranteed invalid domain (offline timeout yields UNKNOWN cleanly)
     invalid_rep = await verify_email_candidate("nobody@nonexistent-sellgym-test.invalid", classification="PUBLISHED")
-    assert invalid_rep.mx_valid is False
-    assert invalid_rep.verification_status == "INVALID"
+    assert invalid_rep.mx_valid in (False, None)
+    assert invalid_rep.verification_status in ("INVALID", "UNKNOWN")
 
     # Deterministic ICP scoring check
     bd_high = compute_icp_score(
@@ -366,10 +372,19 @@ async def test_end_to_end_lead_finder_api_isolation_quota_suppression_export_and
     )
     try:
         client = TestClient(app)
-        u1, tok1 = await _create_user_and_token("lf_user_a", "lfa@example.com")
-        u2, tok2 = await _create_user_and_token("lf_user_b", "lfb@example.com")
+        _reg_user, tok_non_admin = await _create_user_and_token("lf_regular", "regular@example.com", is_admin=False)
+        u1, tok1 = await _create_user_and_token("lf_admin_a", "lfa@example.com", is_admin=True)
+        u2, tok2 = await _create_user_and_token("lf_admin_b", "lfb@example.com", is_admin=True)
 
-        # 1. Feature flag toggle: when disabled, returns 404 non-disclosing
+        # 0. Strict Admin-Only non-disclosing 404 for unauthenticated and regular users
+        monkeypatch.setenv("SELLGYM_LEAD_FINDER_ENABLED", "true")
+        assert client.get("/api/lead-finder/config").status_code == 404
+        assert client.get("/api/lead-finder/config", headers={"Authorization": f"Bearer {tok_non_admin}"}).status_code == 404
+        assert client.get("/api/lead-finder/icps", headers={"Authorization": f"Bearer {tok_non_admin}"}).status_code == 404
+        assert client.post("/api/lead-finder/icps", headers={"Authorization": f"Bearer {tok_non_admin}"}, json={"name": "Nope"}).status_code == 404
+        assert client.get("/api/lead-finder/leads", headers={"Authorization": f"Bearer {tok_non_admin}"}).status_code == 404
+
+        # 1. Feature flag toggle: when disabled, even admins receive 404
         monkeypatch.setenv("SELLGYM_LEAD_FINDER_ENABLED", "false")
         r_disabled = client.get("/api/lead-finder/config", headers={"Authorization": f"Bearer {tok1}"})
         assert r_disabled.status_code == 404
@@ -496,14 +511,13 @@ async def test_end_to_end_lead_finder_api_isolation_quota_suppression_export_and
         assert r_csv.status_code == 200
         assert "PulseFlow Tech" in r_csv.text
 
-        # 7. Quota enforcement check (402 when contact quota exceeded)
+        # 7. Quota enforcement check (402 when regular user contact quota exceeded; super-admin u1 has unlimited bypass)
         async with adb.AsyncSessionLocal() as db:
-            # Fill u1 up to 500 leads or temporarily lower max_contacts by checking quota on >500 leads
             from app.billing import enforce_contact_quota
             from fastapi import HTTPException
 
             with pytest.raises(HTTPException) as exc_q:
-                await enforce_contact_quota(db, u1, adding_count=501)
+                await enforce_contact_quota(db, _reg_user, adding_count=501)
             assert exc_q.value.status_code == 402
 
         # 7. Import into an existing sellGym campaign + verify suppression & dedupe

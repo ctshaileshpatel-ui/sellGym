@@ -294,6 +294,14 @@ class Lead(Base):
     pre_send_check = Column(JSON, nullable=True, default=None)
     # Detected email hosting provider (e.g. "Google Workspace", "Office 365") via MX lookup
     provider = Column(String(64), nullable=True, default=None, index=True)
+    # Prospect geographic & timezone metadata (resolved deterministically from evidence)
+    country_code = Column(String(8), nullable=True, default=None)
+    country_name = Column(String(120), nullable=True, default=None)
+    city = Column(String(120), nullable=True, default=None)
+    region = Column(String(120), nullable=True, default=None)
+    timezone = Column(String(64), nullable=True, default=None, index=True)
+    timezone_confidence = Column(String(24), nullable=True, default=None)
+    location_evidence_url = Column(String(1000), nullable=True, default=None)
     created_at = Column(DateTime, default=_utcnow)
     campaign_leads = relationship("CampaignLead", back_populates="lead", cascade="all, delete-orphan")
     email_logs = relationship("EmailLog", back_populates="lead")
@@ -311,8 +319,15 @@ class Campaign(Base):
     owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
     public_id = Column(String(16), unique=True, nullable=False, index=True, default=_make_public_id)
     name = Column(String(255), nullable=False)
-    paused = Column(Boolean, default=False)  # If True, skip sending from this campaign
-    status = Column(String(32), default="active", nullable=False)  # active | paused | paused_billing
+    paused = Column(Boolean, default=True, nullable=False)  # True until explicitly started & approved
+    status = Column(String(32), default="draft", nullable=False)  # draft | pending_approval | active | paused | paused_billing | cancelled
+    approval_status = Column(String(32), default="DRAFT", nullable=False)  # DRAFT | PENDING_APPROVAL | APPROVED | PAUSED | CANCELLED
+    approved_by_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    config_version = Column(Integer, default=1, nullable=False)
+    approved_version = Column(Integer, nullable=True)
+    schedule_mode = Column(String(32), default="sender_timezone", nullable=False)  # sender_timezone | prospect_local_timezone
+    fallback_timezone = Column(String(64), default="UTC", nullable=True)
     priority = Column(Integer, default=0, nullable=False)  # Lower = higher priority in priority-based scheduling
     # sending_days: 0=Mon .. 6=Sun, stored as JSON array e.g. [0,1,2,3,4]
     sending_days = Column(JSON, default=[0, 1, 2, 3, 4])  # Mon-Fri default
@@ -619,6 +634,10 @@ class LeadReply(Base):
     lead_id = Column(Integer, ForeignKey("lead.id"), nullable=False)
     campaign_id = Column(Integer, ForeignKey("campaign.id"), nullable=False)
     replied_at = Column(DateTime, default=_utcnow)
+    classification = Column(String(32), default="HUMAN_REPLY", nullable=False)  # HUMAN_REPLY | OUT_OF_OFFICE | AUTOMATED_REPLY | DELIVERY_FAILURE | BOUNCE | MAIL_BLOCKED | UNSUBSCRIBE | UNKNOWN
+    classification_source = Column(String(32), default="rule", nullable=False)
+    classification_reason = Column(String(255), nullable=True)
+    headers_json = Column(JSON, nullable=True)
     lead = relationship("Lead", back_populates="replies")
     campaign = relationship("Campaign", back_populates="replies")
 
@@ -637,6 +656,10 @@ class EmailOpen(Base):
     )
     ip_address = Column(String(45), nullable=True)  # IPv4/IPv6
     opened_at = Column(DateTime, default=_utcnow)
+    classification = Column(String(32), default="UNKNOWN", nullable=False)  # HUMAN_LIKELY | AUTOMATED_OR_PROXY | UNKNOWN
+    user_agent = Column(String(512), nullable=True)
+    detection_reason = Column(String(255), nullable=True)
+    is_unique = Column(Boolean, default=True, nullable=False)
     email_log = relationship("EmailLog", back_populates="opens")
 
 
@@ -783,6 +806,7 @@ class GmailMessage(Base):
     body_html = Column(Text, default="")
     source = Column(String(32), default="gmail_sync", nullable=False)
     inbound_event_id = Column(Integer, nullable=True)
+    reply_classification = Column(String(32), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
@@ -907,6 +931,7 @@ class Office365Message(Base):
     body_html = Column(Text, default="")
     is_read = Column(Boolean, default=False, nullable=False)
     has_attachments = Column(Boolean, default=False, nullable=False)
+    reply_classification = Column(String(32), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     inbox = relationship("Inbox")
@@ -1035,6 +1060,7 @@ class SmtpMessage(Base):
     body_html = Column(Text, default="")
     is_read = Column(Boolean, default=False, nullable=False)
     direction = Column(String(16), default="received", nullable=False)  # received | sent
+    reply_classification = Column(String(32), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     inbox = relationship("Inbox")
@@ -1725,9 +1751,13 @@ class DiscoveredCompany(Base):
     sub_industry = Column(String(160), nullable=True)
     company_type = Column(String(80), nullable=True)
     country = Column(String(120), nullable=True)
+    country_code = Column(String(8), nullable=True)
     state = Column(String(120), nullable=True)
     city = Column(String(120), nullable=True)
     address = Column(String(500), nullable=True)
+    iana_timezone = Column(String(64), nullable=True)
+    timezone_confidence = Column(String(24), nullable=True)
+    location_evidence_url = Column(String(1000), nullable=True)
     employee_estimate = Column(Integer, nullable=True)
     employee_range = Column(String(64), nullable=True)
     description = Column(Text, nullable=True)
@@ -1770,6 +1800,13 @@ class DiscoveredPerson(Base):
     source_type = Column(String(48), nullable=False, default="deterministic_html")
     confidence = Column(String(24), nullable=False, default="medium")  # high | medium | low
     status = Column(String(32), nullable=False, default="new")  # new | saved | excluded | imported
+    country_code = Column(String(8), nullable=True)
+    country_name = Column(String(120), nullable=True)
+    city = Column(String(120), nullable=True)
+    region = Column(String(120), nullable=True)
+    iana_timezone = Column(String(64), nullable=True)
+    timezone_confidence = Column(String(24), nullable=True)
+    location_evidence_url = Column(String(1000), nullable=True)
     imported_lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True, index=True)
 
     created_at = Column(DateTime, default=_utcnow, nullable=False)

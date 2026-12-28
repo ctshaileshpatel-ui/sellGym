@@ -287,6 +287,10 @@ async def make_scale_fixture(
         sending_hours_end="23:59",
         wait_minutes_between=0,
         paused=False,
+        status="active",
+        approval_status="APPROVED",
+        config_version=1,
+        approved_version=1,
         match_lead_provider=False,
         custom_sequence_mode="wait_for_all",
     )

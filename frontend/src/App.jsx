@@ -109,7 +109,6 @@ function AppRoutes() {
                     <Route path="/studio/signatures" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
-                    <Route path="/lead-finder" element={ENABLE_LEAD_FINDER ? <LeadFinder /> : <Navigate to="/leads" replace />} />
                     <Route path="/inboxes" element={<Inboxes />} />
                     <Route path="/unibox" element={<Unibox />} />
                     <Route path="/schedule" element={<Schedule />} />
@@ -123,6 +122,7 @@ function AppRoutes() {
                     <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />
                     <Route path="/admin/email-marketing" element={<AdminRoute><AdminEmailMarketing /></AdminRoute>} />
                     <Route path="/admin/marketing-templates" element={<AdminRoute><AdminMarketingTemplates /></AdminRoute>} />
+                    <Route path="/admin/lead-finder" element={ENABLE_LEAD_FINDER ? <AdminRoute><LeadFinder /></AdminRoute> : <Navigate to="/analytics" replace />} />
                     <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
                     <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
                     <Route path="*" element={<Navigate to="/dashboard" replace />} />

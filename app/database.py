@@ -836,6 +836,44 @@ async def _run_migrations(conn) -> None:
         "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS template_snapshot_json JSONB NULL",
         "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS signature_snapshot_json JSONB NULL",
         "ALTER TABLE sequence ADD COLUMN IF NOT EXISTS studio_settings_json JSONB NULL",
+        # 2026-12-28: Campaign Approval Gate, Prospect Local Timezone, Reply Classification, Open Tracking Accuracy, Lead Finder Geo
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS approval_status VARCHAR(32) NOT NULL DEFAULT 'DRAFT'",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS approved_by_user_id INTEGER NULL REFERENCES app_user(id) ON DELETE SET NULL",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP WITHOUT TIME ZONE NULL",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS config_version INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS approved_version INTEGER NULL",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS schedule_mode VARCHAR(32) NOT NULL DEFAULT 'sender_timezone'",
+        "ALTER TABLE campaign ADD COLUMN IF NOT EXISTS fallback_timezone VARCHAR(64) NULL DEFAULT 'UTC'",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS country_code VARCHAR(8) NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS country_name VARCHAR(120) NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS city VARCHAR(120) NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS region VARCHAR(120) NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS timezone VARCHAR(64) NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS timezone_confidence VARCHAR(24) NULL",
+        "ALTER TABLE lead ADD COLUMN IF NOT EXISTS location_evidence_url VARCHAR(1000) NULL",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_lead_timezone ON lead (timezone)",
+        "ALTER TABLE lead_reply ADD COLUMN IF NOT EXISTS classification VARCHAR(32) NOT NULL DEFAULT 'HUMAN_REPLY'",
+        "ALTER TABLE lead_reply ADD COLUMN IF NOT EXISTS classification_source VARCHAR(32) NOT NULL DEFAULT 'rule'",
+        "ALTER TABLE lead_reply ADD COLUMN IF NOT EXISTS classification_reason VARCHAR(255) NULL",
+        "ALTER TABLE lead_reply ADD COLUMN IF NOT EXISTS headers_json JSONB NULL",
+        "ALTER TABLE gmail_message ADD COLUMN IF NOT EXISTS reply_classification VARCHAR(32) NULL",
+        "ALTER TABLE office365_message ADD COLUMN IF NOT EXISTS reply_classification VARCHAR(32) NULL",
+        "ALTER TABLE smtp_message ADD COLUMN IF NOT EXISTS reply_classification VARCHAR(32) NULL",
+        "ALTER TABLE email_open ADD COLUMN IF NOT EXISTS classification VARCHAR(32) NOT NULL DEFAULT 'UNKNOWN'",
+        "ALTER TABLE email_open ADD COLUMN IF NOT EXISTS user_agent VARCHAR(512) NULL",
+        "ALTER TABLE email_open ADD COLUMN IF NOT EXISTS detection_reason VARCHAR(255) NULL",
+        "ALTER TABLE email_open ADD COLUMN IF NOT EXISTS is_unique BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE lf_discovered_company ADD COLUMN IF NOT EXISTS country_code VARCHAR(8) NULL",
+        "ALTER TABLE lf_discovered_company ADD COLUMN IF NOT EXISTS iana_timezone VARCHAR(64) NULL",
+        "ALTER TABLE lf_discovered_company ADD COLUMN IF NOT EXISTS timezone_confidence VARCHAR(24) NULL",
+        "ALTER TABLE lf_discovered_company ADD COLUMN IF NOT EXISTS location_evidence_url VARCHAR(1000) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS country_code VARCHAR(8) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS country_name VARCHAR(120) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS city VARCHAR(120) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS region VARCHAR(120) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS iana_timezone VARCHAR(64) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS timezone_confidence VARCHAR(24) NULL",
+        "ALTER TABLE lf_discovered_person ADD COLUMN IF NOT EXISTS location_evidence_url VARCHAR(1000) NULL",
     ]
     # custom_email_override table (IF NOT EXISTS — must be a separate stmt
     # because it uses raw SQL, not ALTER TABLE)
@@ -1118,6 +1156,45 @@ async def _run_migrations(conn) -> None:
             )
         )
         log.info("[DB-MIGRATION] Applied: 20261227_pricing_v2_trial_compat")
+
+    # 2026-12-28: Backward-compatible Campaign Approval Gate backfill.
+    # Preserves existing active/paused campaigns cleanly without auto-starting paused campaigns.
+    approval_once = await conn.execute(
+        text(
+            """
+            INSERT INTO _app_schema_migrations (id)
+            VALUES ('20261228_campaign_approval_and_tz')
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+            """
+        )
+    )
+    if approval_once.fetchone() is not None:
+        log.info("[DB-MIGRATION] Applying 20261228_campaign_approval_and_tz...")
+        await conn.execute(
+            text(
+                """
+                UPDATE campaign
+                SET approval_status = 'APPROVED',
+                    approved_version = COALESCE(config_version, 1),
+                    approved_at = COALESCE(approved_at, created_at)
+                WHERE paused IS NOT TRUE
+                  AND status = 'active'
+                  AND approval_status = 'DRAFT'
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE campaign
+                SET approval_status = 'PAUSED'
+                WHERE (paused IS TRUE OR status IN ('paused', 'paused_billing'))
+                  AND approval_status = 'DRAFT'
+                """
+            )
+        )
+        log.info("[DB-MIGRATION] Applied: 20261228_campaign_approval_and_tz")
 
 
 async def init_db():

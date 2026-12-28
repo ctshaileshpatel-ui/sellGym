@@ -190,24 +190,23 @@ def _get_tz(tz_name: Optional[str]):
         return None
 
 
-def _campaign_now(campaign) -> datetime:
-    """Return naive 'now' in the campaign's configured timezone.
+def _campaign_now(campaign, tz_override: Optional[str] = None) -> datetime:
+    """Return naive 'now' in the resolved timezone (lead-local or campaign).
 
-    Falls back to server-local time when no timezone is set on the campaign.
+    Falls back to server-local time when no timezone is set.
     """
-    tz = _get_tz(getattr(campaign, "timezone", None))
+    tz = _get_tz(tz_override or getattr(campaign, "timezone", None))
     if tz:
         return datetime.now(tz=tz).replace(tzinfo=None)
     return time_provider.now()
 
 
-def _to_utc_naive(naive_dt: datetime, campaign) -> datetime:
-    """Convert a naive campaign-tz datetime to naive UTC.
+def _to_utc_naive(naive_dt: datetime, campaign, tz_override: Optional[str] = None) -> datetime:
+    """Convert a naive local datetime to naive UTC using *tz_override* or campaign tz.
 
-    Returns *dt* unchanged when the campaign has no timezone configured
-    (server-local time is assumed to be UTC in that case).
+    Returns *naive_dt* unchanged when no timezone is configured.
     """
-    tz = _get_tz(getattr(campaign, "timezone", None))
+    tz = _get_tz(tz_override or getattr(campaign, "timezone", None))
     if tz and ZoneInfo:
         try:
             return naive_dt.replace(tzinfo=tz).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
@@ -216,17 +215,9 @@ def _to_utc_naive(naive_dt: datetime, campaign) -> datetime:
     return naive_dt
 
 
-def _utc_bounds_for_campaign_day(day: date, campaign) -> tuple:
-    """Return naive-UTC (day_start, day_end) that bracket the given campaign-tz date.
-
-    For example, Africa/Cairo (UTC+2) March 4 → UTC 2026-03-03 22:00 … 2026-03-04 22:00.
-    Falls back to midnight-to-midnight naive when no timezone is set.
-
-    NOTE: timezones ahead of UTC by more than 12 h (Pacific/Kiritimati, etc.) can
-    cause the start bound to land on the *previous* UTC day; that edge-case is
-    accepted here since it only affects slot-counting accuracy, not correctness.
-    """
-    tz = _get_tz(getattr(campaign, "timezone", None))
+def _utc_bounds_for_campaign_day(day: date, campaign, tz_override: Optional[str] = None) -> tuple:
+    """Return naive-UTC (day_start, day_end) that bracket the given local date."""
+    tz = _get_tz(tz_override or getattr(campaign, "timezone", None))
     if tz and ZoneInfo:
         try:
             utc = ZoneInfo("UTC")
@@ -252,6 +243,7 @@ async def _next_available_send_time_today(
     now: datetime,
     cache: Optional[dict] = None,
     campaign=None,
+    tz_override: Optional[str] = None,
 ) -> Optional[datetime]:
     """
     Next available send time today that is >= now and within the sending window.
@@ -280,8 +272,8 @@ async def _next_available_send_time_today(
         else 0
     )
 
-    # Determine whether the campaign uses a non-UTC timezone.
-    tz = _get_tz(getattr(campaign, "timezone", None)) if campaign else None
+    # Determine whether the campaign/lead uses a non-UTC timezone.
+    tz = _get_tz(tz_override or (getattr(campaign, "timezone", None) if campaign else None))
 
     # Always use the in-memory time cache when it is available.  The cache is
     # pre-seeded with campaign-local minutes (fixed alongside this change), so
@@ -289,17 +281,16 @@ async def _next_available_send_time_today(
     # unflushed QueueSlot objects added during the same bulk operation are
     # invisible to the DB query — causing every lead to receive the same
     # "first available" time-slot and violating inbox rate-limits.
-    use_time_cache = (cache is not None)
+    use_time_cache = (cache is not None and not (tz_override and campaign and tz_override != getattr(campaign, "timezone", None)))
     time_key = ("times", inbox_id, day)
     if use_time_cache and time_key in cache:
         existing_minutes = cache[time_key].copy()
     elif use_time_cache and ("_preseeded",) in cache:
         existing_minutes = set()
     else:
-        # No cache available: fall back to a DB query (used by the send job
-        # which does not carry a slot cache).
+        # No cache available (or distinct prospect-local TZ): query DB UTC bounds and convert to tz
         if campaign:
-            day_start, day_end = _utc_bounds_for_campaign_day(day, campaign)
+            day_start, day_end = _utc_bounds_for_campaign_day(day, campaign, tz_override=tz_override)
         else:
             day_start = datetime.combine(day, time(0, 0))
             day_end = datetime.combine(day + timedelta(days=1), time(0, 0))
@@ -313,12 +304,16 @@ async def _next_available_send_time_today(
         existing_minutes = set()
         for (dt,) in result.all():
             if tz and ZoneInfo:
-                # Stored times are UTC; convert to campaign-local for grid comparison
                 dt_local = dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz).replace(tzinfo=None)
             else:
                 dt_local = dt
             existing_minutes.add(dt_local.hour * 60 + dt_local.minute)
-        # Do not write back to cache here — there is no cache to write to.
+        if cache is not None and ("utc_times", inbox_id) in cache and tz and ZoneInfo:
+            utc_tz = ZoneInfo("UTC")
+            for utc_dt in cache[("utc_times", inbox_id)]:
+                if day_start <= utc_dt < day_end:
+                    dt_local = utc_dt.replace(tzinfo=utc_tz).astimezone(tz).replace(tzinfo=None)
+                    existing_minutes.add(dt_local.hour * 60 + dt_local.minute)
 
     # First candidate: next slot on the grid that is >= max(now, start)
     base = max(now_min, start_min)
@@ -508,6 +503,7 @@ async def reserve_slots_for_lead(
     cache: Optional[dict] = None,  # Slot count cache for performance
     horizon_end: Optional[date] = None,  # v2 bounded horizon: persist slots with date <= horizon_end only
     skip_inbox_persistence_lookup: bool = False,  # caller already batch-loaded inbox persistence
+    lead: Optional[Lead] = None,
 ) -> None:
     """
     Reserve queue slots for one campaign_lead.
@@ -555,7 +551,14 @@ async def reserve_slots_for_lead(
     # a non-UTC timezone (e.g. Africa/Cairo) schedule their first email at the
     # correct local time.  The final scheduled_dt is converted to UTC before
     # being stored so the send job (which runs in UTC) can compare correctly.
-    now = _campaign_now(campaign)
+    from app.lead_finder.location import resolve_effective_lead_timezone
+
+    is_prospect_tz = (getattr(campaign, "schedule_mode", None) or "sender_timezone") == "prospect_local_timezone"
+    if is_prospect_tz and lead is None and lead_id is not None:
+        lead = await session.get(Lead, lead_id)
+    effective_tz = resolve_effective_lead_timezone(campaign, lead) if is_prospect_tz else getattr(campaign, "timezone", None)
+
+    now = _campaign_now(campaign, tz_override=effective_tz)
     today = now.date()
     if start_date is None:
         start_date = today
@@ -566,8 +569,9 @@ async def reserve_slots_for_lead(
     round_robin = campaign_lead_id % len(inboxes) if inboxes else 0
 
     log.info(
-        "reserve_slots_for_lead: cl=%s campaign=%s tz=%s inboxes=%s sequences=%d start=%s last_sent=%d",
-        campaign_lead_id, campaign.id, getattr(campaign, 'timezone', None) or 'server-local',
+        "reserve_slots_for_lead: cl=%s campaign=%s mode=%s tz=%s inboxes=%s sequences=%d start=%s last_sent=%d",
+        campaign_lead_id, campaign.id, getattr(campaign, "schedule_mode", "sender_timezone"),
+        effective_tz or 'server-local',
         [i[0] for i in inboxes], len(to_schedule), start_date, last_sent_sequence_index,
     )
 
@@ -705,17 +709,36 @@ async def reserve_slots_for_lead(
 
                 inbox_obj = next(i[1] for i in inboxes if i[0] == inbox_id)
                 last_dt_key = ("last_dt", inbox_id, current_date)
-                last_actual_dt = cache.get(last_dt_key) if cache is not None else None
+                last_actual_dt = None if is_prospect_tz else (cache.get(last_dt_key) if cache is not None else None)
                 end_boundary = datetime.combine(current_date, end_time)
+
+                def _resolve_prospect_utc_spacing(cand_local: datetime) -> Optional[datetime]:
+                    """Ensure prospect-local send time respects UTC wait_min against existing inbox slots."""
+                    nonlocal end_boundary
+                    if not is_prospect_tz or cache is None:
+                        return cand_local
+                    existing_utc = cache.get(("utc_times", inbox_id), ())
+                    step_min = max(1, int(wait_min or 0))
+                    attempt_local = cand_local
+                    while attempt_local <= end_boundary:
+                        attempt_utc = _to_utc_naive(attempt_local, campaign, tz_override=effective_tz)
+                        conflict = any(
+                            abs((attempt_utc - ex_utc).total_seconds()) < (step_min * 60)
+                            for ex_utc in existing_utc
+                        )
+                        if not conflict:
+                            return attempt_local
+                        attempt_local += timedelta(minutes=step_min)
+                    return None
 
                 if current_date == today:
                     # Today: check if estimated grid time is in the past (campaign-local)
                     est_time = _estimated_send_time(sending_start, wait_min, pos)
-                    if est_time <= now.time():
+                    if est_time <= now.time() or is_prospect_tz:
                         next_dt = await _next_available_send_time_today(
                             session, inbox_id, today,
                             sending_start, sending_end, wait_min, now,
-                            cache, campaign=campaign,
+                            cache, campaign=campaign, tz_override=effective_tz,
                         )
                         if next_dt is not None:
                             # Chain from the last jittered send time to guarantee
@@ -728,7 +751,9 @@ async def reserve_slots_for_lead(
                                 chained_dt = last_actual_dt + timedelta(minutes=wait_min)
                                 base_local_dt = max(next_dt, chained_dt)
                             else:
-                                base_local_dt = next_dt
+                                base_local_dt = _resolve_prospect_utc_spacing(next_dt)
+                                if base_local_dt is None:
+                                    base_local_dt = end_boundary + timedelta(seconds=1)
                             # If chaining pushed us past the sending window, move to
                             # the next business day just like the overflow cases below.
                             if base_local_dt > end_boundary:
@@ -744,11 +769,11 @@ async def reserve_slots_for_lead(
                             jittered_local_dt = _apply_jitter(base_local_dt, inbox_obj)
                             if jittered_local_dt > end_boundary:
                                 jittered_local_dt = base_local_dt
-                            scheduled_dt = _to_utc_naive(jittered_local_dt, campaign)
+                            scheduled_dt = _to_utc_naive(jittered_local_dt, campaign, tz_override=effective_tz)
                             # Conflict detection uses the grid minute, not the chained/jittered minute.
                             local_send_minutes = next_dt.hour * 60 + next_dt.minute
                             log.info(
-                                "  -> using next slot today for seq=%d: grid=%s base=%s campaign-local (now %s)",
+                                "  -> using next slot today for seq=%d: grid=%s base=%s local (now %s)",
                                 idx, next_dt.strftime("%H:%M"), base_local_dt.strftime("%H:%M:%S"), now.strftime("%H:%M"),
                             )
                         else:
@@ -779,16 +804,22 @@ async def reserve_slots_for_lead(
                         jittered_local_dt = _apply_jitter(base_local_dt, inbox_obj)
                         if jittered_local_dt > end_boundary:
                             jittered_local_dt = base_local_dt
-                        scheduled_dt = _to_utc_naive(jittered_local_dt, campaign)
+                        scheduled_dt = _to_utc_naive(jittered_local_dt, campaign, tz_override=effective_tz)
                         local_send_minutes = est_time.hour * 60 + est_time.minute
                 else:
                     # Future day — chain from last jittered slot or fall back to grid.
-                    est_t = _estimated_send_time(sending_start, wait_min, pos)
+                    est_t = _estimated_send_time(sending_start, wait_min, 1 if is_prospect_tz else pos)
                     base_local_dt = (
                         last_actual_dt + timedelta(minutes=wait_min)
                         if last_actual_dt is not None
                         else datetime.combine(current_date, est_t)
                     )
+                    if is_prospect_tz:
+                        resolved_local = _resolve_prospect_utc_spacing(base_local_dt)
+                        if resolved_local is None:
+                            base_local_dt = end_boundary + timedelta(seconds=1)
+                        else:
+                            base_local_dt = resolved_local
                     if base_local_dt.time() > end_time:
                         log.info(
                             "  -> seq=%d pos=%d base would send at %s (past %s); moving to next day",
@@ -801,7 +832,7 @@ async def reserve_slots_for_lead(
                     jittered_local_dt = _apply_jitter(base_local_dt, inbox_obj)
                     if jittered_local_dt > end_boundary:
                         jittered_local_dt = base_local_dt
-                    scheduled_dt = _to_utc_naive(jittered_local_dt, campaign)
+                    scheduled_dt = _to_utc_naive(jittered_local_dt, campaign, tz_override=effective_tz)
                     local_send_minutes = est_t.hour * 60 + est_t.minute
 
                 # Bounded horizon (v2): placement is still evaluated in full,
@@ -830,6 +861,11 @@ async def reserve_slots_for_lead(
                         # Store jittered local datetime so subsequent slots in this
                         # bulk run chain off the real previous send time, not the grid.
                         cache[("last_dt", inbox_id, current_date)] = jittered_local_dt
+                        utc_set = cache.get(("utc_times", inbox_id))
+                        if utc_set is None:
+                            utc_set = set()
+                            cache[("utc_times", inbox_id)] = utc_set
+                        utc_set.add(scheduled_dt)
                     else:
                         # Without cache, must flush for subsequent queries to see this slot
                         await session.flush()
@@ -1086,10 +1122,13 @@ async def reserve_slots_for_new_leads_bulk(
         return
     campaign, inboxes, sequences = data
 
-    if getattr(campaign, "paused", False):
+    from app.campaign_approval import is_campaign_authorized_to_send
+
+    auth_ok, auth_reason = is_campaign_authorized_to_send(campaign)
+    if not auth_ok:
         log.info(
-            "reserve_slots_for_new_leads_bulk: campaign %s is paused — skipping slot creation",
-            campaign_id,
+            "reserve_slots_for_new_leads_bulk: campaign %s not authorized (%s) — skipping slot creation",
+            campaign_id, auth_reason,
         )
         return
 
@@ -1135,18 +1174,21 @@ async def reserve_slots_for_new_leads_bulk(
     )
 
     # ── Step 4: schedule each lead sharing the same cache ────────────────────
-    # Fetch lead providers if provider matching is enabled
+    # Fetch leads for provider matching & prospect-local timezone resolution
     match_provider = getattr(campaign, "match_lead_provider", False)
+    is_prospect_tz = (getattr(campaign, "schedule_mode", None) or "sender_timezone") == "prospect_local_timezone"
     lead_providers: dict[int, Optional[str]] = {}
-    if match_provider:
+    lead_by_id: dict[int, Lead] = {}
+    if match_provider or is_prospect_tz:
         lead_ids_list = [cl.lead_id for cl in campaign_leads]
         if lead_ids_list:
             for _chunk in _chunked(lead_ids_list, IN_CLAUSE_CHUNK_SIZE):
                 prov_result = await session.execute(
-                    select(Lead.id, Lead.provider).where(Lead.id.in_(_chunk))
+                    select(Lead).where(Lead.id.in_(_chunk))
                 )
-                for row in prov_result.all():
-                    lead_providers[row.id] = row.provider
+                for lrow in prov_result.scalars().all():
+                    lead_by_id[lrow.id] = lrow
+                    lead_providers[lrow.id] = lrow.provider
 
     base_start = start_date or time_provider.today()
     is_asap = getattr(campaign, 'custom_sequence_mode', 'wait_for_all') == "asap"
@@ -1176,6 +1218,7 @@ async def reserve_slots_for_new_leads_bulk(
             forced_inbox_id=preferred,
             cache=slot_cache,
             skip_inbox_persistence_lookup=True,
+            lead=lead_by_id.get(cl.lead_id),
         )
 
     # ── Step 5: single flush ──────────────────────────────────────────────────
@@ -1347,7 +1390,10 @@ async def _recalculate_queue_for_campaign_leads(
     # campaigns, but holding onto slots would block capacity when the campaign is
     # resumed later.  Whoever toggles the pause state is responsible for
     # invoking a recalculation (routes now do this).
-    if getattr(campaign, "paused", False):
+    from app.campaign_approval import is_campaign_authorized_to_send
+
+    auth_ok, auth_reason = is_campaign_authorized_to_send(campaign)
+    if not auth_ok:
         cl_ids = [cl.id for cl in campaign_leads]
         if cl_ids:
             for _chunk in _chunked(cl_ids, IN_CLAUSE_CHUNK_SIZE):
@@ -1355,10 +1401,10 @@ async def _recalculate_queue_for_campaign_leads(
                     delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(_chunk))
                 )
             await session.flush()
-            log.info("%s: campaign %s paused; cleared slots for %d leads",
-                     log_prefix, campaign_id, len(cl_ids))
+            log.info("%s: campaign %s not authorized (%s); cleared slots for %d leads",
+                     log_prefix, campaign_id, auth_reason, len(cl_ids))
         else:
-            log.info("%s: campaign %s paused; no leads to clear", log_prefix, campaign_id)
+            log.info("%s: campaign %s not authorized (%s); no leads to clear", log_prefix, campaign_id, auth_reason)
         return
 
     if not inboxes:
@@ -1425,16 +1471,19 @@ async def _recalculate_queue_for_campaign_leads(
         for row in preferred_inbox_from_slot_query.all():
             preferred_inbox_from_slot[row.campaign_lead_id] = row.inbox_id
 
-    # Query 4: Lead providers (for provider-matched sending)
+    # Query 4: Lead metadata (provider matching + prospect-local timezones)
     match_provider = getattr(campaign, "match_lead_provider", False)
+    is_prospect_tz = (getattr(campaign, "schedule_mode", None) or "sender_timezone") == "prospect_local_timezone"
     lead_providers: dict[int, Optional[str]] = {}
-    if match_provider and lead_ids:
+    lead_by_id: dict[int, Lead] = {}
+    if (match_provider or is_prospect_tz) and lead_ids:
         for _chunk in _chunked(lead_ids, IN_CLAUSE_CHUNK_SIZE):
             prov_result = await session.execute(
-                select(Lead.id, Lead.provider).where(Lead.id.in_(_chunk))
+                select(Lead).where(Lead.id.in_(_chunk))
             )
-            for row in prov_result.all():
-                lead_providers[row.id] = row.provider
+            for lrow in prov_result.scalars().all():
+                lead_by_id[lrow.id] = lrow
+                lead_providers[lrow.id] = lrow.provider
 
     # ============================================================================
     # END BULK QUERIES
@@ -1557,6 +1606,7 @@ async def _recalculate_queue_for_campaign_leads(
             cache=slot_cache,
             horizon_end=horizon_end,
             skip_inbox_persistence_lookup=True,  # preferred inbox batch-loaded above
+            lead=lead_by_id.get(cl.lead_id),
         )
 
     await session.flush()  # Single flush for all new slots
@@ -1941,6 +1991,20 @@ async def recalculate_queue_round_robin(
                 session, cid, leads_by_campaign[cid], sequences_c
             )
 
+    # Query 4b: Batch load leads when provider matching or prospect-local TZ is used
+    lead_by_id_rr: dict[int, Lead] = {}
+    if all_lead_ids:
+        needs_lead_rows = any(
+            getattr(campaign_data[cid][0], "match_lead_provider", False)
+            or (getattr(campaign_data[cid][0], "schedule_mode", None) or "sender_timezone") == "prospect_local_timezone"
+            for cid in active_campaign_ids
+        )
+        if needs_lead_rows:
+            for _chunk in _chunked(all_lead_ids, IN_CLAUSE_CHUNK_SIZE):
+                res_l = await session.execute(select(Lead).where(Lead.id.in_(_chunk)))
+                for lrow in res_l.scalars().all():
+                    lead_by_id_rr[lrow.id] = lrow
+
     total_reserved = 0
     any_remaining = True
     while any_remaining:
@@ -1986,6 +2050,7 @@ async def recalculate_queue_round_robin(
                     cache=shared_cache,  # shared — survives campaign rotation
                     horizon_end=horizon_end_rr,
                     skip_inbox_persistence_lookup=True,  # preferred inbox batch-loaded in phase 1
+                    lead=lead_by_id_rr.get(cl.lead_id),
                 )
                 total_reserved += 1
 
@@ -2034,8 +2099,10 @@ async def _extend_queue_horizon_inner(
     today: date,
     window_end: date,
 ) -> dict:
+    from app.campaign_approval import is_campaign_authorized_to_send
+
     camp_result = await db.execute(select(Campaign).order_by(Campaign.priority, Campaign.id))
-    campaigns = [c for c in camp_result.scalars().all() if not getattr(c, "paused", False)]
+    campaigns = [c for c in camp_result.scalars().all() if is_campaign_authorized_to_send(c)[0]]
 
     total_added = 0
     scanned = 0
@@ -2452,13 +2519,16 @@ async def _recalculate_campaign_inner(
     campaign, inboxes, sequences = data
     inbox_ids = [i[0] for i in inboxes]
 
-    if getattr(campaign, "paused", False) or not inboxes or not sequences:
+    from app.campaign_approval import is_campaign_authorized_to_send
+
+    auth_ok, auth_reason = is_campaign_authorized_to_send(campaign)
+    if not auth_ok or not inboxes or not sequences:
         deleted = await _delete_campaign_queue_slots(session, campaign_id, batch_size)
         await session.flush()
         await session.commit()
         log.info(
-            "recalculate_campaign: campaign=%s paused/empty; cleared %d slots",
-            campaign_id, deleted,
+            "recalculate_campaign: campaign=%s paused/unapproved/empty (%s); cleared %d slots",
+            campaign_id, auth_reason, deleted,
         )
         return {"ok": True, "campaign_id": campaign_id, "slots": 0, "deleted": deleted}
 

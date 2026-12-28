@@ -540,7 +540,7 @@ export default function LeadFinder() {
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold mb-2">
-              <RiSearchEyeLine size={14} /> ICP-TO-LEAD DISCOVERY ENGINE
+              <RiSearchEyeLine size={14} /> ADMIN-ONLY · ICP-TO-LEAD DISCOVERY ENGINE
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Lead Finder</h1>
             <p className="text-slate-300 text-sm mt-1 max-w-2xl">
@@ -691,6 +691,43 @@ export default function LeadFinder() {
 
           {/* ICP Form */}
           <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <span className="text-xs font-semibold text-slate-600">Priority ICP Presets:</span>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...EMPTY_FORM,
+                      name: 'India SaaS & Digital Agency Founders',
+                      industriesText: 'B2B SaaS, Software, Digital Agency',
+                      countriesText: 'India',
+                      keywordsText: 'SaaS, cloud, marketing agency, automation',
+                      target_designations: ['founder', 'co_founder', 'executive', 'manager'],
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                >
+                  India: SaaS &amp; Agencies
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...EMPTY_FORM,
+                      name: 'US Manufacturing & Pharma Decision-Makers',
+                      industriesText: 'Manufacturing, Pharmaceutical, Industrial',
+                      countriesText: 'United States',
+                      keywordsText: 'plant, operations, pharma, manufacturing',
+                      target_designations: ['founder', 'ceo', 'director', 'manager'],
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                >
+                  USA: Manufacturing &amp; Pharma
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">ICP Profile Name *</label>
@@ -715,6 +752,43 @@ export default function LeadFinder() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <span className="text-xs font-semibold text-slate-600">Priority ICP Presets:</span>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...EMPTY_FORM,
+                      name: 'India SaaS & Digital Agency Founders',
+                      industriesText: 'B2B SaaS, Software, Digital Agency',
+                      countriesText: 'India',
+                      keywordsText: 'SaaS, cloud, marketing agency, automation',
+                      target_designations: ['founder', 'co_founder', 'executive', 'manager'],
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                >
+                  India: SaaS &amp; Agencies
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...EMPTY_FORM,
+                      name: 'US Manufacturing & Pharma Decision-Makers',
+                      industriesText: 'Manufacturing, Pharmaceutical, Industrial',
+                      countriesText: 'United States',
+                      keywordsText: 'plant, operations, pharma, manufacturing',
+                      target_designations: ['founder', 'ceo', 'director', 'manager'],
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700"
+                >
+                  USA: Manufacturing &amp; Pharma
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1188,6 +1262,32 @@ export default function LeadFinder() {
             </div>
           </div>
 
+          {/* Country & Verification Breakdown */}
+          {leadsData.summary && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+                <div className="text-xs font-semibold text-slate-700 mb-2">Country Distribution</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(leadsData.summary.country_distribution || {}).map(([k, v]) => (
+                    <span key={k} className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">
+                      {k}: <strong>{v}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+                <div className="text-xs font-semibold text-slate-700 mb-2">Email Verification Breakdown</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(leadsData.summary.verification_breakdown || {}).map(([k, v]) => (
+                    <span key={k} className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">
+                      {k}: <strong>{v}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Results Table */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
@@ -1212,6 +1312,7 @@ export default function LeadFinder() {
                     />
                   </th>
                   <th className="p-3">Company & Website</th>
+                  <th className="p-3">Country & Timezone</th>
                   <th className="p-3">Decision-Maker</th>
                   <th className="p-3">Email & Evidence Class</th>
                   <th className="p-3">Verification</th>
@@ -1222,7 +1323,7 @@ export default function LeadFinder() {
               <tbody className="divide-y divide-slate-100">
                 {leadsData.items.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-slate-500 text-sm">
+                    <td colSpan={8} className="p-8 text-center text-slate-500 text-sm">
                       No discovered leads match these filters yet. Start a discovery run from the ICP Builder tab.
                     </td>
                   </tr>
@@ -1256,6 +1357,14 @@ export default function LeadFinder() {
                             Imported
                           </span>
                         )}
+                      </td>
+                      <td className="p-3 text-xs">
+                        <div className="font-medium text-slate-800">
+                          {[row.city, row.country].filter(Boolean).join(', ') || 'Unknown'}
+                        </div>
+                        <div className="text-slate-500">
+                          {row.iana_timezone ? `${row.iana_timezone} (${row.timezone_confidence})` : 'Timezone unknown'}
+                        </div>
                       </td>
                       <td className="p-3">
                         {row.full_name ? (

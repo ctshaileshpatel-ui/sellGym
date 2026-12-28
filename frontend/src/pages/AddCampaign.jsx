@@ -13,6 +13,8 @@ export default function AddCampaign() {
     sending_hours_start: '09:00',
     sending_hours_end: '17:00',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    schedule_mode: 'sender_timezone',
+    fallback_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     stop_on_reply: true,
     // Tracking (off by default)
     track_opens: false,
@@ -177,6 +179,53 @@ export default function AddCampaign() {
             />
           </div>
         </div>
+        {/* Sending Schedule Mode */}
+        <div className="border-t pt-3 space-y-2">
+          <label className="block text-sm font-semibold text-gray-700">Sending Schedule Mode</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className={`flex items-start gap-2 p-3 rounded-lg border cursor-pointer text-sm ${form.schedule_mode === 'sender_timezone' ? 'border-emerald-500 bg-emerald-50/50' : 'border-gray-200'}`}>
+              <input
+                type="radio"
+                name="schedule_mode"
+                value="sender_timezone"
+                checked={form.schedule_mode === 'sender_timezone'}
+                onChange={handleChange}
+                className="mt-1"
+              />
+              <div>
+                <div className="font-medium text-gray-900">Sender&apos;s Timezone</div>
+                <div className="text-xs text-gray-500">Uses your campaign timezone above for all leads.</div>
+              </div>
+            </label>
+            <label className={`flex items-start gap-2 p-3 rounded-lg border cursor-pointer text-sm ${form.schedule_mode === 'prospect_local_timezone' ? 'border-emerald-500 bg-emerald-50/50' : 'border-gray-200'}`}>
+              <input
+                type="radio"
+                name="schedule_mode"
+                value="prospect_local_timezone"
+                checked={form.schedule_mode === 'prospect_local_timezone'}
+                onChange={handleChange}
+                className="mt-1"
+              />
+              <div>
+                <div className="font-medium text-gray-900">Prospect&apos;s Local Timezone</div>
+                <div className="text-xs text-gray-500">Delivers inside each prospect&apos;s local business hours.</div>
+              </div>
+            </label>
+          </div>
+          {form.schedule_mode === 'prospect_local_timezone' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Fallback IANA Timezone (for prospects with unknown location)</label>
+              <input
+                type="text"
+                name="fallback_timezone"
+                value={form.fallback_timezone}
+                onChange={handleChange}
+                placeholder="UTC or America/New_York"
+                className="w-full border rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+        </div>
         {/* Timezone */}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Timezone</label>
@@ -301,8 +350,11 @@ export default function AddCampaign() {
           </div>
         </div>
 
+        <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs text-slate-600">
+          New campaigns are saved safely as <strong>Draft</strong> and never send automatically until you review the summary and click <strong>Start Campaign</strong>.
+        </div>
         <div className="flex gap-2">
-          <Button type="submit" variant="default">Create campaign</Button>
+          <Button type="submit" variant="default">Create campaign (Save as Draft)</Button>
         </div>
       </form>
     </div>

@@ -852,7 +852,9 @@ async def _classify_and_notify_bg(
                 return  # classifier failed — normal webhook already sent
 
             from app.models import CampaignLead as _CL
+            from app.reply_classification import map_ai_label_to_canonical, should_stop_campaign_sequence
 
+            canon_cls, canon_reason = map_ai_label_to_canonical(classification)
             _cl_ids = []
             for camp_id in campaign_ids:
                 cl_res = await session.execute(
@@ -877,6 +879,19 @@ async def _classify_and_notify_bg(
                     cl.interest_status = "auto_reply"
                 elif classification == "interested":
                     cl.interest_status = "interested"
+
+                # Sync LeadReply canonical classification from AI result when applicable
+                rep_res = await session.execute(
+                    select(LeadReply).where(
+                        LeadReply.lead_id == lead_id,
+                        LeadReply.campaign_id == camp_id,
+                    )
+                )
+                rep_row = rep_res.scalar_one_or_none()
+                if rep_row is not None and (rep_row.classification_source != "rule" or rep_row.classification == "HUMAN_REPLY"):
+                    rep_row.classification = canon_cls
+                    rep_row.classification_source = "ai"
+                    rep_row.classification_reason = canon_reason[:255]
 
             await session.flush()
             # Lead-scoped repair, not an inline full rebuild: recalculate only
@@ -1100,41 +1115,74 @@ async def _upsert_message_from_gmail(
                     )
                     campaign_ids = [r[0] for r in cl_res.all()]
 
-            for camp_id in campaign_ids:
-                existing_reply = await db.execute(
-                    select(LeadReply).where(
-                        LeadReply.lead_id == lead.id,
-                        LeadReply.campaign_id == camp_id,
-                    )
-                )
-                if existing_reply.scalar_one_or_none() is None:
-                    db.add(LeadReply(lead_id=lead.id, campaign_id=camp_id))
-                cl_touch = await db.execute(
-                    select(CampaignLead).where(
-                        CampaignLead.lead_id == lead.id,
-                        CampaignLead.campaign_id == camp_id,
-                    )
-                )
-                _clt = cl_touch.scalar_one_or_none()
-                if _clt is not None and _clt.enrollment_status == "active":
-                    _clt.enrollment_status = "contacted"
+            from app.reply_classification import (
+                classify_reply_deterministic,
+                should_stop_campaign_sequence,
+            )
 
-            # Delete all remaining QueueSlots for this lead+campaign so
-            # the queue is clean and the send job doesn't re-skip them.
-            if campaign_ids:
-                cl_ids_res = await db.execute(
-                    select(CampaignLead.id).where(
-                        CampaignLead.lead_id == lead.id,
-                        CampaignLead.campaign_id.in_(campaign_ids),
-                    )
-                )
-                cl_ids = [r[0] for r in cl_ids_res.all()]
-                if cl_ids:
-                    await db.execute(
-                        delete(QueueSlot).where(
-                            QueueSlot.campaign_lead_id.in_(cl_ids)
+            _cls_gm = classify_reply_deterministic(
+                from_email=reply_from_addr,
+                subject=_header_value(headers_json, "Subject") or "",
+                text_body=body_plain or snippet or "",
+                html_body=body_html or "",
+                raw_headers=headers_json,
+            )
+            if not getattr(row, "reply_classification", None):
+                row.reply_classification = _cls_gm.classification
+
+            stop_seq = should_stop_campaign_sequence(_cls_gm.classification, True)
+            if _cls_gm.classification not in ("BOUNCE", "MAIL_BLOCKED"):
+                for camp_id in campaign_ids:
+                    existing_reply = await db.execute(
+                        select(LeadReply).where(
+                            LeadReply.lead_id == lead.id,
+                            LeadReply.campaign_id == camp_id,
                         )
                     )
+                    rep_gm = existing_reply.scalar_one_or_none()
+                    if rep_gm is None:
+                        db.add(
+                            LeadReply(
+                                lead_id=lead.id,
+                                campaign_id=camp_id,
+                                classification=_cls_gm.classification,
+                                classification_source=_cls_gm.source,
+                                classification_reason=_cls_gm.reason[:255],
+                            )
+                        )
+                    cl_touch = await db.execute(
+                        select(CampaignLead).where(
+                            CampaignLead.lead_id == lead.id,
+                            CampaignLead.campaign_id == camp_id,
+                        )
+                    )
+                    _clt = cl_touch.scalar_one_or_none()
+                    if _clt is not None:
+                        if _cls_gm.classification == "OUT_OF_OFFICE":
+                            _clt.interest_status = "out_of_office"
+                        elif _cls_gm.classification == "AUTOMATED_REPLY":
+                            _clt.interest_status = "auto_reply"
+                        elif _cls_gm.classification == "UNSUBSCRIBE":
+                            _clt.enrollment_status = "unsubscribed"
+                            _clt.interest_status = None
+                        elif _clt.enrollment_status == "active" and _cls_gm.classification == "HUMAN_REPLY":
+                            _clt.enrollment_status = "contacted"
+
+                # Delete remaining QueueSlots only for stops (HUMAN_REPLY / UNSUBSCRIBE)
+                if campaign_ids and stop_seq:
+                    cl_ids_res = await db.execute(
+                        select(CampaignLead.id).where(
+                            CampaignLead.lead_id == lead.id,
+                            CampaignLead.campaign_id.in_(campaign_ids),
+                        )
+                    )
+                    cl_ids = [r[0] for r in cl_ids_res.all()]
+                    if cl_ids:
+                        await db.execute(
+                            delete(QueueSlot).where(
+                                QueueSlot.campaign_lead_id.in_(cl_ids)
+                            )
+                        )
 
             await db.flush()
             # Resolve inbox email for the webhook payload.
@@ -1897,6 +1945,19 @@ async def _process_smtp_inbound_message(
                 )
                 campaign_ids = [r[0] for r in cl_res.all()]
 
+        from app.reply_classification import (
+            classify_reply_deterministic,
+            should_stop_campaign_sequence,
+        )
+
+        _cls_smtp = classify_reply_deterministic(
+            from_email=from_addr or "",
+            subject=subject_hdr,
+            text_body=parsed.get("body_plain", "") or parsed.get("snippet", ""),
+            html_body=parsed.get("body_html", ""),
+        )
+        row.reply_classification = _cls_smtp.classification
+
         for camp_id in campaign_ids:
             existing_reply = await db.execute(
                 select(LeadReply).where(
@@ -1905,7 +1966,15 @@ async def _process_smtp_inbound_message(
                 )
             )
             if existing_reply.scalar_one_or_none() is None:
-                db.add(LeadReply(lead_id=lead.id, campaign_id=camp_id))
+                db.add(
+                    LeadReply(
+                        lead_id=lead.id,
+                        campaign_id=camp_id,
+                        classification=_cls_smtp.classification,
+                        classification_source=_cls_smtp.source,
+                        classification_reason=_cls_smtp.reason[:255],
+                    )
+                )
             cl_touch = await db.execute(
                 select(CampaignLead).where(
                     CampaignLead.lead_id == lead.id,
@@ -1913,10 +1982,18 @@ async def _process_smtp_inbound_message(
                 )
             )
             _clt = cl_touch.scalar_one_or_none()
-            if _clt is not None and _clt.enrollment_status == "active":
-                _clt.enrollment_status = "contacted"
+            if _clt is not None:
+                if _cls_smtp.classification == "OUT_OF_OFFICE":
+                    _clt.interest_status = "out_of_office"
+                elif _cls_smtp.classification == "AUTOMATED_REPLY":
+                    _clt.interest_status = "auto_reply"
+                elif _cls_smtp.classification == "UNSUBSCRIBE":
+                    _clt.enrollment_status = "unsubscribed"
+                    _clt.interest_status = None
+                elif _clt.enrollment_status == "active" and _cls_smtp.classification == "HUMAN_REPLY":
+                    _clt.enrollment_status = "contacted"
 
-        if campaign_ids:
+        if campaign_ids and should_stop_campaign_sequence(_cls_smtp.classification, True):
             cl_ids_res = await db.execute(
                 select(CampaignLead.id).where(
                     CampaignLead.lead_id == lead.id,
@@ -2854,6 +2931,7 @@ async def get_thread_messages(
                 "direction": direction,
                 "label_ids": labels,
                 "source": getattr(msg, "source", "gmail_sync") or "gmail_sync",
+                "reply_classification": getattr(msg, "reply_classification", None),
             }
         )
 
@@ -4336,6 +4414,18 @@ async def _detect_o365_lead_replies(
                 )
                 campaign_ids = [r[0] for r in cl_res.all()]
 
+        from app.reply_classification import (
+            classify_reply_deterministic,
+            should_stop_campaign_sequence,
+        )
+
+        _body_o365 = str((msg.get("body") or {}).get("content", "") or msg.get("bodyPreview", "") or "")
+        _cls_o365 = classify_reply_deterministic(
+            from_email=from_addr,
+            subject=str(msg.get("subject") or ""),
+            text_body=_body_o365,
+        )
+
         for camp_id in campaign_ids:
             existing_reply = await db.execute(
                 select(LeadReply).where(
@@ -4346,7 +4436,15 @@ async def _detect_o365_lead_replies(
             if existing_reply.scalar_one_or_none():
                 continue
 
-            db.add(LeadReply(lead_id=lead.id, campaign_id=camp_id))
+            db.add(
+                LeadReply(
+                    lead_id=lead.id,
+                    campaign_id=camp_id,
+                    classification=_cls_o365.classification,
+                    classification_source=_cls_o365.source,
+                    classification_reason=_cls_o365.reason[:255],
+                )
+            )
 
             _clr = await db.execute(
                 select(CampaignLead).where(
@@ -4355,19 +4453,28 @@ async def _detect_o365_lead_replies(
                 )
             )
             _cl_o = _clr.scalar_one_or_none()
-            if _cl_o is not None and _cl_o.enrollment_status == "active":
-                _cl_o.enrollment_status = "contacted"
+            if _cl_o is not None:
+                if _cls_o365.classification == "OUT_OF_OFFICE":
+                    _cl_o.interest_status = "out_of_office"
+                elif _cls_o365.classification == "AUTOMATED_REPLY":
+                    _cl_o.interest_status = "auto_reply"
+                elif _cls_o365.classification == "UNSUBSCRIBE":
+                    _cl_o.enrollment_status = "unsubscribed"
+                    _cl_o.interest_status = None
+                elif _cl_o.enrollment_status == "active" and _cls_o365.classification == "HUMAN_REPLY":
+                    _cl_o.enrollment_status = "contacted"
 
-            # Delete remaining queue slots
-            cl_ids_res = await db.execute(
-                select(CampaignLead.id).where(
-                    CampaignLead.lead_id == lead.id,
-                    CampaignLead.campaign_id == camp_id,
+            # Delete remaining queue slots only when sequence should stop
+            if should_stop_campaign_sequence(_cls_o365.classification, True):
+                cl_ids_res = await db.execute(
+                    select(CampaignLead.id).where(
+                        CampaignLead.lead_id == lead.id,
+                        CampaignLead.campaign_id == camp_id,
+                    )
                 )
-            )
-            cl_ids = [r[0] for r in cl_ids_res.all()]
-            if cl_ids:
-                await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(cl_ids)))
+                cl_ids = [r[0] for r in cl_ids_res.all()]
+                if cl_ids:
+                    await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(cl_ids)))
 
             # Ensure thread marked as lead thread + unread
             if thread and not thread.unread_lead_reply:

@@ -102,6 +102,7 @@ export default function Analytics() {
   const [boardSort, setBoardSort] = useState('sent');
   const [boardSearch, setBoardSearch] = useState('');
   const [boardQuery, setBoardQuery] = useState('');
+  const [breakdown, setBreakdown] = useState(null);
 
   const [hideSeries, setHideSeries] = useState({
     sent: false,
@@ -162,6 +163,9 @@ export default function Analytics() {
     api.get(`/analytics/summary?${params}`, { signal: controller.signal })
       .then(rows => { if (!controller.signal.aborted) setSummary(rows); })
       .catch(e => { if (e.name !== 'AbortError') setSummary([]); });
+    api.get(`/analytics/breakdown?${params}`, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setBreakdown(data); })
+      .catch(e => { if (e.name !== 'AbortError') setBreakdown(null); });
     return () => controller.abort();
   }, [startDate, endDate, selectedKey]);
 
@@ -400,7 +404,9 @@ export default function Analytics() {
                 {openRateRange}%
               </div>
               <div className="mt-1.5 text-xs text-slate-500">
-                {rangeUniqueOpens > 0
+                {breakdown?.opens
+                  ? `${plural(breakdown.opens.human_likely || 0, 'human-likely')} · ${plural(breakdown.opens.automated_or_proxy || 0, 'proxy/scanner')}`
+                  : rangeUniqueOpens > 0
                   ? `${plural(rangeUniqueOpens, 'unique open')}`
                   : `${plural(rangeTotalOpens, 'total open')}`}
               </div>
@@ -469,6 +475,55 @@ export default function Analytics() {
           </div>
         </Card>
       </div>
+
+      {/* Classification & Tracking Accuracy Breakdown */}
+      {breakdown && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-fade-up stagger-2">
+          <Card variant="default" className="p-4 border border-slate-200">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#062056]">Reply Classification Breakdown</h2>
+              <span className="text-[11px] font-medium text-slate-500">Primary Replies count Human Replies only</span>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-semibold text-emerald-800">
+                Human Replies: {breakdown.replies?.HUMAN_REPLY ?? 0}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-2.5 py-1 font-semibold text-sky-800">
+                Out of Office: {breakdown.replies?.OUT_OF_OFFICE ?? 0}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 font-semibold text-slate-700">
+                Automated Replies: {breakdown.replies?.AUTOMATED_REPLY ?? 0}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 font-semibold text-rose-700">
+                Bounces &amp; Failures: {(breakdown.replies?.BOUNCE ?? 0) + (breakdown.replies?.MAIL_BLOCKED ?? 0) + (breakdown.replies?.DELIVERY_FAILURE ?? 0)}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 font-semibold text-amber-800">
+                Unsubscribes: {breakdown.replies?.UNSUBSCRIBE ?? 0}
+              </span>
+            </div>
+          </Card>
+          <Card variant="default" className="p-4 border border-slate-200">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#062056]">Open Tracking Accuracy</h2>
+              <span className="text-[11px] font-medium text-slate-500">Sender &amp; preview loads excluded</span>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs mb-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-lime-50 border border-lime-300 px-2.5 py-1 font-semibold text-[#062056]">
+                Human-Likely Opens: {breakdown.opens?.human_likely ?? 0}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 font-semibold text-amber-800">
+                Automated / Proxy Opens: {breakdown.opens?.automated_or_proxy ?? 0}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 font-semibold text-slate-700">
+                Unknown Client: {breakdown.opens?.unknown ?? 0}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              {breakdown.open_tracking_disclaimer}
+            </p>
+          </Card>
+        </div>
+      )}
 
       {activePreset === 'custom' && (
         <div className="glass-card inline-flex flex-wrap items-center gap-4 rounded-xl px-4 py-2.5 animate-fade-up">

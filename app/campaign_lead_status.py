@@ -50,9 +50,10 @@ def campaign_lead_schedule_eligibility_clause():
 
     Use with ``CampaignLead``, ``Lead``, and ``Campaign`` joined on their
     foreign keys (same shape as ``recalculate_all_campaigns``). Matches
-    ``campaign_lead_may_receive_sends`` plus the send job's ``stop_on_reply``
-    rule so the schedule mirrors what the sender will actually deliver.
+    ``campaign_lead_may_receive_sends``, campaign approval authorization, and
+    the send job's ``stop_on_reply`` rule.
     """
+    from app.campaign_approval import campaign_send_authorized_clause
     from app.models import Campaign, CampaignLead, Lead, LeadReply
 
     _ver = tuple(VERIFICATION_BLOCKS_SEND)
@@ -60,9 +61,14 @@ def campaign_lead_schedule_eligibility_clause():
         select(1).where(
             LeadReply.lead_id == CampaignLead.lead_id,
             LeadReply.campaign_id == CampaignLead.campaign_id,
+            or_(
+                LeadReply.classification.is_(None),
+                LeadReply.classification.in_(("HUMAN_REPLY", "UNSUBSCRIBE")),
+            ),
         )
     )
     return and_(
+        campaign_send_authorized_clause(),
         CampaignLead.sending_paused.is_(False),
         CampaignLead.enrollment_status.in_(("active", "contacted")),
         or_(

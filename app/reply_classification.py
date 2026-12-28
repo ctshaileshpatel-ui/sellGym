@@ -1,0 +1,276 @@
+"""Deterministic-first reply classification + analytics aggregation helpers.
+
+Canonical classifications:
+- HUMAN_REPLY
+- OUT_OF_OFFICE
+- AUTOMATED_REPLY
+- DELIVERY_FAILURE
+- BOUNCE
+- MAIL_BLOCKED
+- UNSUBSCRIBE
+- UNKNOWN
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Optional
+
+CANONICAL_REPLY_CLASSES = (
+    "HUMAN_REPLY",
+    "OUT_OF_OFFICE",
+    "AUTOMATED_REPLY",
+    "DELIVERY_FAILURE",
+    "BOUNCE",
+    "MAIL_BLOCKED",
+    "UNSUBSCRIBE",
+    "UNKNOWN",
+)
+
+PRIMARY_HUMAN_REPLY_CLASSES = ("HUMAN_REPLY",)
+
+_MAILER_DAEMON_RE = re.compile(
+    r"^(?:mailer-daemon|postmaster|mail-?delivery|noreply-dmarc|bounce[^@]*)@",
+    re.IGNORECASE,
+)
+
+_NOREPLY_SENDER_RE = re.compile(
+    r"^(?:no-?reply|do-?not-?reply|auto-?reply|automated|notifications?|system)@",
+    re.IGNORECASE,
+)
+
+_MAIL_BLOCKED_RE = re.compile(
+    r"(?:550[\s-]5\.7\.|554[\s-]5\.7\.|policy\s+rejection|rejected\s+by\s+|"
+    r"blocked\s+(?:by|for|using)|spamhaus|barracuda|proofpoint|mimecast|"
+    r"blacklisted|dnsbl|dmarc\s+fail|spf\s+fail|dkim\s+fail|sender\s+verify|"
+    r"security\s+policy|banned\s+sender|message\s+blocked)",
+    re.IGNORECASE,
+)
+
+_PERMANENT_BOUNCE_RE = re.compile(
+    r"(?:550[\s-]5\.1\.1|550[\s-]5\.2\.1|552[\s-]5\.2\.2|"
+    r"user\s+unknown|mailbox\s+unavailable|no\s+such\s+user|"
+    r"address\s+(?:not\s+found|couldn't\s+be\s+found)|does\s+not\s+exist|"
+    r"recipient\s+address\s+rejected|unknown\s+user|account\s+disabled|"
+    r"mailbox\s+full|over\s+quota|invalid\s+recipient)",
+    re.IGNORECASE,
+)
+
+_DELIVERY_FAILURE_RE = re.compile(
+    r"(?:delivery\s+status\s+notification|undeliverable|mail\s+delivery\s+failed|"
+    r"delivery\s+has\s+failed|delivery\s+incomplete|delivery\s+delayed|"
+    r"returned\s+mail|message\s+not\s+delivered|could\s+not\s+be\s+delivered|"
+    r"\b4(?:21|50|51|52)\b|\b4\.\d+\.\d+\b|\b5\.\d+\.\d+\b)",
+    re.IGNORECASE,
+)
+
+_OOO_RE = re.compile(
+    r"(?:out\s+of\s+(?:the\s+)?office|\booo\b|on\s+(?:annual\s+|parental\s+|medical\s+)?(?:leave|vacation|holiday|pto)|"
+    r"away\s+from\s+(?:the\s+)?(?:office|my\s+desk)|returning\s+(?:on|to\s+(?:the\s+)?office)|"
+    r"limited\s+access\s+to\s+email|automatic\s+reply|auto-?reply:\s*out)",
+    re.IGNORECASE,
+)
+
+_AUTO_REPLY_RE = re.compile(
+    r"(?:this\s+is\s+an?\s+auto(?:matic|mated)\s+(?:reply|response|acknowledg(?:e)?ment)|"
+    r"we\s+(?:have\s+)?received\s+your\s+(?:email|message|request)|"
+    r"thank\s+you\s+for\s+contacting|ticket\s*(?:#|number|id)|"
+    r"do\s+not\s+reply\s+to\s+this\s+(?:automated|system)\s+email)",
+    re.IGNORECASE,
+)
+
+_UNSUB_RE = re.compile(
+    r"(?:\bunsubscribe\b|remove\s+me\s+from|take\s+me\s+off|opt[\s-]?out|"
+    r"stop\s+(?:emailing|messaging|contacting)\s+me|do\s+not\s+(?:email|contact)\s+me)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class ReplyClassificationResult:
+    classification: str  # One of CANONICAL_REPLY_CLASSES
+    source: str          # "rule" | "ai" | "default"
+    reason: str
+    is_permanent_bounce: bool = False
+
+
+def normalize_headers_dict(raw_headers: Any) -> dict[str, str]:
+    """Normalize dict or JSON-encoded list/dict headers into lowercase key -> str."""
+    if not raw_headers:
+        return {}
+    data = raw_headers
+    if isinstance(raw_headers, str):
+        try:
+            data = json.loads(raw_headers)
+        except Exception:
+            return {}
+    out: dict[str, str] = {}
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k:
+                out[str(k).strip().lower()] = str(v or "").strip()
+    elif isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict) and item.get("name"):
+                out[str(item["name"]).strip().lower()] = str(item.get("value") or "").strip()
+    return out
+
+
+def classify_reply_deterministic(
+    *,
+    from_email: str = "",
+    subject: str = "",
+    text_body: str = "",
+    html_body: str = "",
+    raw_headers: Any = None,
+    is_dsn: bool = False,
+    is_auto_submitted: bool = False,
+) -> ReplyClassificationResult:
+    """Deterministically classify an inbound reply before optional AI refinement."""
+    headers = normalize_headers_dict(raw_headers)
+    sender = (from_email or headers.get("from", "")).strip().lower()
+    subj = (subject or headers.get("subject", "")).strip()
+    plain = (text_body or "").strip()
+    if not plain and html_body:
+        plain = re.sub(r"<[^>]+>", " ", html_body).strip()
+    combined = f"{subj}\n{plain[:3000]}"
+
+    auto_submitted = headers.get("auto-submitted", "").lower()
+    x_autoreply = headers.get("x-autoreply", "").lower()
+    x_autorespond = headers.get("x-autorespond", "").lower()
+    x_auto_suppress = headers.get("x-auto-response-suppress", "").lower()
+    precedence = headers.get("precedence", "").lower()
+    content_type = headers.get("content-type", "").lower()
+    x_failed = headers.get("x-failed-recipients", "").strip()
+
+    has_auto_header = bool(
+        is_auto_submitted
+        or (auto_submitted and auto_submitted != "no")
+        or x_autoreply in ("yes", "true", "1")
+        or x_autorespond in ("yes", "true", "1")
+        or bool(x_auto_suppress)
+        or precedence in ("auto_reply", "bulk", "junk", "list")
+    )
+
+    dsn_signal = bool(
+        is_dsn
+        or _MAILER_DAEMON_RE.match(sender)
+        or bool(x_failed)
+        or "multipart/report" in content_type
+        or "delivery-status" in content_type
+    )
+
+    # 1. Blocked / policy rejection
+    if (dsn_signal or _DELIVERY_FAILURE_RE.search(combined)) and _MAIL_BLOCKED_RE.search(combined):
+        return ReplyClassificationResult(
+            classification="MAIL_BLOCKED",
+            source="rule",
+            reason="SMTP policy rejection or block indicator detected",
+            is_permanent_bounce=True,
+        )
+
+    # 2. Hard bounce
+    if dsn_signal and _PERMANENT_BOUNCE_RE.search(combined):
+        return ReplyClassificationResult(
+            classification="BOUNCE",
+            source="rule",
+            reason="Permanent SMTP recipient bounce detected",
+            is_permanent_bounce=True,
+        )
+    if _PERMANENT_BOUNCE_RE.search(subj) or ("550" in combined and "5.1.1" in combined):
+        return ReplyClassificationResult(
+            classification="BOUNCE",
+            source="rule",
+            reason="SMTP 550 5.1.1 / permanent user unknown bounce",
+            is_permanent_bounce=True,
+        )
+
+    # 3. Delivery failure / DSN notice (delayed or generic failure)
+    if dsn_signal or _DELIVERY_FAILURE_RE.search(subj):
+        is_perm = bool(re.search(r"\b5\d{2}\b|\b5\.\d+\.\d+\b|action:\s*failed", combined, re.I))
+        return ReplyClassificationResult(
+            classification="DELIVERY_FAILURE",
+            source="rule",
+            reason="DSN / delivery failure status notification",
+            is_permanent_bounce=is_perm,
+        )
+
+    # 4. Out of Office
+    if _OOO_RE.search(combined) and (has_auto_header or _OOO_RE.search(subj) or len(plain) < 1200):
+        return ReplyClassificationResult(
+            classification="OUT_OF_OFFICE",
+            source="rule",
+            reason="Out-of-office / vacation indicator detected",
+        )
+
+    # 5. Automated reply
+    if has_auto_header or _NOREPLY_SENDER_RE.match(sender) or _AUTO_REPLY_RE.search(combined):
+        return ReplyClassificationResult(
+            classification="AUTOMATED_REPLY",
+            source="rule",
+            reason="Automated header or system acknowledgement pattern detected",
+        )
+
+    # 6. Explicit Unsubscribe
+    if _UNSUB_RE.search(combined) and len(plain) <= 600:
+        return ReplyClassificationResult(
+            classification="UNSUBSCRIBE",
+            source="rule",
+            reason="Explicit unsubscribe / opt-out phrase detected",
+        )
+
+    # 7. Empty / unclassifiable payload
+    if not subj and not plain:
+        return ReplyClassificationResult(
+            classification="UNKNOWN",
+            source="rule",
+            reason="Empty reply subject and body",
+        )
+
+    # 8. Substantive non-automated reply -> HUMAN_REPLY
+    return ReplyClassificationResult(
+        classification="HUMAN_REPLY",
+        source="rule",
+        reason="Inbound message without DSN or automated headers",
+    )
+
+
+def map_ai_label_to_canonical(ai_label: Optional[str]) -> tuple[str, str]:
+    """Map legacy AI classifier output to canonical classification."""
+    lbl = (ai_label or "").strip().lower()
+    if lbl == "out_of_office":
+        return "OUT_OF_OFFICE", "AI classifier identified out-of-office autoresponder"
+    if lbl == "auto_reply":
+        return "AUTOMATED_REPLY", "AI classifier identified automated reply"
+    if lbl == "unsubscribed":
+        return "UNSUBSCRIBE", "AI classifier identified unsubscribe request"
+    if lbl in ("interested", "not_interested", "wrong_person"):
+        return "HUMAN_REPLY", f"AI classifier identified human reply ({lbl})"
+    return "HUMAN_REPLY", "Human reply"
+
+
+def canonical_to_legacy_det_class(res: ReplyClassificationResult) -> Optional[str]:
+    """Map canonical classification back to legacy `det_class` tokens for existing callers."""
+    if res.classification in ("BOUNCE", "MAIL_BLOCKED"):
+        return "bounce"
+    if res.classification == "DELIVERY_FAILURE":
+        return "bounce" if res.is_permanent_bounce else None
+    if res.classification == "OUT_OF_OFFICE":
+        return "out_of_office"
+    if res.classification == "AUTOMATED_REPLY":
+        return "auto_reply"
+    if res.classification == "UNSUBSCRIBE":
+        return "unsubscribed"
+    return None
+
+
+def should_stop_campaign_sequence(classification: str, stop_on_reply: bool = True) -> bool:
+    """Return True only when follow-ups for this prospect should stop."""
+    c = (classification or "").upper()
+    if c in ("UNSUBSCRIBE", "BOUNCE", "MAIL_BLOCKED"):
+        return True
+    if c == "HUMAN_REPLY":
+        return bool(stop_on_reply)
+    # OUT_OF_OFFICE, AUTOMATED_REPLY, DELIVERY_FAILURE, UNKNOWN do NOT cancel sequence on their own
+    return False

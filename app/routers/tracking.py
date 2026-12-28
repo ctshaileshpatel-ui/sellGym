@@ -25,8 +25,9 @@ from fastapi.responses import Response, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.auth import get_optional_current_user
 from app.database import get_db
-from app.models import Inbox
+from app.models import Inbox, User
 from app.tracking import PIXEL_GIF, is_domain_pending
 from app.tracking_events import (
     record_email_click,
@@ -46,6 +47,7 @@ async def open_pixel(
     token: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_optional_current_user),
 ):
     """Return a 1×1 transparent GIF and record the email open.
 
@@ -54,7 +56,27 @@ async def open_pixel(
     we fall back to an integer lookup when the token doesn't match.
     """
     ip = client_ip_from_request(request)
-    await record_email_open(db, token, ip)
+    headers = getattr(request, "headers", None)
+    ua = headers.get("user-agent") if headers is not None else None
+    referer = headers.get("referer") if headers is not None else None
+    internal_hdr = (headers.get("x-sellgym-internal") or "").lower() if headers is not None else ""
+    qp = getattr(request, "query_params", {}) or {}
+    is_preview = (
+        qp.get("preview") in ("1", "true", "yes")
+        or qp.get("test") in ("1", "true", "yes")
+        or qp.get("internal") in ("1", "true", "yes")
+        or internal_hdr in ("1", "true", "yes")
+    )
+    resolved_uid = current_user.id if isinstance(current_user, User) else None
+    await record_email_open(
+        db,
+        token,
+        ip,
+        user_agent=ua,
+        referer=referer,
+        authenticated_user_id=resolved_uid,
+        is_preview=is_preview,
+    )
     return Response(
         content=PIXEL_GIF,
         media_type="image/gif",
