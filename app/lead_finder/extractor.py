@@ -176,6 +176,12 @@ class _PageParser(HTMLParser):
                 abs_url = urljoin(self.base_url, self._current_href)
                 self.internal_links.append(abs_url)
 
+        elif t in ("p", "div", "li", "h1", "h2", "h3", "h4", "h5", "section", "article", "tr", "span", "td", "th", "br"):
+            seg = re.sub(r"\s+", " ", "".join(self._text_buf)).strip()
+            if seg:
+                self.text_segments.append(seg)
+            self._text_buf = []
+
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
         if t == "title":
@@ -193,7 +199,8 @@ class _PageParser(HTMLParser):
                 self.mailto_links[-1] = (addr, " ".join(self._current_a_text).strip())
             self._in_a = False
             self._current_href = ""
-        elif t in ("p", "div", "li", "h1", "h2", "h3", "h4", "h5", "section", "article", "tr", "span"):
+            self._text_buf.append(" ")
+        elif t in ("p", "div", "li", "h1", "h2", "h3", "h4", "h5", "section", "article", "tr", "span", "td", "th"):
             seg = re.sub(r"\s+", " ", "".join(self._text_buf)).strip()
             if seg:
                 self.text_segments.append(seg)
@@ -207,6 +214,7 @@ class _PageParser(HTMLParser):
             return
         if self._in_title:
             self.title += data
+            return
         if self._in_a:
             self._current_a_text.append(data)
         self._text_buf.append(data)

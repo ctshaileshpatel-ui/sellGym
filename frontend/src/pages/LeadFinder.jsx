@@ -568,7 +568,10 @@ export default function LeadFinder() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('results')}
+              onClick={() => {
+                setActiveTab('results');
+                refreshLeads();
+              }}
               className={`px-3.5 py-2 rounded-lg text-sm font-medium transition ${
                 activeTab === 'results' ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}

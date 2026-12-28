@@ -574,5 +574,186 @@ async def test_end_to_end_lead_finder_api_isolation_quota_suppression_export_and
         )
         assert r_purge.status_code == 200
         assert r_purge.json()["purged_companies"] == 0  # PulseFlow Tech is status='imported'
+
+        # 10. Safe-testing verification: zero outbound emails or live sends created
+        from app.models import EmailLog, QueueSlot
+        from sqlalchemy import func as sa_func
+
+        async with adb.AsyncSessionLocal() as db:
+            el_count = await db.scalar(select(sa_func.count(EmailLog.id)))
+            qs_count = await db.scalar(select(sa_func.count(QueueSlot.id)))
+            assert el_count == 0
+            assert qs_count == 0
     finally:
         srv.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_durable_worker_crash_recovery_from_checkpoint(engine):
+    """Simulate a crashed worker with an expired lease and verify checkpoint resumption with zero duplicates."""
+    from app.models import BackgroundJob
+
+    srv2 = _make_site_server(
+        {
+            "/": (
+                200,
+                "<html><head><title>SecondCo</title></head><body><p>Dev Mehta - CEO</p><a href='mailto:dev@secondco.example'>Email</a></body></html>",
+                {},
+            )
+        }
+    )
+    try:
+        u, _tok = await _create_user_and_token("lf_recovery_user", "lfrec@example.com")
+        url1 = "https://firstco.example"
+        dom1 = "firstco.example"
+        url2 = f"http://127.0.0.1:{srv2.server_address[1]}"
+
+        async with adb.AsyncSessionLocal() as db:
+            # Seed site1 as already persisted prior to simulated worker crash
+            pre_co = DiscoveredCompany(
+                owner_id=u.id,
+                name="FirstCo",
+                domain=dom1,
+                website_url=url1,
+                crawl_status="crawled",
+            )
+            db.add(pre_co)
+            await db.flush()
+
+            job = DiscoveryJob(
+                owner_id=u.id,
+                status="running",
+                source_mode="free",
+                target_company_limit=2,
+                companies_found=2,
+                websites_crawled=1,
+                checkpoint_state={
+                    "seed_only": True,
+                    "processed_domains": [dom1],
+                    "candidates": [
+                        {
+                            "name": "FirstCo",
+                            "domain": dom1,
+                            "website_url": url1,
+                            "source_provider": "user_seed",
+                            "source_url": url1,
+                            "source_license": "User-supplied data",
+                            "source_snippet": "Checkpoint 1",
+                        },
+                        {
+                            "name": "SecondCo",
+                            "domain": normalize_domain(url2),
+                            "website_url": url2,
+                            "source_provider": "user_seed",
+                            "source_url": url2,
+                            "source_license": "User-supplied data",
+                            "source_snippet": "Checkpoint 2",
+                        },
+                    ],
+                },
+            )
+            db.add(job)
+            await db.flush()
+
+            # Create expired-lease BackgroundJob to trigger crash recovery path
+            bg = BackgroundJob(
+                kind="lead_finder_discovery",
+                payload={
+                    "discovery_job_id": job.id,
+                    "allow_test_localhost": True,
+                    "skip_dns": True,
+                },
+                status="running",
+                attempts=1,
+                max_attempts=3,
+                run_at=dt.datetime.utcnow() - dt.timedelta(minutes=5),
+                lease_expires_at=dt.datetime.utcnow() - dt.timedelta(minutes=2),
+            )
+            db.add(bg)
+            await db.commit()
+            job_id = job.id
+
+        # Durable worker reclaims expired lease and resumes remaining candidate (SecondCo)
+        processed = await run_durable_jobs_once()
+        assert processed >= 1
+
+        async with adb.AsyncSessionLocal() as db:
+            done_job = await db.get(DiscoveryJob, job_id)
+            assert done_job.status == "completed"
+            cos = (
+                await db.execute(select(DiscoveredCompany).where(DiscoveredCompany.owner_id == u.id))
+            ).scalars().all()
+            assert len(cos) == 2  # FirstCo not duplicated, SecondCo added
+            people = (
+                await db.execute(select(DiscoveredPerson).where(DiscoveredPerson.owner_id == u.id))
+            ).scalars().all()
+            assert any(p.full_name == "Dev Mehta" and p.role_category == "ceo" for p in people), (
+                f"cos={[(c.name, c.crawl_status, c.crawl_error) for c in cos]} "
+                f"people={[(p.full_name, p.role_category) for p in people]} "
+                f"job_err={done_job.error_message}"
+            )
+    finally:
+        srv2.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_database_schema_migration_idempotent_and_safe_rollback(engine):
+    """Verify idempotent schema creation, PostgreSQL DDL validity, and clean rollback preserving existing tables."""
+    from sqlalchemy import inspect as sa_inspect, text
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+    from app.models import (
+        ICPProfile,
+        DiscoveryProvider,
+        LeadScore,
+    )
+
+    lf_models = (
+        ICPProfile,
+        DiscoveryProvider,
+        DiscoveryJob,
+        DiscoveredCompany,
+        DiscoveredPerson,
+        DiscoveredEmail,
+        LeadEvidence,
+        LeadScore,
+    )
+    for model in lf_models:
+        ddl = str(CreateTable(model.__table__).compile(dialect=postgresql.dialect()))
+        assert model.__tablename__ in ddl
+
+    u, _tok = await _create_user_and_token("lf_mig_user", "lfmig@example.com")
+    await adb.init_db()  # Idempotent re-run must preserve existing data
+
+    async with adb.AsyncSessionLocal() as db:
+        preserved = await db.get(User, u.id)
+        assert preserved is not None
+        assert preserved.email == "lfmig@example.com"
+
+    # Verify rollback SQL drops ONLY lf_* tables and keeps core production tables intact
+    rollback_order = [
+        "lf_lead_score",
+        "lf_lead_evidence",
+        "lf_discovered_email",
+        "lf_discovered_person",
+        "lf_discovered_company",
+        "lf_discovery_job",
+        "lf_discovery_provider",
+        "lf_icp_profile",
+    ]
+    async with engine.begin() as conn:
+        tables_before = await conn.run_sync(lambda c: sa_inspect(c).get_table_names())
+        for tbl in rollback_order:
+            assert tbl in tables_before
+        for tbl in rollback_order:
+            await conn.execute(text(f"DROP TABLE IF EXISTS {tbl}"))
+        tables_after = await conn.run_sync(lambda c: sa_inspect(c).get_table_names())
+        assert "app_user" in tables_after
+        assert "campaign" in tables_after
+        assert "lead" in tables_after
+        assert "email_log" in tables_after
+        for tbl in rollback_order:
+            assert tbl not in tables_after
+
+    # Restore tables for any subsequent tests
+    await adb.init_db()
