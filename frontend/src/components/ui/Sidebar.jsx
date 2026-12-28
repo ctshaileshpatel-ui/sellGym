@@ -19,6 +19,7 @@ import {
   RiMailCheckLine,
   RiCloseLine,
   RiPaletteLine,
+  RiSparkling2Line,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -154,6 +155,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, onMob
         ...links,
         { to: '/admin/customers', label: 'Customer Mgmt', icon: <RiUserSettingsLine size={19} />, section: 'Admin' },
         { to: '/admin/email-marketing', label: 'Email Marketing', icon: <RiMailCheckLine size={19} />, section: 'Admin' },
+        { to: '/admin/marketing-templates', label: 'Marketing Templates', icon: <RiSparkling2Line size={19} />, section: 'Admin' },
         { to: '/admin/billing', label: 'Revenue Ledger', icon: <RiMoneyDollarCircleLine size={19} />, section: 'Admin' },
       ]
     : links;

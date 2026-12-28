@@ -285,8 +285,21 @@ def render_branded_email_html(
     cta_url: str | None = None,
     unsubscribe_url: str | None = None,
 ) -> str:
-    """Wrap any HTML email fragment in the responsive sellGym branded frame."""
+    """Wrap any HTML email fragment in the responsive sellGym branded frame (or pass through complete documents cleanly)."""
     app_url = get_trusted_base_url()
+    raw_trimmed = (body_html or "").lstrip()
+    if raw_trimmed.lower().startswith(("<!doctype", "<html")):
+        if unsubscribe_url:
+            safe_unsub = _html.escape(unsubscribe_url, quote=True)
+            unsub_footer = (
+                f'<div style="text-align:center;font-family:Arial,sans-serif;font-size:11px;color:#64748b;padding:12px;">'
+                f'<a href="{safe_unsub}" style="color:#64748b;text-decoration:underline;">'
+                "Unsubscribe from product &amp; marketing emails</a></div>"
+            )
+            if "</body>" in raw_trimmed.lower():
+                return re.sub(r"</body>", f"{unsub_footer}</body>", raw_trimmed, count=1, flags=re.IGNORECASE)
+            return raw_trimmed + unsub_footer
+        return raw_trimmed
     safe_title = _html.escape(title)
     safe_preheader = _html.escape(preheader)
     target_cta = _html.escape(cta_url or app_url, quote=True)

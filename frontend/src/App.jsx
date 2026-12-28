@@ -36,6 +36,7 @@ const AdminBilling = lazyWithRetry(() => import('./pages/AdminBilling'));
 const AdminCustomers = lazyWithRetry(() => import('./pages/AdminCustomers'));
 const AdminCustomerDetail = lazyWithRetry(() => import('./pages/AdminCustomerDetail'));
 const AdminEmailMarketing = lazyWithRetry(() => import('./pages/AdminEmailMarketing'));
+const AdminMarketingTemplates = lazyWithRetry(() => import('./pages/AdminMarketingTemplates'));
 const VerifyReceipt = lazyWithRetry(() => import('./pages/VerifyReceipt'));
 
 function ProtectedRoute({ children }) {
@@ -119,6 +120,7 @@ function AppRoutes() {
                     <Route path="/admin/customers" element={<AdminRoute><AdminCustomers /></AdminRoute>} />
                     <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />
                     <Route path="/admin/email-marketing" element={<AdminRoute><AdminEmailMarketing /></AdminRoute>} />
+                    <Route path="/admin/marketing-templates" element={<AdminRoute><AdminMarketingTemplates /></AdminRoute>} />
                     <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
                     <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
                     <Route path="*" element={<Navigate to="/dashboard" replace />} />

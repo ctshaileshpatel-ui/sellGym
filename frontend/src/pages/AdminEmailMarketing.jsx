@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   RiMailCheckLine,
   RiSendPlane2Line,
@@ -24,6 +25,8 @@ const SEGMENTS = [
 export default function AdminEmailMarketing() {
   const { user } = useAuth();
   const notify = useNotify();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('campaigns');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -60,6 +63,27 @@ export default function AdminEmailMarketing() {
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    const incoming = location.state?.loadMarketingTemplate;
+    if (incoming && incoming.subject && incoming.html_body) {
+      setTab('campaigns');
+      setCampForm((prev) => ({
+        ...prev,
+        name: incoming.name || prev.name,
+        category: 'marketing',
+        subject: incoming.subject,
+        preheader: incoming.preheader || '',
+        html_body: incoming.html_body,
+        scheduled_at: '',
+      }));
+      notify({
+        type: 'success',
+        message: `Loaded "${incoming.name || 'Marketing Template'}" into unsent campaign draft.`,
+      });
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate, notify]);
 
   if (user && !user.is_super_admin && !user.is_admin) {
     return <div className="p-8 text-center font-semibold text-[#062056]">Admin Access Required</div>;

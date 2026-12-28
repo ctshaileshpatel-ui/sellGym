@@ -70,6 +70,7 @@ from app.routers import analytics as analytics_router
 from app.routers import billing as billing_router
 from app.routers import admin_customers as admin_customers_router
 from app.routers import admin_email_marketing as admin_email_marketing_router
+from app.routers import admin_marketing_templates as admin_marketing_templates_router
 from app.routers import inbound as inbound_router
 from app.routers import studio as studio_router
 from app.jobs import (
@@ -437,6 +438,7 @@ app.include_router(billing_router.public_router)
 app.include_router(admin_customers_router.router, dependencies=_auth_deps)
 app.include_router(admin_email_marketing_router.admin_router, dependencies=_auth_deps)
 app.include_router(admin_email_marketing_router.public_router)
+app.include_router(admin_marketing_templates_router.router)
 
 # lightweight public utility for MX-based provider detection
 app.include_router(email_provider_router.router)
