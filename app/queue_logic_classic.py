@@ -464,7 +464,7 @@ async def reserve_slots_for_lead(
     # a non-UTC timezone (e.g. Africa/Cairo) schedule their first email at the
     # correct local time.  The final scheduled_dt is converted to UTC before
     # being stored so the send job (which runs in UTC) can compare correctly.
-    from app.lead_finder.location import resolve_effective_lead_timezone
+    from app.location import resolve_effective_lead_timezone
 
     is_prospect_tz = (getattr(campaign, "schedule_mode", None) or "sender_timezone") == "prospect_local_timezone"
     if is_prospect_tz and lead is None and lead_id is not None:

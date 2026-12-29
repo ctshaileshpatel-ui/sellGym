@@ -465,7 +465,7 @@ def _in_sending_window(now_utc: datetime, campaign: Campaign, lead: Lead | None 
     provided, evaluates the sending window in the prospect's local IANA
     timezone (with deterministic fallback). Otherwise uses ``campaign.timezone``.
     """
-    from app.lead_finder.location import resolve_effective_lead_timezone
+    from app.location import resolve_effective_lead_timezone
 
     tz_name = resolve_effective_lead_timezone(campaign, lead)
     if ZoneInfo and tz_name:
@@ -488,7 +488,7 @@ def _in_sending_window(now_utc: datetime, campaign: Campaign, lead: Lead | None 
 
 def _next_sending_window_start(now_utc: datetime, campaign: Campaign, lead: Lead | None = None) -> datetime:
     """Return the earliest naive-UTC datetime >= *now_utc* inside *campaign*'s window."""
-    from app.lead_finder.location import resolve_effective_lead_timezone
+    from app.location import resolve_effective_lead_timezone
 
     tz_name = resolve_effective_lead_timezone(campaign, lead)
     tz = None

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app import database as adb
 from app.auth import create_access_token, hash_password
 from app.jobs import _in_sending_window, _next_sending_window_start
-from app.lead_finder.location import resolve_country_and_timezone, resolve_effective_lead_timezone
+from app.location import resolve_country_and_timezone, resolve_effective_lead_timezone
 from app.main import app
 from app.models import (
     Campaign,

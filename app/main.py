@@ -74,7 +74,6 @@ from app.routers import admin_email_marketing as admin_email_marketing_router
 from app.routers import admin_marketing_templates as admin_marketing_templates_router
 from app.routers import inbound as inbound_router
 from app.routers import studio as studio_router
-from app.routers import lead_finder as lead_finder_router
 from app.routers import email_health as email_health_router
 from app.jobs import (
     run_send_job,
@@ -507,9 +506,6 @@ app.include_router(inbound_router.admin_router, dependencies=_auth_deps)
 # Email Design Studio (public image media/assets + authenticated CRUD/preview/test)
 app.include_router(studio_router.public_router)
 app.include_router(studio_router.router, dependencies=_auth_deps)
-
-# Admin-only ICP-to-Lead Discovery Engine (returns non-disclosing 404 to non-admins)
-app.include_router(lead_finder_router.router)
 
 # Email Health Intelligence & Campaign Protection (strictly tenant-isolated)
 app.include_router(email_health_router.router, dependencies=_auth_deps)

@@ -10,7 +10,7 @@ import SplashScreen from './components/SplashScreen';
 import { DarkModeProvider } from './context/DarkModeContext';
 import { SystemHealthProvider } from './context/SystemHealthContext';
 import { NotificationsProvider } from './context/NotificationsContext';
-import { ENABLE_EMAIL_STUDIO, ENABLE_LEAD_FINDER } from './config/features';
+import { ENABLE_EMAIL_STUDIO } from './config/features';
 
 // Route-level code splitting with retry protection keeps initial paint fast
 // and recovers cleanly from stale deploy chunks without blank screens.
@@ -27,7 +27,6 @@ const EmailStudio = lazyWithRetry(() => import('./pages/EmailStudio'));
 const SystemHealth = lazyWithRetry(() => import('./pages/SystemHealth'));
 const Leads = lazyWithRetry(() => import('./pages/Leads'));
 const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
-const LeadFinder = lazyWithRetry(() => import('./pages/LeadFinder'));
 const EmailHealth = lazyWithRetry(() => import('./pages/EmailHealth'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'));
 const Login = lazyWithRetry(() => import('./pages/Login'));
@@ -124,7 +123,6 @@ function AppRoutes() {
                     <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />
                     <Route path="/admin/email-marketing" element={<AdminRoute><AdminEmailMarketing /></AdminRoute>} />
                     <Route path="/admin/marketing-templates" element={<AdminRoute><AdminMarketingTemplates /></AdminRoute>} />
-                    <Route path="/admin/lead-finder" element={ENABLE_LEAD_FINDER ? <AdminRoute><LeadFinder /></AdminRoute> : <Navigate to="/analytics" replace />} />
                     <Route path="/admin/billing" element={<AdminRoute><AdminBilling /></AdminRoute>} />
                     <Route path="/admin/*" element={<Navigate to="/admin/billing" replace />} />
                     <Route path="*" element={<Navigate to="/dashboard" replace />} />

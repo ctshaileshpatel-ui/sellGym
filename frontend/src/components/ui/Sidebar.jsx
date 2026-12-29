@@ -20,7 +20,6 @@ import {
   RiCloseLine,
   RiPaletteLine,
   RiSparkling2Line,
-  RiSearchEyeLine,
   RiShieldCheckLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
@@ -28,7 +27,7 @@ import { useUniboxNotifications } from '../../context/UniboxNotificationsContext
 import { useNotifications } from '../../context/NotificationsContext';
 import { useOnboarding } from '../../context/OnboardingContext';
 import { useSystemHealth } from '../../context/SystemHealthContext';
-import { ENABLE_EMAIL_STUDIO, ENABLE_LEAD_FINDER } from '../../config/features';
+import { ENABLE_EMAIL_STUDIO } from '../../config/features';
 
 const links = [
   { to: '/analytics', label: 'Analytics', icon: <RiLineChartLine size={19} /> },
@@ -156,9 +155,6 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, onMob
   const navLinks = isAdmin
     ? [
         ...links,
-        ...(ENABLE_LEAD_FINDER
-          ? [{ to: '/admin/lead-finder', label: 'Lead Finder', icon: <RiSearchEyeLine size={19} />, section: 'Admin' }]
-          : []),
         { to: '/admin/customers', label: 'Customer Mgmt', icon: <RiUserSettingsLine size={19} />, section: 'Admin' },
         { to: '/admin/email-marketing', label: 'Email Marketing', icon: <RiMailCheckLine size={19} />, section: 'Admin' },
         { to: '/admin/marketing-templates', label: 'Marketing Templates', icon: <RiSparkling2Line size={19} />, section: 'Admin' },

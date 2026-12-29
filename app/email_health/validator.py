@@ -35,7 +35,6 @@ from app.email_health.config import (
 )
 from app.models import (
     CampaignLead,
-    DiscoveredEmail,
     EmailDeliveryEvent,
     EmailDomainHealthCache,
     EmailLog,
@@ -616,23 +615,6 @@ async def _load_history_for_emails(
             history[em]["soft_bounces"] += 1
             if occ_at and (not history[em]["last_bounce_at"] or occ_at > history[em]["last_bounce_at"]):
                 history[em]["last_bounce_at"] = occ_at
-
-    # 6. Lead Finder PUBLISHED evidence (optional, safe if table empty)
-    try:
-        pub_rows = (
-            await db.execute(
-                select(func.lower(DiscoveredEmail.email)).where(
-                    DiscoveredEmail.owner_id == owner_id,
-                    func.lower(DiscoveredEmail.email).in_(emails),
-                    DiscoveredEmail.classification == "PUBLISHED",
-                )
-            )
-        ).scalars().all()
-        for em in pub_rows:
-            if em in history:
-                history[em]["published_evidence"] = True
-    except Exception:
-        pass
 
     return history
 

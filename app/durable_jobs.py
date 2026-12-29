@@ -750,22 +750,6 @@ async def _handle_inbound_gmail_forward(
             )
 
 
-async def _handle_lead_finder_discovery(
-    session: AsyncSession, payload: dict[str, Any]
-) -> None:
-    from app.lead_finder.orchestrator import run_discovery_job
-
-    discovery_job_id = payload.get("discovery_job_id")
-    if discovery_job_id is None:
-        raise RuntimeError("lead_finder_discovery payload missing discovery_job_id")
-    await run_discovery_job(
-        session,
-        int(discovery_job_id),
-        allow_test_localhost=bool(payload.get("allow_test_localhost", False)),
-        skip_dns=bool(payload.get("skip_dns", False)),
-    )
-
-
 async def _handle_email_health_audit(
     session: AsyncSession, payload: dict[str, Any]
 ) -> None:
@@ -792,6 +776,5 @@ HANDLERS: dict[str, Handler] = {
     QUEUE_AUDIT_JOB_KIND: _handle_queue_audit,
     QUEUE_HORIZON_EXTEND_JOB_KIND: _handle_queue_horizon_extend,
     INBOUND_GMAIL_FORWARD_JOB_KIND: _handle_inbound_gmail_forward,
-    "lead_finder_discovery": _handle_lead_finder_discovery,
     "email_health_audit": _handle_email_health_audit,
 }

@@ -43,14 +43,6 @@ FEATURES: dict[str, dict] = {
             "only sets interest."
         ),
     },
-    "lead_finder_extractor": {
-        "label": "Lead Finder Decision-Maker Extractor (Optional Fallback)",
-        "description": (
-            "Optional extraction fallback used only when deterministic HTML/JSON-LD parsing "
-            "finds no leadership contact. Every extracted name and title is verified verbatim "
-            "against crawled website text."
-        ),
-    },
 }
 
 
