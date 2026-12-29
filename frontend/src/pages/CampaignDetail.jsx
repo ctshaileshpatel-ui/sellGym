@@ -4012,9 +4012,14 @@ function CustomEmailEditorModal({ target, campaignId, onClose, onSaved }) {
 }
 
 const ADMIN_MARKETING_ORDERED_IDS = [
-  { id: 'live-autopilot-proof', waitDays: 0, stepLabel: '1. Live Autopilot Proof' },
-  { id: 'cut-outbound-bill', waitDays: 2, stepLabel: '2. Cut Your Outbound Bill' },
-  { id: 'trial-nudge-14d', waitDays: 4, stepLabel: '3. 14-Day Trial Nudge' },
+  { id: 'reply-first-founder-note', waitDays: 0, stepLabel: '1. Simple Founder Question' },
+  { id: 'animated-brand-showcase', waitDays: 3, stepLabel: '2. Animated Brand Studio' },
+  { id: 'country-festival-engine', waitDays: 4, stepLabel: '3. Country Festivals' },
+  { id: 'invoice-followup-helper', waitDays: 4, stepLabel: '4. Payment Follow-Ups' },
+  { id: 'visual-flow-optout-trust', waitDays: 4, stepLabel: '5. Visual Flow + Trust' },
+  { id: 'live-autopilot-proof', waitDays: 5, stepLabel: '6. Live Autopilot Proof' },
+  { id: 'cut-outbound-bill', waitDays: 5, stepLabel: '7. Pricing Comparison' },
+  { id: 'trial-nudge-14d', waitDays: 6, stepLabel: '8. 14-Day Trial Nudge' },
 ];
 
 function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
@@ -4041,7 +4046,8 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   const [previewVariant, setPreviewVariant] = useState(null);
   const [previewOverride, setPreviewOverride] = useState(null);
   const [selectedIdx, setSelectedIdx] = useState(sequences.length > 0 ? 0 : null);
-  const [showAddForm, setShowAddForm] = useState(sequences.length === 0);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingVariant, setEditingVariant] = useState(null);
   const [showVariantForm, setShowVariantForm] = useState(false);
   const [variantForm, setVariantForm] = useState({ label: '', subject: '', body: '', is_html: false, preview_text: '' });
@@ -4080,7 +4086,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   const applyAllThreeAdminTemplates = async () => {
     if (applyingAdminSeq) return;
     const replaceExisting = sequences.length > 0
-      ? await confirm('Replace existing sequence steps with the 3-step sellGym Marketing sequence (1. Live Autopilot Proof → 2. Cut Your Outbound Bill → 3. 14-Day Trial Nudge)?')
+      ? await confirm('Replace existing sequence steps with all 8 sellGym Admin Marketing templates (spaced over ~31 days, starting with Simple Founder Question)?')
       : true;
     setApplyingAdminSeq(true);
     try {
@@ -4094,10 +4100,11 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
       });
       notify({
         type: 'success',
-        message: `Added ${res?.created_steps?.length || 3} Admin Marketing steps to campaign.`,
+        message: `Added ${res?.created_steps?.length || 8} Admin Marketing steps to campaign.`,
       });
       setShowAddForm(false);
       setEditing(null);
+      setDrawerOpen(false);
       setSelectedIdx(0);
       refresh();
     } catch (e) {
@@ -4120,7 +4127,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   useEffect(() => { setPos(sequences.length); }, [sequences]);
   useEffect(() => {
     if (sequences.length > 0 && selectedIdx === null) setSelectedIdx(0);
-    if (sequences.length === 0) { setSelectedIdx(null); setShowAddForm(true); }
+    if (sequences.length === 0) { setSelectedIdx(null); }
   }, [sequences.length]);
 
   const selectedSeq = selectedIdx !== null && sequences[selectedIdx] ? sequences[selectedIdx] : null;
@@ -4156,6 +4163,16 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
     setEditDirty(true);
   };
 
+  const closeDrawer = () => {
+    if (editing && editDirty) {
+      setShowEditWarning(true);
+    } else {
+      setEditing(null);
+      setShowAddForm(false);
+      setDrawerOpen(false);
+    }
+  };
+
   const tryCloseEdit = () => {
     if (editDirty) {
       setShowEditWarning(true);
@@ -4171,6 +4188,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
       setForm({ subject: '', body: '', wait_days_after_previous: 0, is_html: false, preview_text: '', sequence_type: 'standard', fallback_subject: '', fallback_body: '', template_id: null, signature_mode: 'default', signature_id: null, template_snapshot_json: null, signature_snapshot_json: null });
       setMsg({ type: 'success', text: 'Sequence added' });
       setShowAddForm(false);
+      setDrawerOpen(false);
       refresh();
     } catch (e) {
       setMsg({ type: 'error', text: e.message });
@@ -4186,6 +4204,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
       notify({ type: 'success', message: 'Sequence updated' });
       setEditing(null);
       setEditDirty(false);
+      setDrawerOpen(false);
       refresh();
     } catch (e) {
       notify({ type: 'error', message: e.message });
@@ -4257,18 +4276,68 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
       <VisualSequenceFlow
         sequences={sequences}
         campaign={campaign}
-        selectedIdx={selectedIdx}
+        selectedIdx={drawerOpen ? selectedIdx : null}
         onSelectStep={(idx) => {
           setEditing(null);
           setShowAddForm(false);
           setSelectedIdx(idx);
+          setDrawerOpen(true);
+        }}
+        onEditStep={(seq, idx) => {
+          setSelectedIdx(idx);
+          openEdit(seq);
+          setDrawerOpen(true);
+        }}
+        onPreviewStep={(seq) => {
+          setPreviewSeq(seq);
+          setPreviewVariant(null);
+          setPreviewOverride(null);
+        }}
+        onDeleteStep={(seq) => {
+          deleteSeq(seq);
         }}
         onAddStep={() => {
           setEditing(null);
           setShowAddForm(true);
+          setDrawerOpen(true);
         }}
       />
-      <div className="flex flex-col lg:flex-row gap-0 min-h-[520px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-[#062056]/40 backdrop-blur-[2px]"
+          onClick={closeDrawer}
+        >
+          <div
+            className="relative w-full max-w-4xl h-full bg-white shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Slide-over drawer header */}
+            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-[#062056] text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold truncate">
+                  {editing
+                    ? `Edit Step #${editing.position + 1}`
+                    : showAddForm
+                      ? `Add New Email Step (#${sequences.length + 1})`
+                      : selectedSeq
+                        ? `Step #${selectedIdx + 1} · Details & Variants`
+                        : 'Sequence Step Editor'}
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  Write email copy, apply a branded template, adjust wait days, or manage A/B variants.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeDrawer}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold shrink-0"
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <div className="flex-1 flex flex-col lg:flex-row gap-0 min-h-0 overflow-hidden bg-white">
       {/* ── Left: Step timeline ── */}
       <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/80 flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200">
@@ -4730,8 +4799,8 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                     <div className="rounded-xl border border-[#001B5E]/20 bg-[#001B5E]/5 p-3.5 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <span className="text-xs font-bold text-[#001B5E] block">Admin Internal Marketing Templates</span>
-                          <span className="text-[11px] text-slate-500">Insert one template into this step or load all 3 in one click.</span>
+                          <span className="text-xs font-bold text-[#001B5E] block">Admin Internal Marketing Templates (8)</span>
+                          <span className="text-[11px] text-slate-500">Insert one template into this step or load all 8 in one click.</span>
                         </div>
                         <button
                           type="button"
@@ -4739,7 +4808,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
                           onClick={applyAllThreeAdminTemplates}
                           className="px-3 py-1.5 rounded-lg bg-[#001B5E] text-[#7CFF00] text-xs font-extrabold hover:bg-[#0B2F70] disabled:opacity-50"
                         >
-                          {applyingAdminSeq ? 'Adding 3 Steps…' : 'Load All 3 Steps (0d / +2d / +4d)'}
+                          {applyingAdminSeq ? 'Adding 8 Steps…' : 'Load All 8 Steps'}
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -4807,7 +4876,11 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
         {!editing && !showAddForm && !selectedSeq && (
           <div className="flex-1 flex items-center justify-center text-gray-400 text-sm">Select a step or add a new one to get started.</div>
         )}
-      </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showEditWarning && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
@@ -4816,7 +4889,7 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
             <p className="text-sm text-gray-500 mb-4">You have unsaved changes. Closing will discard them.</p>
             <div className="flex gap-2 justify-end">
               <Button size="sm" variant="outline" onClick={() => setShowEditWarning(false)}>Keep editing</Button>
-              <Button size="sm" variant="destructive" onClick={() => { setShowEditWarning(false); setEditing(null); setEditDirty(false); }}>Discard</Button>
+              <Button size="sm" variant="destructive" onClick={() => { setShowEditWarning(false); setEditing(null); setEditDirty(false); setDrawerOpen(false); }}>Discard</Button>
             </div>
           </div>
         </div>
@@ -4842,7 +4915,6 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
           onSaved={refresh}
         />
       )}
-    </div>
     </>
   );
 }
