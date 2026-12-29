@@ -3288,6 +3288,9 @@ function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewTe
   const hasComplexHtml  = RAW_HTML_STRUCTURE_RE.test(value || '');
   const [rawHtmlMode, setRawHtmlMode] = useState(() => hasComplexHtml);
   const [showRawPreview, setShowRawPreview] = useState(true);
+  // Derive synchronously so ReactQuill NEVER mounts (even for 1 frame!) when full HTML
+  // templates are inserted — mounting ReactQuill strips <table>/<style>/colors via onChange.
+  const showRawEditor   = rawHtmlMode || hasComplexHtml;
 
   useEffect(() => {
     if (hasComplexHtml) setRawHtmlMode(true);
@@ -3327,14 +3330,14 @@ function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewTe
               disabled={hasComplexHtml}
               title={hasComplexHtml ? 'Table/CSS template HTML requires Raw HTML mode to preserve styling' : ''}
               onClick={() => setRawHtmlMode(false)}
-              className={`px-2 py-0.5 rounded font-medium ${!rawHtmlMode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 disabled:opacity-40'}`}
+              className={`px-2 py-0.5 rounded font-medium ${!showRawEditor ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 disabled:opacity-40'}`}
             >
               Rich Editor
             </button>
             <button
               type="button"
               onClick={() => setRawHtmlMode(true)}
-              className={`px-2 py-0.5 rounded font-medium ${rawHtmlMode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+              className={`px-2 py-0.5 rounded font-medium ${showRawEditor ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
             >
               Raw HTML
             </button>
@@ -3342,7 +3345,7 @@ function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewTe
         )}
       </div>
       {effectiveHtml ? (
-        rawHtmlMode ? (
+        showRawEditor ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1">
               <span>Full HTML mode preserves responsive email tables, buttons, and animations.</span>
@@ -3376,7 +3379,13 @@ function SequenceBodyEditor({ value, onChange, isHtml, onIsHtmlChange, previewTe
         ) : (
           <div className="border rounded overflow-hidden">
             <ReactQuill
-              theme="snow" value={value} onChange={onChange}
+              theme="snow"
+              value={value}
+              onChange={(nextVal) => {
+                // Belt-and-suspenders: never let Quill emit stripped HTML over a full email template.
+                if (RAW_HTML_STRUCTURE_RE.test(value || '')) return;
+                onChange(nextVal);
+              }}
               modules={QUILL_MODULES} formats={QUILL_FORMATS}
               style={{ minHeight: '160px' }}
             />
