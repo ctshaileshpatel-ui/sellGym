@@ -229,9 +229,11 @@ async def apply_admin_marketing_templates_to_campaign(
             "template_id": rs["template_id"],
         })
 
+    from app.campaign_approval import invalidate_campaign_approval
     from app.queue_logic import reopen_completed_leads_for_new_steps
     from app.routers.schedule import enqueue_campaign_recalculate
 
+    reapproval_required = invalidate_campaign_approval(campaign)
     reopened = await reopen_completed_leads_for_new_steps(db, campaign.id)
     has_leads = (
         await db.scalar(
@@ -244,11 +246,12 @@ async def apply_admin_marketing_templates_to_campaign(
         await enqueue_campaign_recalculate(campaign.id, background_tasks)
 
     log.info(
-        "Applied %d admin marketing template step(s) to campaign_id=%s replace=%s reopened=%s admin_id=%s",
+        "Applied %d admin marketing template step(s) to campaign_id=%s replace=%s reopened=%s reapproval=%s admin_id=%s",
         len(created),
         campaign.id,
         body.replace_existing,
         reopened,
+        reapproval_required,
         admin.id,
     )
     return {
@@ -257,5 +260,6 @@ async def apply_admin_marketing_templates_to_campaign(
         "campaign_name": campaign.name,
         "created_steps": created,
         "reopened": reopened,
+        "reapproval_required": reapproval_required,
         "queue_recalculation_queued": has_leads,
     }

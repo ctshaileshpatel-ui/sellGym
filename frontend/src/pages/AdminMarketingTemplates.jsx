@@ -66,9 +66,14 @@ function validateRawBeforeCopy(subject, html) {
 }
 
 const ORDERED_SEQUENCE_TEMPLATE_IDS = [
-  { id: 'live-autopilot-proof', label: '1. Live Autopilot Proof', defaultWait: 0 },
-  { id: 'cut-outbound-bill', label: '2. Cut Your Outbound Bill', defaultWait: 2 },
-  { id: 'trial-nudge-14d', label: '3. 14-Day Trial Nudge', defaultWait: 4 },
+  { id: 'reply-first-founder-note', label: '1. Simple Founder Question (High Reply)', defaultWait: 0 },
+  { id: 'animated-brand-showcase', label: '2. 3-Pane Animated Brand Studio', defaultWait: 3 },
+  { id: 'country-festival-engine', label: '3. Country-Wise Festival Greetings', defaultWait: 4 },
+  { id: 'invoice-followup-helper', label: '4. Polite Payment Follow-Ups', defaultWait: 4 },
+  { id: 'visual-flow-optout-trust', label: '5. Visual Sequences + Opt-Out Trust', defaultWait: 4 },
+  { id: 'live-autopilot-proof', label: '6. Live Autopilot Proof', defaultWait: 5 },
+  { id: 'cut-outbound-bill', label: '7. Cut Your Outbound Bill', defaultWait: 5 },
+  { id: 'trial-nudge-14d', label: '8. 14-Day Trial Nudge', defaultWait: 6 },
 ];
 
 export default function AdminMarketingTemplates() {
@@ -104,13 +109,18 @@ export default function AdminMarketingTemplates() {
   const [campaignsList, setCampaignsList] = useState([]);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
   const [selectedCampaignId, setSelectedCampaignId] = useState('');
-  const [applyMode, setApplyMode] = useState('all3'); // 'all3' | 'single'
+  const [applyMode, setApplyMode] = useState('all8'); // 'all8' | 'single'
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [singleWaitDays, setSingleWaitDays] = useState(0);
   const [stepWaits, setStepWaits] = useState({
-    'live-autopilot-proof': 0,
-    'cut-outbound-bill': 2,
-    'trial-nudge-14d': 4,
+    'reply-first-founder-note': 0,
+    'animated-brand-showcase': 3,
+    'country-festival-engine': 4,
+    'invoice-followup-helper': 4,
+    'visual-flow-optout-trust': 4,
+    'live-autopilot-proof': 5,
+    'cut-outbound-bill': 5,
+    'trial-nudge-14d': 6,
   });
   const [applyingToCampaign, setApplyingToCampaign] = useState(false);
 
@@ -372,7 +382,7 @@ export default function AdminMarketingTemplates() {
     if (!selectedCampaignId || applyingToCampaign) return;
     setApplyingToCampaign(true);
     try {
-      const steps = applyMode === 'all3'
+      const steps = applyMode === 'all8'
         ? ORDERED_SEQUENCE_TEMPLATE_IDS.map((item) => ({
             template_id: item.id,
             ...(item.id === selectedId ? { subject, fields } : {}),
@@ -800,15 +810,15 @@ export default function AdminMarketingTemplates() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setApplyMode('all3')}
+                onClick={() => setApplyMode('all8')}
                 className={`rounded-xl border p-3 text-left transition-all ${
-                  applyMode === 'all3'
+                  applyMode === 'all8'
                     ? 'border-[#001B5E] bg-[#001B5E]/5 ring-1 ring-[#001B5E]'
                     : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <div className="text-xs font-extrabold text-[#001B5E]">All 3 Steps Sequence</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Autopilot Proof → Outbound Bill → Trial Nudge</div>
+                <div className="text-xs font-extrabold text-[#001B5E]">All 8 Steps Sequence</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Founder Q → Studio → Festivals → Invoices → Trust → Proof → Pricing → Trial</div>
               </button>
               <button
                 type="button"
@@ -824,12 +834,12 @@ export default function AdminMarketingTemplates() {
               </button>
             </div>
 
-            {applyMode === 'all3' ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+            {applyMode === 'all8' ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 max-h-60 overflow-y-auto">
                 {ORDERED_SEQUENCE_TEMPLATE_IDS.map((item, idx) => (
                   <div key={item.id} className="flex items-center justify-between gap-3 text-xs">
-                    <span className="font-semibold text-[#001B5E]">{item.label}</span>
-                    <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-[#001B5E] truncate">{item.label}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <span className="text-slate-500">{idx === 0 ? 'Start day' : 'Wait days'}</span>
                       <input
                         type="number"

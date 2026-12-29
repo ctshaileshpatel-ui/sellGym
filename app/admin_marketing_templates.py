@@ -161,7 +161,7 @@ ADMIN_MARKETING_TEMPLATES: list[dict[str, Any]] = [
             "headline": "A quick look at how sellGym paces outreach for {{companyname}}",
             "greeting": "Hi {{name}},",
             "intro": (
-                "Cold outreach breaks down when follow-ups are tracked in spreadsheets or keep sending after a "
+                "Manual follow-ups break down when reminders are tracked in spreadsheets or keep sending after a "
                 "prospect replies. Here is the exact 3-stage pipeline sellGym runs inside your workspace:"
             ),
             "step_1_title": "1. Gmail Connected",
@@ -306,7 +306,7 @@ ADMIN_MARKETING_TEMPLATES: list[dict[str, Any]] = [
             "greeting": "Hi {{name}},",
             "intro": (
                 "Chasing unpaid invoices manually wastes hours every month. sellGym includes structured "
-                "Invoice Spotlight templates ({{amount}}, {{invoice_no}}, {{due_date}}) and scheduled "
+                "Invoice Spotlight templates (with amount, invoice number, and due date) and scheduled "
                 "due / +7d overdue follow-ups that stop the instant a client replies."
             ),
             "closing": "Are you currently tracking payment reminders manually? Reply 'yes' if you want a quick demo.",
@@ -377,7 +377,7 @@ ADMIN_MARKETING_TEMPLATES: list[dict[str, Any]] = [
             "headline": "Everything {{companyname}} needs to test automated outreach risk-free",
             "greeting": "Hi {{name}},",
             "intro": (
-                "Wanted to share a quick note in case {{companyname}} is evaluating a lightweight cold email setup. "
+                "Wanted to share a quick note in case {{companyname}} is evaluating a lightweight CRM and branded email setup. "
                 "You can test sellGym live for 14 days with zero credit card required."
             ),
             "meter_title": "Starter Trial Allowance · $0 for 14 Days",
