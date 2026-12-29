@@ -531,7 +531,8 @@ app.include_router(crm_router.router, dependencies=_auth_deps)
 # Role-adaptive Checklists (Pending/Received) & Starter Templates
 app.include_router(checklists_router.router, dependencies=_auth_deps)
 
-# Editable Festival & Stay-in-Touch Template Library
+# Editable Branded Template Studio (public image serving + authenticated CRUD)
+app.include_router(crm_templates_router.public_router)
 app.include_router(crm_templates_router.router, dependencies=_auth_deps)
 
 # Date-Triggered Automations & Annual Recurrence

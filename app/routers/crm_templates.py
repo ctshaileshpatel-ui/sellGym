@@ -1,9 +1,11 @@
-"""API for 100% editable Festival & Stay-in-Touch Templates (logo, colors, campaign insert)."""
+"""API for 6-layout Branded Template Studio + persistent drag-and-drop image uploads."""
 from __future__ import annotations
 
+import secrets
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,14 +14,30 @@ from app.auth import ensure_owner, get_current_user
 from app.campaign_approval import invalidate_campaign_approval
 from app.crm_template_engine import (
     DEFAULT_SAMPLE_DATA,
+    LAYOUT_OPTIONS,
     TEMPLATE_CATALOG,
     get_catalog_template,
     render_crm_template,
 )
 from app.database import get_db
-from app.models import Campaign, SavedCrmTemplate, Sequence, User
+from app.models import Campaign, SavedCrmTemplate, Sequence, TemplateAsset, User
 
 router = APIRouter(prefix="/api/crm/template-library", tags=["crm-templates"])
+public_router = APIRouter(prefix="/api/crm/template-library", tags=["crm-templates-public"])
+
+MAX_ASSET_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+def _detect_image_mime(data: bytes) -> Optional[str]:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 class TemplateRenderPayload(BaseModel):
@@ -61,18 +79,13 @@ def _serialize_saved(row: SavedCrmTemplate) -> dict[str, Any]:
 @router.get("")
 async def get_template_library(
     category: Optional[str] = Query(default=None),
-    industry: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     cat_low = (category or "").strip().lower()
-    ind_low = (industry or "").strip().lower()
-
     starters = TEMPLATE_CATALOG
     if cat_low and cat_low != "all":
         starters = [t for t in starters if t["category"].lower() == cat_low]
-    if ind_low and ind_low != "all":
-        starters = [t for t in starters if ind_low in (t.get("industries") or [])]
 
     saved_rows = (
         await db.execute(
@@ -87,8 +100,66 @@ async def get_template_library(
         "starters": starters,
         "saved": [_serialize_saved(r) for r in saved_rows],
         "categories": categories,
+        "layouts": LAYOUT_OPTIONS,
         "sample_data": DEFAULT_SAMPLE_DATA,
     }
+
+
+@router.post("/upload-asset", status_code=201)
+async def upload_template_asset(
+    request: Request,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Upload a logo or hero banner (PNG/JPEG/WEBP/GIF <= 2 MB) into PostgreSQL."""
+    raw = await file.read(MAX_ASSET_BYTES + 1)
+    if not raw:
+        raise HTTPException(400, "Empty image file")
+    if len(raw) > MAX_ASSET_BYTES:
+        raise HTTPException(400, "Image must be 2 MB or smaller")
+    mime = _detect_image_mime(raw)
+    if not mime:
+        raise HTTPException(400, "Only PNG, JPEG, WEBP, or GIF images are supported")
+
+    token = secrets.token_urlsafe(18)
+    safe_name = (file.filename or "asset").strip()[:160]
+    row = TemplateAsset(
+        owner_id=user.id,
+        token=token,
+        filename=safe_name,
+        mime_type=mime,
+        size_bytes=len(raw),
+        data=raw,
+    )
+    db.add(row)
+    await db.commit()
+
+    # Build absolute HTTPS/HTTP URL so Gmail & Outlook render the image cleanly
+    base = str(request.base_url).rstrip("/")
+    forwarded_proto = request.headers.get("x-forwarded-proto")
+    if forwarded_proto == "https" and base.startswith("http://"):
+        base = "https://" + base[7:]
+    url = f"{base}/api/crm/template-library/assets/{token}"
+    return {"token": token, "url": url, "mime_type": mime, "size_bytes": len(raw), "filename": safe_name}
+
+
+@public_router.get("/assets/{token}")
+async def serve_template_asset(token: str, db: AsyncSession = Depends(get_db)):
+    """Public read endpoint so email clients (Gmail/Outlook) can display uploaded logos/banners."""
+    row = (
+        await db.execute(select(TemplateAsset).where(TemplateAsset.token == token))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Asset not found")
+    return Response(
+        content=row.data,
+        media_type=row.mime_type,
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/render")
@@ -175,7 +246,6 @@ async def apply_template_to_campaign(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Insert a rendered template (with {{merge_tags}} preserved) as a campaign Sequence step."""
     campaign = (await db.execute(select(Campaign).where(Campaign.id == payload.campaign_id))).scalar_one_or_none()
     ensure_owner(campaign, user, "Campaign not found")
 
@@ -198,7 +268,6 @@ async def apply_template_to_campaign(
         wait_days_after_previous=int(payload.wait_days_after_previous or 0),
     )
     db.add(seq)
-    # Adding a new step to an already approved campaign safely requires re-approval
     reapproval_required = invalidate_campaign_approval(campaign)
     await db.commit()
     await db.refresh(seq)

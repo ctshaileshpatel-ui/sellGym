@@ -2254,3 +2254,26 @@ class DateAutomationRun(Base):
 
     automation = relationship("DateAutomation", back_populates="runs")
 
+
+class TemplateAsset(Base):
+    """Persistent uploaded images (logo / hero banner) for CRM Template Studio.
+
+    Stored in PostgreSQL so Render's ephemeral disk never wipes uploaded logos
+    or hero banners used inside live sent emails.
+    """
+
+    __tablename__ = "crm_template_asset"
+    __table_args__ = (
+        Index("ix_crm_tpl_asset_owner", "owner_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(48), unique=True, nullable=False, index=True)
+    filename = Column(String(180), nullable=False)
+    mime_type = Column(String(64), nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+

@@ -178,6 +178,180 @@ ADMIN_MARKETING_TEMPLATES: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "reply-first-founder-note",
+        "name": "Simple Founder Question (High Reply)",
+        "audience": "Business Owners & Decision-Makers",
+        "purpose": "Short, human-feeling plain note engineered to earn genuine replies with zero hype.",
+        "badge_color": BRAND_LIME,
+        "default_subject": "Quick question for {{companyname}}",
+        "field_definitions": [
+            {"key": "badge_text", "label": "Hero Badge", "type": "text"},
+            {"key": "headline", "label": "Hero Headline", "type": "text"},
+            {"key": "greeting", "label": "Greeting", "type": "text"},
+            {"key": "intro", "label": "Short Message", "type": "textarea"},
+            {"key": "closing", "label": "Reply Question", "type": "textarea"},
+            {"key": "cta_label", "label": "CTA Button Label", "type": "text"},
+            {"key": "cta_url", "label": "CTA URL", "type": "url"},
+            {"key": "signature_name", "label": "Signature Name", "type": "text"},
+            {"key": "signature_title", "label": "Signature Title", "type": "text"},
+        ],
+        "default_fields": {
+            "badge_text": "QUICK NOTE",
+            "headline": "Still chasing follow-ups & client greetings manually?",
+            "greeting": "Hi {{name}},",
+            "intro": (
+                "Quick question — how does {{companyname}} handle branded follow-ups, country-wise "
+                "holiday greetings, and invoice reminders right now? Most teams tell us it's scattered "
+                "across Gmail drafts and spreadsheets."
+            ),
+            "closing": (
+                "If you'd like to see a 60-second look at how sellGym keeps contacts, animated brand "
+                "templates, and polite follow-ups in one clean screen, just reply 'yes' — happy to share."
+            ),
+            "cta_label": "See How sellGym Works",
+            "cta_url": "https://www.sellgym.in/solutions",
+            "signature_name": "Shailesh Patel",
+            "signature_title": "Founder, sellGym",
+        },
+    },
+    {
+        "id": "animated-brand-showcase",
+        "name": "3-Pane Animated Brand Studio",
+        "audience": "Marketing & Client Teams",
+        "purpose": "High-CTR showcase of 5 animated templates + drag-and-drop logo/banner upload.",
+        "badge_color": BRAND_LIME,
+        "default_subject": "Branded emails for {{companyname}} in 60 seconds",
+        "field_definitions": [
+            {"key": "badge_text", "label": "Hero Badge", "type": "text"},
+            {"key": "headline", "label": "Hero Headline", "type": "text"},
+            {"key": "greeting", "label": "Greeting", "type": "text"},
+            {"key": "intro", "label": "Opening Paragraph", "type": "textarea"},
+            {"key": "closing", "label": "Reply-Driven Closing", "type": "textarea"},
+            {"key": "cta_label", "label": "CTA Button Label", "type": "text"},
+            {"key": "cta_url", "label": "CTA URL", "type": "url"},
+            {"key": "signature_name", "label": "Signature Name", "type": "text"},
+            {"key": "signature_title", "label": "Signature Title", "type": "text"},
+        ],
+        "default_fields": {
+            "badge_text": "NEW · TEMPLATE STUDIO",
+            "headline": "Drag in your logo & send animated brand emails",
+            "greeting": "Hi {{name}},",
+            "intro": (
+                "Most email tools force you to paste image URLs or settle for plain, boxy emails. "
+                "Inside sellGym's new 3-pane Studio, just drop your logo & banner, pick from 6 distinct "
+                "layouts (including 5 animated styles), and preview Desktop & Mobile live."
+            ),
+            "closing": "Want me to mock up one branded template with {{companyname}}'s colors? Just hit reply.",
+            "cta_label": "Try Studio Free (14 Days)",
+            "cta_url": DEFAULT_CTA_URL,
+            "signature_name": "Shailesh Patel",
+            "signature_title": "Founder, sellGym",
+        },
+    },
+    {
+        "id": "country-festival-engine",
+        "name": "Country-Wise Festival Greetings",
+        "audience": "Global & Multi-Country Teams",
+        "purpose": "High-engagement angle: Diwali to India, Christmas to US/UK/AU/DE, Eid to MENA automatically.",
+        "badge_color": BRAND_LIME,
+        "default_subject": "Right greeting, right country for {{companyname}}",
+        "field_definitions": [
+            {"key": "badge_text", "label": "Hero Badge", "type": "text"},
+            {"key": "headline", "label": "Hero Headline", "type": "text"},
+            {"key": "greeting", "label": "Greeting", "type": "text"},
+            {"key": "intro", "label": "Opening Paragraph", "type": "textarea"},
+            {"key": "closing", "label": "Reply Prompt", "type": "textarea"},
+            {"key": "cta_label", "label": "CTA Button Label", "type": "text"},
+            {"key": "cta_url", "label": "CTA URL", "type": "url"},
+            {"key": "signature_name", "label": "Signature Name", "type": "text"},
+            {"key": "signature_title", "label": "Signature Title", "type": "text"},
+        ],
+        "default_fields": {
+            "badge_text": "SMART GLOBAL CRM",
+            "headline": "Send Diwali to India & Christmas to the US — automatically",
+            "greeting": "Hi {{name}},",
+            "intro": (
+                "If {{companyname}} works with clients across countries, manual festival wishes always get missed. "
+                "sellGym filters contacts by country and local timezone so every client receives the right seasonal "
+                "greeting once a year — inside a campaign you explicitly approve."
+            ),
+            "closing": "Which countries are most of your clients in? Reply and I'll share a ready setup.",
+            "cta_label": "Explore Country Greetings",
+            "cta_url": "https://www.sellgym.in/solutions",
+            "signature_name": "Shailesh Patel",
+            "signature_title": "Founder, sellGym",
+        },
+    },
+    {
+        "id": "invoice-followup-helper",
+        "name": "Polite Payment Follow-Ups",
+        "audience": "Founders, Freelancers & Teams",
+        "purpose": "Revenue-recovery pitch: scheduled due, +7d overdue, and friendly final payment reminders.",
+        "badge_color": BRAND_LIME,
+        "default_subject": "Stop awkward overdue invoice emails",
+        "field_definitions": [
+            {"key": "badge_text", "label": "Hero Badge", "type": "text"},
+            {"key": "headline", "label": "Hero Headline", "type": "text"},
+            {"key": "greeting", "label": "Greeting", "type": "text"},
+            {"key": "intro", "label": "Opening Paragraph", "type": "textarea"},
+            {"key": "closing", "label": "Reply Prompt", "type": "textarea"},
+            {"key": "cta_label", "label": "CTA Button Label", "type": "text"},
+            {"key": "cta_url", "label": "CTA URL", "type": "url"},
+            {"key": "signature_name", "label": "Signature Name", "type": "text"},
+            {"key": "signature_title", "label": "Signature Title", "type": "text"},
+        ],
+        "default_fields": {
+            "badge_text": "PAYMENT FOLLOW-UPS",
+            "headline": "Polite, scheduled invoice reminders that get replies",
+            "greeting": "Hi {{name}},",
+            "intro": (
+                "Chasing unpaid invoices manually wastes hours every month. sellGym includes structured "
+                "Invoice Spotlight templates ({{amount}}, {{invoice_no}}, {{due_date}}) and scheduled "
+                "due / +7d overdue follow-ups that stop the instant a client replies."
+            ),
+            "closing": "Are you currently tracking payment reminders manually? Reply 'yes' if you want a quick demo.",
+            "cta_label": "Preview Payment Templates",
+            "cta_url": "https://www.sellgym.in/solutions",
+            "signature_name": "Shailesh Patel",
+            "signature_title": "Founder, sellGym",
+        },
+    },
+    {
+        "id": "visual-flow-optout-trust",
+        "name": "Visual Sequences + Opt-Out Trust",
+        "audience": "Deliverability-Focused Teams",
+        "purpose": "Addresses Toni's feedback head-on: visible unsubscribe on every email + visual flow + Email Health.",
+        "badge_color": BRAND_LIME,
+        "default_subject": "Email automation that respects every recipient",
+        "field_definitions": [
+            {"key": "badge_text", "label": "Hero Badge", "type": "text"},
+            {"key": "headline", "label": "Hero Headline", "type": "text"},
+            {"key": "greeting", "label": "Greeting", "type": "text"},
+            {"key": "intro", "label": "Opening Paragraph", "type": "textarea"},
+            {"key": "closing", "label": "Reply Prompt", "type": "textarea"},
+            {"key": "cta_label", "label": "CTA Button Label", "type": "text"},
+            {"key": "cta_url", "label": "CTA URL", "type": "url"},
+            {"key": "signature_name", "label": "Signature Name", "type": "text"},
+            {"key": "signature_title", "label": "Signature Title", "type": "text"},
+        ],
+        "default_fields": {
+            "badge_text": "BUILT FOR TRUST",
+            "headline": "Visual flows, Email Health & guaranteed visible unsubscribe",
+            "greeting": "Hi {{name}},",
+            "intro": (
+                "Nothing hurts a brand faster than missing an opt-out link or sending a follow-up after "
+                "someone already replied. Every sellGym campaign runs on a visual dotted-grid flow builder, "
+                "enforces explicit approval before sending, checks Email Health, and guarantees a visible "
+                "Unsubscribe link in every email footer."
+            ),
+            "closing": "Curious how clean your current campaign setup is? Hit reply or test free for 14 days — no card required.",
+            "cta_label": "Start Free — Zero Risk",
+            "cta_url": DEFAULT_CTA_URL,
+            "signature_name": "Shailesh Patel",
+            "signature_title": "Founder, sellGym",
+        },
+    },
+    {
         "id": "trial-nudge-14d",
         "name": "14-Day Trial Nudge",
         "audience": "Prospects & Potential Customers",
@@ -383,9 +557,10 @@ def _email_shell_close(*, cta_label: str, cta_url: str, sig_name: str, sig_title
           </tr>
           <!-- Footer -->
           <tr>
-            <td class="sg-pad" style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;font-size:11px;line-height:17px;color:#64748b;">
-              Sent by <strong>sellGym</strong> &middot; Disciplined B2B cold outreach automation &middot;
-              <a href="{_esc(DEFAULT_CTA_URL)}" target="_blank" rel="noopener noreferrer" style="color:{BRAND_NAVY};text-decoration:underline;">sellgym.in</a>
+            <td class="sg-pad" style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;font-size:11px;line-height:17px;color:#64748b;text-align:center;">
+              Sent by <strong>sellGym</strong> &middot; Unified Client CRM, Branded Email Studio &amp; Follow-Up Automation &middot;
+              <a href="{_esc(DEFAULT_CTA_URL)}" target="_blank" rel="noopener noreferrer" style="color:{BRAND_NAVY};text-decoration:underline;">sellgym.in</a><br />
+              Don&#39;t want future emails? Reply &ldquo;unsubscribe&rdquo; or use the one-click Unsubscribe link added automatically on send.
             </td>
           </tr>
         </table>
@@ -556,7 +731,7 @@ def render_admin_marketing_html(
               <p style="margin:0;font-size:14px;line-height:22px;color:{BRAND_TEXT};">{r("closing")}</p>
             </td>
           </tr>"""
-    else:  # trial-nudge-14d
+    elif template_id == "trial-nudge-14d":
         body = f"""
           <tr>
             <td class="sg-pad" style="padding:26px 28px 10px;">
@@ -585,6 +760,20 @@ def render_admin_marketing_html(
               </table>
 
               <p style="margin:0;font-size:14px;line-height:22px;color:{BRAND_TEXT};">{r("closing")}</p>
+            </td>
+          </tr>"""
+    else:
+        # Clean high-CTR reply-focused layout for the 5 new marketing templates
+        body = f"""
+          <tr>
+            <td class="sg-pad" style="padding:26px 28px 10px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:23px;font-weight:700;color:{BRAND_NAVY};">{r("greeting")}</p>
+              <p style="margin:0 0 16px;font-size:14px;line-height:22px;color:{BRAND_MUTED};">{r("intro")}</p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:16px;background-color:{BRAND_BG};border-left:4px solid {BRAND_LIME};border-radius:0 10px 10px 0;">
+                <tr>
+                  <td style="padding:14px 16px;font-size:13px;line-height:20px;font-weight:700;color:{BRAND_NAVY};">{r("closing")}</td>
+                </tr>
+              </table>
             </td>
           </tr>"""
 

@@ -15,9 +15,10 @@ import {
   RiBookmarkLine,
   RiAlertLine,
   RiSparkling2Line,
-  RiImageLine,
+  RiUploadCloud2Line,
   RiLinksLine,
   RiShieldCheckLine,
+  RiLayoutMasonryLine,
 } from 'react-icons/ri';
 import { api } from '../api';
 
@@ -31,8 +32,10 @@ const MERGE_TAGS = [
   '{{unsubscribe_link}}',
 ];
 
-const EMPTY_FIELDS = {
+const BLANK_FIELDS = {
+  layout_style: 'banner_hero',
   brand_name: 'Your Brand',
+  badge_text: 'UPDATE',
   logo_url: '',
   hero_image_url: '',
   website_url: '',
@@ -45,26 +48,113 @@ const EMPTY_FIELDS = {
   text_color: '#1E293B',
   content_padding: 28,
   animation_style: '',
+  callout_text: '',
   show_unsubscribe: true,
-  subject: '',
-  heading: '',
-  body: '',
-  cta_label: '',
+  subject: 'Quick update for {{company}}, {{name}}',
+  heading: 'Your Headline Here',
+  body: 'Hi {{name}},\n\nWrite your custom message for {{company}} here.\n\nJust reply to this email if you have any questions.',
+  cta_label: 'Learn More',
   cta_url: '',
   signature_name: 'Your Team',
-  footer_text: '',
+  footer_text: 'Thank you for staying connected.',
 };
 
+function DropZone({ label, value, onUploaded, onClear, onError }) {
+  const inputRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  const handleFile = async (file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onError('Please drop a PNG, JPG, WEBP, or GIF image.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      onError('Image must be 2 MB or smaller.');
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await api.upload('/crm/template-library/upload-asset', file);
+      if (res?.url) onUploaded(res.url);
+    } catch (err) {
+      onError(err?.message || 'Image upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-bold text-slate-700">{label}</span>
+        {value && (
+          <button type="button" onClick={onClear} className="text-[10px] font-semibold text-rose-600 hover:underline">
+            Remove
+          </button>
+        )}
+      </div>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => inputRef.current?.click()}
+        onKeyDown={(e) => e.key === 'Enter' && inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          handleFile(e.dataTransfer.files?.[0]);
+        }}
+        className={`rounded-xl border-2 border-dashed p-3 text-center cursor-pointer transition ${
+          dragging ? 'border-emerald-500 bg-emerald-50' : 'border-slate-300 bg-[#F8FAFC] hover:border-[#062056]'
+        }`}
+      >
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            handleFile(f);
+          }}
+        />
+        {value ? (
+          <div className="flex flex-col items-center gap-1.5">
+            <img src={value} alt={label} className="max-h-14 max-w-full rounded object-contain bg-white border border-slate-200 p-1" />
+            <span className="text-[10px] text-slate-500">Drop or click to replace</span>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-1 py-1 text-slate-500">
+            <RiUploadCloud2Line size={20} className="text-[#062056]" />
+            <span className="text-[11px] font-semibold text-slate-700">
+              {uploading ? 'Uploading…' : 'Drag & drop or click to upload'}
+            </span>
+            <span className="text-[10px] text-slate-400">PNG, JPG, WEBP, GIF · max 2 MB</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function TemplateLibrary() {
-  const [library, setLibrary] = useState({ starters: [], saved: [], categories: [], sample_data: {} });
-  const [activeCategory, setActiveCategory] = useState('Animated');
+  const [library, setLibrary] = useState({ starters: [], saved: [], categories: [], layouts: [] });
+  const [activeCategory, setActiveCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTitle, setSelectedTitle] = useState('');
   const [selectedBaseKey, setSelectedBaseKey] = useState(null);
   const [editingSavedId, setEditingSavedId] = useState(null);
   const [editingSavedCategory, setEditingSavedCategory] = useState('Custom');
-  const [fields, setFields] = useState(EMPTY_FIELDS);
-  const [inspectorTab, setInspectorTab] = useState('brand'); // brand | content | links
+  const [fields, setFields] = useState(BLANK_FIELDS);
+  const [inspectorTab, setInspectorTab] = useState('brand');
+  const [mobilePane, setMobilePane] = useState('preview'); // templates | preview | editor
 
   const [preview, setPreview] = useState({ subject: '', html: '', plain_text: '' });
   const [previewMode, setPreviewMode] = useState('desktop');
@@ -94,13 +184,27 @@ export default function TemplateLibrary() {
     setSelectedBaseKey(isSaved ? tpl.base_template_key || null : tpl.key || null);
     setSaveTitle(isSaved ? tpl.title : `${tpl.title} (My Brand)`);
     setFields({
-      ...EMPTY_FIELDS,
+      ...BLANK_FIELDS,
+      layout_style: isSaved ? tpl.fields?.layout_style || 'banner_hero' : tpl.layout_style || 'banner_hero',
       animation_style: isSaved ? tpl.fields?.animation_style || '' : tpl.animation_style || '',
       ...(isSaved ? tpl.fields : tpl.defaults),
     });
     setNotice('');
     setError('');
+    setMobilePane('preview');
   }, []);
+
+  const handleCreateBlank = () => {
+    setSelectedTitle('Custom Blank Template');
+    setEditingSavedId(null);
+    setEditingSavedCategory('Custom');
+    setSelectedBaseKey(null);
+    setSaveTitle('My Custom Template');
+    setFields({ ...BLANK_FIELDS });
+    setInspectorTab('brand');
+    setMobilePane('editor');
+    setNotice('Started a blank custom template — pick any layout, upload your logo, and save!');
+  };
 
   const loadLibrary = useCallback(async (preserveSelection = false) => {
     try {
@@ -109,7 +213,7 @@ export default function TemplateLibrary() {
         starters: data?.starters || [],
         saved: data?.saved || [],
         categories: data?.categories || [],
-        sample_data: data?.sample_data || {},
+        layouts: data?.layouts || [],
       };
       setLibrary(normalized);
       if (!preserveSelection && normalized.starters.length > 0) {
@@ -128,7 +232,6 @@ export default function TemplateLibrary() {
   }, [loadLibrary]);
 
   useEffect(() => {
-    if (!fields.subject && !fields.body && !fields.heading) return undefined;
     if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
     renderTimerRef.current = setTimeout(async () => {
       setRendering(true);
@@ -155,8 +258,7 @@ export default function TemplateLibrary() {
 
   const categories = useMemo(() => {
     const ordered = ['Animated', 'Payments', 'Festivals', 'Milestones', 'Renewals'];
-    const extra = (library.categories || []).filter((c) => !ordered.includes(c));
-    return ['All', ...ordered.filter((c) => (library.categories || []).includes(c)), ...extra, 'My Saved'];
+    return ['All', ...ordered.filter((c) => (library.categories || []).includes(c)), 'My Saved'];
   }, [library.categories]);
 
   const visibleStarters = useMemo(() => {
@@ -181,10 +283,7 @@ export default function TemplateLibrary() {
     setInspectorTab('content');
     requestAnimationFrame(() => {
       const el = bodyRef.current;
-      if (!el) {
-        updateField('body', `${fields.body}${fields.body ? ' ' : ''}${tag}`);
-        return;
-      }
+      if (!el) return updateField('body', `${fields.body}${fields.body ? ' ' : ''}${tag}`);
       const start = el.selectionStart ?? fields.body.length;
       const end = el.selectionEnd ?? fields.body.length;
       updateField('body', fields.body.slice(0, start) + tag + fields.body.slice(end));
@@ -198,26 +297,22 @@ export default function TemplateLibrary() {
     setBusy(true);
     setError('');
     try {
-      let saved;
-      if (editingSavedId) {
-        saved = await api.put(`/crm/template-library/saved/${editingSavedId}`, {
-          title,
-          category: editingSavedCategory || 'Custom',
-          fields,
-        });
-        setNotice(`Updated "${saved.title}".`);
-      } else {
-        saved = await api.post('/crm/template-library/saved', {
-          title,
-          category: editingSavedCategory || 'Custom',
-          base_template_key: selectedBaseKey,
-          fields,
-        });
-        setEditingSavedId(saved.id);
-        setNotice(`Saved "${saved.title}" to My Saved.`);
-      }
+      const saved = editingSavedId
+        ? await api.put(`/crm/template-library/saved/${editingSavedId}`, {
+            title,
+            category: editingSavedCategory || 'Custom',
+            fields,
+          })
+        : await api.post('/crm/template-library/saved', {
+            title,
+            category: editingSavedCategory || 'Custom',
+            base_template_key: selectedBaseKey,
+            fields,
+          });
+      setEditingSavedId(saved.id);
       setSelectedTitle(saved.title);
       setShowSaveModal(false);
+      setNotice(`Saved "${saved.title}" to My Saved.`);
       await loadLibrary(true);
     } catch (err) {
       setError(err?.message || 'Could not save template');
@@ -280,11 +375,11 @@ export default function TemplateLibrary() {
       setShowCampaignModal(false);
       setNotice(
         res.reapproval_required
-          ? `Added as Step ${res.position + 1}. Campaign paused until you re-approve it.`
-          : `Added as Step ${res.position + 1} with merge tags & opt-out footer.`
+          ? `Added as Step ${res.position + 1}. Campaign paused until re-approved.`
+          : `Added as Step ${res.position + 1} with visible opt-out footer.`
       );
     } catch (err) {
-      setError(err?.message || 'Could not insert template into campaign');
+      setError(err?.message || 'Could not insert template');
     } finally {
       setBusy(false);
     }
@@ -292,81 +387,101 @@ export default function TemplateLibrary() {
 
   return (
     <div className="min-h-0 flex-1 flex flex-col overflow-hidden bg-[#F4F6FB]">
-      {/* Studio Top Bar (Image 2 style) */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      {/* Top Bar */}
+      <div className="shrink-0 bg-white border-b border-slate-200 px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-9 h-9 rounded-xl bg-[#062056] text-[#84F500] flex items-center justify-center shrink-0">
             <RiPaletteLine size={18} />
           </span>
           <div className="min-w-0">
-            <h1 className="text-base font-extrabold text-[#062056] truncate">
+            <h1 className="text-sm sm:text-base font-extrabold text-[#062056] truncate">
               {selectedTitle || 'Branded Template Studio'}
             </h1>
-            <p className="text-[11px] text-slate-500 truncate">
-              5 Animated Branded Templates · Payments · Country Festivals · Visible Unsubscribe Guard
+            <p className="text-[11px] text-slate-500 truncate hidden sm:block">
+              6 Unique Layouts · Drag &amp; Drop Logo/Banner · Visible Unsubscribe Guard
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
-            onClick={() => {
-              setEditingSavedId(null);
-              setSaveTitle(selectedTitle ? `${selectedTitle} (Copy)` : 'My Template');
-              setShowSaveModal(true);
-            }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={handleCreateBlank}
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
           >
-            <RiAddLine size={15} /> Copy
+            <RiAddLine size={15} /> Blank
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => (editingSavedId ? handleSaveTemplate() : setShowSaveModal(true))}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-900 text-white text-xs font-bold hover:opacity-90"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#062056] text-white text-xs font-bold hover:bg-[#0B2F70]"
           >
-            <RiSaveLine size={14} /> {editingSavedId ? 'Update' : 'Save Draft'}
+            <RiSaveLine size={14} /> {editingSavedId ? 'Update' : 'Save'}
           </button>
           <button
             type="button"
             onClick={openCampaignModal}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-sm"
+            className="inline-flex items-center gap-1 px-3 sm:px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-sm"
           >
-            <RiSendPlaneLine size={14} /> Use in Campaign
+            <RiSendPlaneLine size={14} /> Use
           </button>
         </div>
       </div>
 
+      {/* Mobile Pane Switcher (100% responsive on phones!) */}
+      <div className="shrink-0 lg:hidden bg-white border-b border-slate-200 px-3 py-2 grid grid-cols-3 gap-1.5">
+        {[
+          ['templates', 'Templates'],
+          ['preview', 'Preview'],
+          ['editor', 'Customize'],
+        ].map(([k, lbl]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setMobilePane(k)}
+            className={`py-2 rounded-xl text-xs font-bold transition ${
+              mobilePane === k ? 'bg-[#062056] text-white' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {lbl}
+          </button>
+        ))}
+      </div>
+
       {(error || notice) && (
-        <div className="shrink-0 px-4 pt-2.5 space-y-2">
+        <div className="shrink-0 px-3 sm:px-4 pt-2 space-y-1.5">
           {error && (
-            <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-              <RiAlertLine size={15} /> <span className="flex-1">{error}</span>
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+              <RiAlertLine size={15} className="shrink-0" /> <span className="flex-1">{error}</span>
               <button type="button" onClick={() => setError('')}><RiCloseLine size={15} /></button>
             </div>
           )}
           {notice && (
-            <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
-              <RiCheckLine size={15} /> <span className="flex-1">{notice}</span>
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+              <RiCheckLine size={15} className="shrink-0" /> <span className="flex-1">{notice}</span>
               <button type="button" onClick={() => setNotice('')}><RiCloseLine size={15} /></button>
             </div>
           )}
         </div>
       )}
 
-      {/* 3-Pane Studio Body (Image 2 Layout) */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-y-auto lg:overflow-hidden">
-        {/* LEFT PANE: Templates & Blocks */}
-        <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-200 bg-white lg:overflow-y-auto p-3.5 space-y-3">
+      {/* 3-Pane Studio */}
+      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
+        {/* LEFT PANE: Clean Stacked Template Cards */}
+        <aside
+          className={`${
+            mobilePane === 'templates' ? 'flex' : 'hidden'
+          } lg:flex lg:col-span-3 flex-col min-h-0 border-r border-slate-200 bg-white p-3.5 gap-3 overflow-y-auto pb-24 lg:pb-6`}
+        >
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search templates..."
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full shrink-0 px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 shrink-0">
             {categories.map((cat) => (
               <button
                 key={cat}
@@ -383,18 +498,18 @@ export default function TemplateLibrary() {
             ))}
           </div>
 
-          <div className="space-y-2 pb-4">
-            {loading && <div className="text-xs text-slate-400 py-4">Loading…</div>}
+          <div className="space-y-2">
+            {loading && <div className="text-xs text-slate-400 py-4 text-center">Loading…</div>}
             {visibleSaved.map((tpl) => (
               <div
                 key={`saved-${tpl.id}`}
-                className={`rounded-xl border p-2.5 transition ${
+                className={`rounded-xl border p-3 transition ${
                   editingSavedId === tpl.id ? 'border-emerald-500 bg-emerald-50/40' : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <button type="button" onClick={() => selectTemplate(tpl, { isSaved: true })} className="w-full text-left">
+                <button type="button" onClick={() => selectTemplate(tpl, { isSaved: true })} className="w-full text-left space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase text-indigo-700 flex items-center gap-1">
+                    <span className="text-[10px] font-bold uppercase text-indigo-700 inline-flex items-center gap-1">
                       <RiBookmarkLine size={11} /> Saved
                     </span>
                     <button
@@ -406,13 +521,15 @@ export default function TemplateLibrary() {
                       className="text-rose-500 hover:text-rose-700"
                       aria-label="Delete saved template"
                     >
-                      <RiDeleteBinLine size={12} />
+                      <RiDeleteBinLine size={13} />
                     </button>
                   </div>
-                  <div className="text-xs font-bold text-slate-900 mt-1 truncate">{tpl.title}</div>
+                  <div className="text-xs font-bold text-[#062056] leading-snug">{tpl.title}</div>
+                  <div className="text-[11px] text-slate-500 truncate">{tpl.fields?.subject || ''}</div>
                 </button>
               </div>
             ))}
+
             {visibleStarters.map((tpl) => {
               const selected = !editingSavedId && selectedBaseKey === tpl.key;
               return (
@@ -420,22 +537,24 @@ export default function TemplateLibrary() {
                   key={tpl.key}
                   type="button"
                   onClick={() => selectTemplate(tpl, { isSaved: false })}
-                  className={`w-full text-left rounded-xl border p-2.5 transition ${
-                    selected ? 'border-emerald-500 bg-emerald-50/40 ring-1 ring-emerald-500/20' : 'border-slate-200 bg-white hover:border-slate-300'
+                  className={`w-full text-left rounded-xl border p-3 space-y-1.5 transition ${
+                    selected
+                      ? 'border-emerald-500 bg-emerald-50/40 ring-1 ring-emerald-500/20'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 inline-flex items-center gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 inline-flex items-center gap-1 shrink-0">
                       {tpl.animated && <RiSparkling2Line size={10} className="text-amber-500" />}
                       {tpl.category}
                     </span>
-                    <div className="flex gap-1">
+                    <div className="flex gap-1 shrink-0">
                       <span className="w-2.5 h-2.5 rounded-full border border-black/10" style={{ backgroundColor: tpl.defaults?.primary_color || '#062056' }} />
                       <span className="w-2.5 h-2.5 rounded-full border border-black/10" style={{ backgroundColor: tpl.defaults?.accent_color || '#10B981' }} />
                     </div>
                   </div>
-                  <div className="text-xs font-bold text-[#062056] mt-1.5 truncate">{tpl.title}</div>
-                  <div className="text-[11px] text-slate-500 truncate mt-0.5">{tpl.defaults?.subject || ''}</div>
+                  <div className="text-xs font-bold text-[#062056] leading-snug">{tpl.title}</div>
+                  <div className="text-[11px] text-slate-500 truncate">{tpl.defaults?.subject || ''}</div>
                 </button>
               );
             })}
@@ -443,8 +562,12 @@ export default function TemplateLibrary() {
         </aside>
 
         {/* CENTER PANE: Clean Live Canvas Preview */}
-        <main className="lg:col-span-6 bg-[#EEF1F7] flex flex-col min-h-[520px] lg:overflow-hidden">
-          <div className="shrink-0 bg-white/90 border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        <main
+          className={`${
+            mobilePane === 'preview' ? 'flex' : 'hidden'
+          } lg:flex lg:col-span-6 flex-col min-h-0 bg-[#EEF1F7] overflow-hidden`}
+        >
+          <div className="shrink-0 bg-white border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -498,26 +621,30 @@ export default function TemplateLibrary() {
               <strong className="text-slate-400 mr-1">Subject:</strong>
               {preview.subject || '—'}
             </span>
-            {rendering && <span className="text-[11px] text-slate-400">Updating…</span>}
+            {rendering && <span className="text-[11px] text-slate-400 shrink-0">Updating…</span>}
           </div>
 
-          <div className="flex-1 min-h-0 p-4 flex justify-center overflow-y-auto pb-20 lg:pb-6">
+          <div className="flex-1 min-h-0 p-3 sm:p-5 flex justify-center overflow-y-auto pb-24 lg:pb-8">
             <iframe
               title="Live template preview"
-              srcDoc={preview.html || '<p style="font-family:sans-serif;padding:24px;color:#64748b;">Select a template.</p>'}
+              srcDoc={preview.html || ''}
               sandbox=""
               className={`bg-white rounded-2xl border border-slate-200 shadow-md transition-all duration-200 ${
-                previewMode === 'mobile' ? 'w-[375px] max-w-full' : 'w-full max-w-[660px]'
-              } h-[600px]`}
+                previewMode === 'mobile' ? 'w-[360px] max-w-full' : 'w-full max-w-[660px]'
+              } h-[620px] shrink-0`}
             />
           </div>
         </main>
 
-        {/* RIGHT PANE: Properties Inspector (Image 2 style) */}
-        <aside className="lg:col-span-3 border-t lg:border-t-0 lg:border-l border-slate-200 bg-white lg:overflow-y-auto p-4 pb-24 lg:pb-8 space-y-4">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 text-[11px] font-bold">
+        {/* RIGHT PANE: Drag & Drop + Layout + Design Inspector */}
+        <aside
+          className={`${
+            mobilePane === 'editor' ? 'flex' : 'hidden'
+          } lg:flex lg:col-span-3 flex-col min-h-0 border-l border-slate-200 bg-white p-4 pb-28 lg:pb-16 gap-4 overflow-y-auto`}
+        >
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 text-[11px] font-bold shrink-0">
             {[
-              ['brand', 'Brand'],
+              ['brand', 'Design'],
               ['content', 'Copy'],
               ['links', 'Links'],
             ].map(([k, lbl]) => (
@@ -535,9 +662,34 @@ export default function TemplateLibrary() {
           </div>
 
           {inspectorTab === 'brand' && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <label className="block">
-                <span className="text-[11px] font-bold text-slate-600">Brand Name</span>
+                <span className="text-[11px] font-bold text-slate-700 inline-flex items-center gap-1">
+                  <RiLayoutMasonryLine size={13} /> Layout Style
+                </span>
+                <select
+                  value={fields.layout_style || 'banner_hero'}
+                  onChange={(e) => updateField('layout_style', e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs font-medium"
+                >
+                  {(library.layouts?.length
+                    ? library.layouts
+                    : [
+                        { key: 'banner_hero', label: 'Gradient Banner Hero' },
+                        { key: 'split_card', label: 'Editorial Callout Card' },
+                        { key: 'festive_ornament', label: 'Festive Framed Card' },
+                        { key: 'invoice_receipt', label: 'Invoice Summary Card' },
+                        { key: 'executive_letter', label: 'Executive Letter' },
+                        { key: 'minimal_reply', label: 'Minimal High-Reply' },
+                      ]
+                  ).map((l) => (
+                    <option key={l.key} value={l.key}>{l.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[11px] font-bold text-slate-700">Brand Name</span>
                 <input
                   type="text"
                   value={fields.brand_name}
@@ -545,40 +697,44 @@ export default function TemplateLibrary() {
                   className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs"
                 />
               </label>
+
+              <DropZone
+                label="Brand Logo"
+                value={fields.logo_url}
+                onUploaded={(url) => {
+                  updateField('logo_url', url);
+                  setNotice('Logo uploaded & embedded cleanly!');
+                }}
+                onClear={() => updateField('logo_url', '')}
+                onError={(msg) => setError(msg)}
+              />
+
+              <DropZone
+                label="Hero Banner Image (optional)"
+                value={fields.hero_image_url}
+                onUploaded={(url) => {
+                  updateField('hero_image_url', url);
+                  setNotice('Hero banner uploaded!');
+                }}
+                onClear={() => updateField('hero_image_url', '')}
+                onError={(msg) => setError(msg)}
+              />
+
               <label className="block">
-                <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1"><RiImageLine size={13} /> Logo URL (https://)</span>
-                <input
-                  type="url"
-                  placeholder="https://yourbrand.com/logo.png"
-                  value={fields.logo_url}
-                  onChange={(e) => updateField('logo_url', e.target.value)}
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1"><RiImageLine size={13} /> Hero Banner URL (optional)</span>
-                <input
-                  type="url"
-                  placeholder="https://yourbrand.com/banner.jpg"
-                  value={fields.hero_image_url}
-                  onChange={(e) => updateField('hero_image_url', e.target.value)}
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-bold text-slate-600">Animation Style</span>
+                <span className="text-[11px] font-bold text-slate-700">Animation Style</span>
                 <select
                   value={fields.animation_style || ''}
                   onChange={(e) => updateField('animation_style', e.target.value)}
                   className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs"
                 >
                   <option value="">Static (Classic)</option>
-                  <option value="shimmer_hero">Shimmer Gradient Header</option>
+                  <option value="shimmer_hero">Shimmer Gradient Banner</option>
                   <option value="pulse_accent">Pulsing CTA Button</option>
                   <option value="festive_glow">Festive Glow Frame</option>
                   <option value="status_badge">Invoice Spotlight</option>
                 </select>
               </label>
+
               <div className="grid grid-cols-2 gap-2">
                 {[
                   ['primary_color', 'Primary'],
@@ -605,14 +761,15 @@ export default function TemplateLibrary() {
                   </label>
                 ))}
               </div>
+
               <label className="block">
-                <div className="flex justify-between text-[11px] font-bold text-slate-600">
+                <div className="flex justify-between text-[11px] font-bold text-slate-700">
                   <span>Content Padding</span>
                   <span>{fields.content_padding}px</span>
                 </div>
                 <input
                   type="range"
-                  min={12}
+                  min={14}
                   max={48}
                   value={fields.content_padding}
                   onChange={(e) => updateField('content_padding', Number(e.target.value))}
@@ -625,7 +782,17 @@ export default function TemplateLibrary() {
           {inspectorTab === 'content' && (
             <div className="space-y-3">
               <label className="block">
-                <span className="text-[11px] font-bold text-slate-600">Subject</span>
+                <span className="text-[11px] font-bold text-slate-700">Badge Pill (optional)</span>
+                <input
+                  type="text"
+                  placeholder="e.g. JUST LAUNCHED"
+                  value={fields.badge_text || ''}
+                  onChange={(e) => updateField('badge_text', e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-bold text-slate-700">Subject</span>
                 <input
                   type="text"
                   value={fields.subject}
@@ -634,7 +801,7 @@ export default function TemplateLibrary() {
                 />
               </label>
               <label className="block">
-                <span className="text-[11px] font-bold text-slate-600">Heading</span>
+                <span className="text-[11px] font-bold text-slate-700">Heading</span>
                 <input
                   type="text"
                   value={fields.heading}
@@ -643,7 +810,7 @@ export default function TemplateLibrary() {
                 />
               </label>
               <div>
-                <span className="text-[11px] font-bold text-slate-600 block mb-1">Insert Variable</span>
+                <span className="text-[11px] font-bold text-slate-700 block mb-1">Insert Variable</span>
                 <div className="flex flex-wrap gap-1 mb-2">
                   {MERGE_TAGS.map((tag) => (
                     <button
@@ -658,14 +825,25 @@ export default function TemplateLibrary() {
                 </div>
                 <textarea
                   ref={bodyRef}
-                  rows={7}
+                  rows={6}
                   value={fields.body}
                   onChange={(e) => updateField('body', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs leading-relaxed"
                 />
               </div>
+              {fields.layout_style === 'split_card' && (
+                <label className="block">
+                  <span className="text-[11px] font-bold text-slate-700">Callout Highlight Box</span>
+                  <textarea
+                    rows={2}
+                    value={fields.callout_text || ''}
+                    onChange={(e) => updateField('callout_text', e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs"
+                  />
+                </label>
+              )}
               <label className="block">
-                <span className="text-[11px] font-bold text-slate-600">Signature</span>
+                <span className="text-[11px] font-bold text-slate-700">Signature</span>
                 <input
                   type="text"
                   value={fields.signature_name}
@@ -674,7 +852,7 @@ export default function TemplateLibrary() {
                 />
               </label>
               <label className="block">
-                <span className="text-[11px] font-bold text-slate-600">Footer Note</span>
+                <span className="text-[11px] font-bold text-slate-700">Footer Note</span>
                 <input
                   type="text"
                   value={fields.footer_text}
@@ -697,7 +875,7 @@ export default function TemplateLibrary() {
                 ['twitter_url', 'X / Twitter URL', 'https://x.com/...'],
               ].map(([k, lbl, ph]) => (
                 <label key={k} className="block">
-                  <span className="text-[11px] font-bold text-slate-600">{lbl}</span>
+                  <span className="text-[11px] font-bold text-slate-700">{lbl}</span>
                   <input
                     type={k === 'cta_label' ? 'text' : 'url'}
                     placeholder={ph}
@@ -710,8 +888,7 @@ export default function TemplateLibrary() {
             </div>
           )}
 
-          {/* Always-visible Opt-Out Compliance Guard Toggle */}
-          <div className="pt-3 border-t border-slate-100">
+          <div className="pt-3 border-t border-slate-100 shrink-0">
             <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -721,9 +898,9 @@ export default function TemplateLibrary() {
               />
               <div className="text-[11px] text-emerald-900 leading-snug">
                 <div className="font-bold flex items-center gap-1">
-                  <RiShieldCheckLine size={13} /> Include Unsubscribe Link
+                  <RiShieldCheckLine size={13} /> Visible Unsubscribe Link
                 </div>
-                Adds a subtle visible opt-out footer. Even if toggled off, sellGym still auto-appends one when sending campaigns.
+                Included automatically on every campaign send.
               </div>
             </label>
           </div>
@@ -765,7 +942,7 @@ export default function TemplateLibrary() {
               <button type="button" onClick={() => setShowCampaignModal(false)}><RiCloseLine size={20} /></button>
             </div>
             <p className="text-xs text-slate-600">
-              Adds this branded HTML template as the next sequence step with merge tags and opt-out footer preserved.
+              Adds this branded HTML template as the next sequence step with merge tags and a visible unsubscribe link.
             </p>
             <label className="block">
               <span className="text-xs font-semibold text-slate-700">Target Campaign</span>

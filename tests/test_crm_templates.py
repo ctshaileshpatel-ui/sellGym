@@ -212,3 +212,57 @@ async def test_apply_to_campaign_inserts_html_step_and_invalidates_approval(sess
     assert seq.wait_days_after_previous == 7
     assert "{{name}}" in seq.subject
     assert "{{renewal_date}}" in seq.body
+
+
+@pytest.mark.asyncio
+async def test_6_distinct_layouts_upload_asset_and_admin_marketing_templates(session: AsyncSession):
+    from app.admin_marketing_templates import list_admin_marketing_templates, render_admin_marketing_html
+    from app.routers.crm_templates import public_router
+
+    # 1. All 6 layouts produce distinct HTML signatures
+    layouts = ["banner_hero", "split_card", "festive_ornament", "invoice_receipt", "executive_letter", "minimal_reply"]
+    rendered = {
+        lay: render_crm_template({"layout_style": lay, "subject": "Hi", "heading": "H", "body": "B"}, sample_mode=True)["html"]
+        for lay in layouts
+    }
+    assert len(set(rendered.values())) == 6
+    assert "border:1px dashed" in rendered["festive_ornament"]
+    assert "Invoice" in rendered["invoice_receipt"]
+    assert "border-left:6px solid" in rendered["split_card"]
+
+    # 2. All 8 admin marketing templates render cleanly with visible opt-out note
+    admin_tpls = list_admin_marketing_templates()
+    assert len(admin_tpls) == 8
+    for t in admin_tpls:
+        out = render_admin_marketing_html(t["id"], sample_mode=True)
+        assert "unsubscribe" in out["html"].lower(), f"Missing opt-out in {t['id']}"
+
+    # 3. Upload asset endpoint validates image bytes & serves publicly via token
+    alice = User(email="alice_img@example.com", username="alice_img", role="user", is_active=True)
+    session.add(alice)
+    await session.commit()
+    await session.refresh(alice)
+
+    app = _make_app(session, alice)
+    app.include_router(public_router)
+
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://app.sellgym.in") as client:
+        bad = await client.post(
+            "/api/crm/template-library/upload-asset",
+            files={"file": ("evil.txt", b"not an image", "text/plain")},
+        )
+        assert bad.status_code == 400
+
+        ok = await client.post(
+            "/api/crm/template-library/upload-asset",
+            files={"file": ("logo.png", png_bytes, "image/png")},
+        )
+        assert ok.status_code == 201
+        data = ok.json()
+        assert data["url"].startswith("https://app.sellgym.in/api/crm/template-library/assets/")
+
+        served = await client.get(f"/api/crm/template-library/assets/{data['token']}")
+        assert served.status_code == 200
+        assert served.headers["content-type"] == "image/png"
+        assert served.content == png_bytes
