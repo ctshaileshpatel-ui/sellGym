@@ -1,4 +1,4 @@
-"""Role-adaptive Workspace, Checklists (Pending/Received), Templates & WhatsApp links API."""
+"""Workspace Checklists (Pending/Received) & Email Reminder Templates API."""
 from __future__ import annotations
 
 import datetime as dt
@@ -96,9 +96,6 @@ def _serialize_checklist(
     if lead is not None:
         msg_text = _build_reminder_message(lead, checklist, pending_labels)
         email_tpl = _build_email_reminder_body(lead, checklist, pending_labels)
-        digits = _digits_only_phone(lead.phone)
-        if digits:
-            wa_url = f"https://wa.me/{digits}?text={quote(msg_text)}"
 
     return {
         "id": checklist.id,

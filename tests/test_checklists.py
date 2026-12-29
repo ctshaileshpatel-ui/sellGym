@@ -64,7 +64,7 @@ async def test_workspace_role_switching_and_checklist_lifecycle(session: AsyncSe
         assert cc["title"] == "New Client Onboarding"
         assert cc["pending_count"] == 4
         assert cc["overdue"] is True
-        assert cc["whatsapp_url"].startswith("https://wa.me/919876543210?text=")
+        assert cc["whatsapp_url"] is None
         assert "Signed" in cc["reminder_text"]
 
         # Mark first 3 items received, last item waived -> auto-completes parent

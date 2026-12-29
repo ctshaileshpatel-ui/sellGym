@@ -23,7 +23,7 @@ const STAGE_OPTIONS = [
 const NOTE_TYPES = [
   { value: 'note', label: 'Note' },
   { value: 'call', label: 'Call' },
-  { value: 'whatsapp', label: 'WhatsApp' },
+  { value: 'email', label: 'Email' },
   { value: 'meeting', label: 'Meeting' },
   { value: 'renewal', label: 'Renewal' },
   { value: 'document', label: 'Document' },
@@ -193,7 +193,7 @@ export default function ClientCrmCard({ leadId }) {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Phone / WhatsApp</label>
+            <label className="block font-semibold text-slate-700 mb-1">Phone</label>
             <input
               type="text"
               value={form.phone}
@@ -330,7 +330,7 @@ export default function ClientCrmCard({ leadId }) {
             type="text"
             value={noteBody}
             onChange={(e) => setNoteBody(e.target.value)}
-            placeholder="Log a call, WhatsApp chat, document received, or renewal note..."
+            placeholder="Log a call, email reply, document received, or renewal note..."
             className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm"
           />
           <button

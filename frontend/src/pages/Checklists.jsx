@@ -6,7 +6,6 @@ import {
   RiAlertLine,
   RiAddLine,
   RiDeleteBinLine,
-  RiWhatsappLine,
   RiFileCopyLine,
   RiCheckLine,
   RiCloseLine,
@@ -434,29 +433,12 @@ export default function Checklists() {
 
                       {/* Reminder Actions */}
                       <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
-                        {cc.whatsapp_url ? (
-                          <a
-                            href={cc.whatsapp_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold no-underline hover:no-underline"
-                          >
-                            <RiWhatsappLine size={14} /> Remind on WhatsApp
-                          </a>
-                        ) : (
-                          <Link
-                            to={`/leads/${cc.lead_id}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-medium no-underline hover:no-underline"
-                          >
-                            <RiWhatsappLine size={14} /> Add phone for WhatsApp
-                          </Link>
-                        )}
                         <button
                           type="button"
                           onClick={() => copyText(`em-${cc.id}`, `Subject: ${cc.email_reminder.subject}\n\n${cc.email_reminder.body}`)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#062056] hover:bg-[#0B2F70] text-white text-xs font-semibold"
                         >
-                          {copiedId === `em-${cc.id}` ? <RiCheckLine size={14} className="text-emerald-600" /> : <RiMailLine size={14} />}
+                          {copiedId === `em-${cc.id}` ? <RiCheckLine size={14} className="text-[#84F500]" /> : <RiMailLine size={14} />}
                           {copiedId === `em-${cc.id}` ? 'Copied Email!' : 'Copy Email Reminder'}
                         </button>
                       </div>

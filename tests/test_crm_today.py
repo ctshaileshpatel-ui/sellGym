@@ -142,9 +142,9 @@ async def test_today_hub_onboarding_aggregation_and_tenant_isolation(session: As
         assert s["automations_waiting_approval"] == 1
         # Bounced lead MUST be excluded from action_items
         assert all(it["client_email"] != "dead@example.com" for it in d1["action_items"])
-        # Overdue checklist floats to top with WhatsApp link
+        # Overdue checklist floats to top without WhatsApp reminder URL
         assert d1["action_items"][0]["kind"] == "checklist"
-        assert d1["action_items"][0]["whatsapp_url"].startswith("https://wa.me/919999988888?text=")
+        assert d1["action_items"][0]["whatsapp_url"] is None
 
     # 3. Bob sees zero of Alice's data
     async with AsyncClient(transport=ASGITransport(app=bob_app), base_url="http://test") as bc:

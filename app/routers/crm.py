@@ -31,7 +31,7 @@ from app.models import (
 router = APIRouter(prefix="/api/crm", tags=["crm"])
 
 CLIENT_STAGES = frozenset({"active", "renewal_due", "follow_up", "at_risk", "past_client", "prospect"})
-NOTE_TYPES = frozenset({"note", "call", "whatsapp", "meeting", "renewal", "document"})
+NOTE_TYPES = frozenset({"note", "call", "email", "whatsapp", "meeting", "renewal", "document"})
 INDUSTRY_PRESETS = frozenset({"agency", "accounting", "insurance_amc", "clinic", "general"})
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -99,10 +99,8 @@ def _serialize_note(note: ClientNote) -> dict[str, Any]:
 
 
 def _wa_url(phone: Optional[str], message: str) -> Optional[str]:
-    digits = re.sub(r"[^0-9]", "", phone or "")
-    if not digits:
-        return None
-    return f"https://wa.me/{digits}?text={quote(message)}"
+    # WhatsApp reminders removed; keep helper returning None for API compatibility.
+    return None
 
 
 @router.get("/today")
