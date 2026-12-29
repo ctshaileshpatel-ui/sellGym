@@ -214,7 +214,7 @@ export default function TodayHub() {
 
           <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-5">
             <Link
-              to="/clients"
+              to="/leads"
               className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm hover:border-[#062056]/40 transition flex flex-col justify-between !no-underline"
             >
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500">

@@ -35,7 +35,7 @@ import { ENABLE_EMAIL_STUDIO } from '../../config/features';
 
 const links = [
   { to: '/today', label: 'Dashboard', icon: <RiSunLine size={19} /> },
-  { to: '/clients', label: 'CRM & Dates', icon: <RiCalendarCheckLine size={19} /> },
+  { to: '/leads', label: 'Contacts & Leads', icon: <RiContactsLine size={19} /> },
   { to: '/templates', label: 'Template Studio', icon: <RiPaletteLine size={19} /> },
   { to: '/campaigns', label: 'Campaigns', icon: <RiSendPlaneLine size={19} /> },
   { to: '/automations', label: 'Automations', icon: <RiTimerFlashLine size={19} /> },
@@ -43,7 +43,6 @@ const links = [
   { to: '/email-health', label: 'Email Health', icon: <RiShieldCheckLine size={19} /> },
   { to: '/analytics', label: 'Analytics', icon: <RiLineChartLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
-  { to: '/leads', label: 'Contacts CSV', icon: <RiContactsLine size={19} /> },
   { to: '/checklists', label: 'Checklists', icon: <RiCheckboxCircleLine size={19} /> },
   { to: '/schedule', label: 'Schedule', icon: <RiCalendarScheduleLine size={19} /> },
   { to: '/notifications', label: 'Notifications', icon: <RiNotification3Line size={19} /> },

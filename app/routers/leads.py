@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -172,6 +172,18 @@ def _lead_to_list_item(
         name=lead.name or "",
         provider=lead.provider,
         email_verification_status=lead.email_verification_status,
+        company=getattr(lead, "company", None) or ((lead.custom_data or {}).get("company") if isinstance(lead.custom_data, dict) else None),
+        phone=getattr(lead, "phone", None),
+        client_stage=getattr(lead, "client_stage", None) or "active",
+        tags=list(getattr(lead, "tags", None) or []),
+        renewal_date=getattr(lead, "renewal_date", None),
+        next_followup_date=getattr(lead, "next_followup_date", None),
+        birthday=getattr(lead, "birthday", None),
+        anniversary=getattr(lead, "anniversary", None),
+        deal_value=getattr(lead, "deal_value", None),
+        country_code=getattr(lead, "country_code", None),
+        country_name=getattr(lead, "country_name", None),
+        timezone=getattr(lead, "timezone", None),
         created_at=lead.created_at,
         campaigns=camps,
     )
@@ -223,6 +235,10 @@ def _lead_filter_conditions(
     status: str | None,
     bad_only: bool,
     interest: str | None,
+    campaign_id: int | None = None,
+    stage: str | None = None,
+    country: str | None = None,
+    has_dates: str | None = None,
     user: User | None = None,
 ) -> list:
     """Predicates for one lead-list selection, shared by reads and bulk writes."""
@@ -290,9 +306,83 @@ def _lead_filter_conditions(
             )
         )
 
+    if campaign_id is not None:
+        conds.append(
+            exists(
+                select(1).select_from(CampaignLead).where(
+                    CampaignLead.lead_id == Lead.id,
+                    CampaignLead.campaign_id == int(campaign_id),
+                )
+            )
+        )
+
+    if stage and stage.strip():
+        st_crm = stage.strip().lower()
+        conds.append(func.coalesce(Lead.client_stage, "active") == st_crm)
+
+    if country and country.strip():
+        c_up = country.strip().upper()
+        c_low = country.strip().lower()
+        _tz_hints = {
+            "IN": "Asia/Kolkata",
+            "AE": "Asia/Dubai",
+            "GB": "Europe/London",
+            "DE": "Europe/Berlin",
+            "AU": "Australia/",
+            "US": "America/",
+            "CA": "America/Toronto",
+            "SG": "Asia/Singapore",
+        }
+        _name_hints = {
+            "IN": "india",
+            "US": "united states",
+            "GB": "united kingdom",
+            "AU": "australia",
+            "CA": "canada",
+            "AE": "united arab emirates",
+            "DE": "germany",
+            "SG": "singapore",
+        }
+        c_ors = [
+            func.upper(func.coalesce(Lead.country_code, "")) == c_up,
+            func.lower(func.coalesce(Lead.country_name, "")).like(f"%{c_low}%"),
+        ]
+        if c_up in _name_hints:
+            c_ors.append(func.lower(func.coalesce(Lead.country_name, "")).like(f"%{_name_hints[c_up]}%"))
+        if c_up in _tz_hints:
+            c_ors.append(func.coalesce(Lead.timezone, "").like(f"{_tz_hints[c_up]}%"))
+        conds.append(or_(*c_ors))
+
+    if has_dates and has_dates.strip():
+        hd = has_dates.strip().lower()
+        if hd == "renewal":
+            conds.append(and_(Lead.renewal_date.isnot(None), Lead.renewal_date != ""))
+        elif hd == "followup":
+            conds.append(and_(Lead.next_followup_date.isnot(None), Lead.next_followup_date != ""))
+        elif hd == "birthday":
+            conds.append(and_(Lead.birthday.isnot(None), Lead.birthday != ""))
+        elif hd == "anniversary":
+            conds.append(and_(Lead.anniversary.isnot(None), Lead.anniversary != ""))
+        elif hd == "any":
+            conds.append(
+                or_(
+                    and_(Lead.renewal_date.isnot(None), Lead.renewal_date != ""),
+                    and_(Lead.next_followup_date.isnot(None), Lead.next_followup_date != ""),
+                    and_(Lead.birthday.isnot(None), Lead.birthday != ""),
+                    and_(Lead.anniversary.isnot(None), Lead.anniversary != ""),
+                )
+            )
+
     if q and q.strip():
         pat = f"%{q.strip()}%"
-        conds.append(or_(Lead.email.ilike(pat), Lead.name.ilike(pat)))
+        conds.append(
+            or_(
+                Lead.email.ilike(pat),
+                Lead.name.ilike(pat),
+                func.coalesce(Lead.company, "").ilike(pat),
+                func.coalesce(Lead.phone, "").ilike(pat),
+            )
+        )
     return conds
 
 
@@ -302,9 +392,23 @@ def _build_leads_stmt(
     status: str | None,
     bad_only: bool,
     interest: str | None,
+    campaign_id: int | None = None,
+    stage: str | None = None,
+    country: str | None = None,
+    has_dates: str | None = None,
     user: User | None = None,
 ):
-    conds = _lead_filter_conditions(q=q, status=status, bad_only=bad_only, interest=interest, user=user)
+    conds = _lead_filter_conditions(
+        q=q,
+        status=status,
+        bad_only=bad_only,
+        interest=interest,
+        campaign_id=campaign_id,
+        stage=stage,
+        country=country,
+        has_dates=has_dates,
+        user=user,
+    )
     return _lead_query_with_campaigns().where(*conds).order_by(Lead.id.desc())
 
 
@@ -731,6 +835,10 @@ def _selection_subquery(body: LeadSelectionRequest, user: User | None = None):
                 status=f.status,
                 bad_only=f.bad_only,
                 interest=_optional_interest_for_stmt(f.interest),
+                campaign_id=f.campaign_id,
+                stage=f.stage,
+                country=f.country,
+                has_dates=f.has_dates,
                 user=user,
             )
         )
@@ -768,6 +876,10 @@ async def _iter_selected_lead_batches(db: AsyncSession, body: LeadSelectionReque
         status=f.status,
         bad_only=f.bad_only,
         interest=_optional_interest_for_stmt(f.interest),
+        campaign_id=f.campaign_id,
+        stage=f.stage,
+        country=f.country,
+        has_dates=f.has_dates,
         user=user,
     )
     cursor: int | None = None
@@ -791,6 +903,10 @@ async def list_leads_page(
     status: str | None = Query(None),
     bad_only: bool = Query(False),
     interest: str | None = Query(None),
+    campaign_id: int | None = Query(None),
+    stage: str | None = Query(None),
+    country: str | None = Query(None),
+    has_dates: str | None = Query(None),
     q: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=500),
@@ -798,7 +914,17 @@ async def list_leads_page(
     user: User = Depends(get_current_user),
 ):
     intr = _optional_interest_for_stmt(interest)
-    base_stmt = _build_leads_stmt(q=q, status=status, bad_only=bad_only, interest=intr, user=user)
+    base_stmt = _build_leads_stmt(
+        q=q,
+        status=status,
+        bad_only=bad_only,
+        interest=intr,
+        campaign_id=campaign_id,
+        stage=stage,
+        country=country,
+        has_dates=has_dates,
+        user=user,
+    )
 
     count_stmt = select(func.count()).select_from(
         base_stmt.order_by(None).subquery()
@@ -868,13 +994,27 @@ async def export_leads_csv(
         None,
         description="Same as GET /api/leads: per-enrollment interest filter; stacks with other query params.",
     ),
+    campaign_id: int | None = Query(None),
+    stage: str | None = Query(None),
+    country: str | None = Query(None),
+    has_dates: str | None = Query(None),
     q: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Stream a CSV of the current selection; memory stays at one batch."""
     intr = _optional_interest_for_stmt(interest)
-    conds = _lead_filter_conditions(q=q, status=status, bad_only=bad_only, interest=intr, user=user)
+    conds = _lead_filter_conditions(
+        q=q,
+        status=status,
+        bad_only=bad_only,
+        interest=intr,
+        campaign_id=campaign_id,
+        stage=stage,
+        country=country,
+        has_dates=has_dates,
+        user=user,
+    )
     sorted_custom = await _collect_custom_keys(db, conds)
     header = [
         "id",

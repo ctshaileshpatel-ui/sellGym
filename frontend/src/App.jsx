@@ -115,7 +115,7 @@ function AppRoutes() {
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
                     <Route path="/today" element={<TodayHub />} />
-                    <Route path="/clients" element={<ClientDates />} />
+                    <Route path="/clients" element={<Navigate to="/leads" replace />} />
                     <Route path="/checklists" element={<Checklists />} />
                     <Route path="/templates" element={<TemplateLibrary />} />
                     <Route path="/automations" element={<Automations />} />

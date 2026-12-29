@@ -20,14 +20,6 @@ const STAGE_OPTIONS = [
   { value: 'prospect', label: 'Prospect', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
 ];
 
-const PRESET_OPTIONS = [
-  { value: 'general', label: 'General Service' },
-  { value: 'agency', label: 'Digital / Service Agency' },
-  { value: 'accounting', label: 'CA / Accounting / Legal' },
-  { value: 'insurance_amc', label: 'Insurance / AMC / Service' },
-  { value: 'clinic', label: 'Private Clinic (Non-Clinical)' },
-];
-
 const NOTE_TYPES = [
   { value: 'note', label: 'Note' },
   { value: 'call', label: 'Call' },
@@ -60,7 +52,6 @@ export default function ClientCrmCard({ leadId }) {
         company: c.company || '',
         phone: c.phone || '',
         client_stage: c.client_stage || 'active',
-        industry_preset: c.industry_preset || 'general',
         deal_value: c.deal_value || '',
         tags: Array.isArray(c.tags) ? c.tags : [],
         birthday: c.birthday || '',
@@ -224,19 +215,7 @@ export default function ClientCrmCard({ leadId }) {
             </select>
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Business Preset</label>
-            <select
-              value={form.industry_preset}
-              onChange={(e) => setForm({ ...form, industry_preset: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            >
-              {PRESET_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Retainer / Policy / Deal Value</label>
+            <label className="block font-semibold text-slate-700 mb-1">Deal / Retainer Value</label>
             <input
               type="text"
               value={form.deal_value}

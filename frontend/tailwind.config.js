@@ -1,4 +1,6 @@
 module.exports = {
+  // Always controlled explicitly by class, NEVER auto-flipped by Chrome/OS prefers-color-scheme
+  darkMode: 'class',
   content: [
     './index.html',
     './src/**/*.{js,jsx,ts,tsx}'

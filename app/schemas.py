@@ -88,6 +88,18 @@ class LeadListItem(BaseModel):
     name: str
     provider: Optional[str] = None
     email_verification_status: Optional[str] = None
+    company: Optional[str] = None
+    phone: Optional[str] = None
+    client_stage: Optional[str] = None
+    tags: List[str] = Field(default_factory=list)
+    renewal_date: Optional[str] = None
+    next_followup_date: Optional[str] = None
+    birthday: Optional[str] = None
+    anniversary: Optional[str] = None
+    deal_value: Optional[str] = None
+    country_code: Optional[str] = None
+    country_name: Optional[str] = None
+    timezone: Optional[str] = None
     created_at: datetime
     campaigns: List["LeadCampaignInfo"] = []
 
@@ -100,6 +112,10 @@ class LeadSelectionFilters(BaseModel):
     status: Optional[str] = None
     bad_only: bool = False
     interest: Optional[str] = None
+    campaign_id: Optional[int] = None
+    stage: Optional[str] = None
+    country: Optional[str] = None
+    has_dates: Optional[str] = None
 
 
 class LeadSelectionRequest(BaseModel):
