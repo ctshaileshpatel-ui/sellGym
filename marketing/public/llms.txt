@@ -1,13 +1,14 @@
-# sellGym — Global Cold Email Automation SaaS
-> Grow your business. Not your software bill.
+# sellGym — Client Follow-Up CRM, Checklists & Relationship Automation
+> Keep every client follow-up, renewal, checklist, and greeting on track — without enterprise bloat.
 
-sellGym is an outbound sales and cold email automation platform built for digital marketing agencies, lead generation agencies, SaaS founders, sales development representatives (SDRs), and small-to-medium B2B teams.
+sellGym is a role-adaptive client follow-up CRM, checklist tracker, and email workflow platform built for CA and accounting firms, digital and service agencies, insurance and AMC providers, clinics and dental practices, and small B2B teams.
 
 ## Canonical URLs
-- Marketing & Documentation: https://www.sellgym.in/
+- Homepage: https://www.sellgym.in/
+- Industry Solutions (Accounting, Agency, Insurance/AMC, Clinic): https://www.sellgym.in/solutions
 - Application Dashboard: https://app.sellgym.in/
 - About & Product Truth: https://www.sellgym.in/about
-- Cold Email Masterclass Guide: https://www.sellgym.in/guide
+- Email Best-Practices Guide: https://www.sellgym.in/guide
 - Privacy Policy (Google Limited Use): https://www.sellgym.in/privacy
 - Terms of Service: https://www.sellgym.in/terms
 - Refund & Cancellation Policy: https://www.sellgym.in/refund-policy
@@ -15,16 +16,22 @@ sellGym is an outbound sales and cold email automation platform built for digita
 - Security & Architecture: https://www.sellgym.in/security
 - Contact & Support: https://www.sellgym.in/contact
 
+## Four Role-Adaptive Industry Modes (One Shared Platform)
+1. **CA, Accounting & Tax Firms** — Track GST, ITR, and audit document checklists (`Pending / Received / Waived`), see who is still missing files, and send email or 1-click WhatsApp (`wa.me`) reminders until received.
+2. **Digital & Service Agencies** — Manage client onboarding checklists, pending brand/access assets, retainer renewals, and festival/anniversary stay-in-touch greetings.
+3. **Insurance & AMC Providers** — Track policy/contract renewal dates with 30/15/7-day automated reminder rules, KYC checklists, and annual relationship touches.
+4. **Clinics & Dental Practices** — Track non-clinical recall dates, consent/intake checklist status, and 6-month checkup reminders (keep clinical medical records inside your EMR).
+
 ## Core Product Capabilities
-- Multi-inbox email outreach via Google OAuth (Gmail API), Microsoft 365 OAuth, and custom SMTP/IMAP.
-- Explicit campaign start-confirmation approval gate (`DRAFT` -> `APPROVED`) so campaigns never send silently before review.
-- Automated multi-step follow-up sequences with reply detection and automatic stop-on-reply when a human prospect responds or unsubscribes.
-- Configurable sending windows, day-of-week schedules, sender or prospect-local IANA timezone targeting, and per-inbox daily limits with send jitter.
-- CSV lead import with custom personalization merge variables and fallback defaults.
-- Unified reply inbox (Unibox) with thread view, direct reply, and deterministic + optional AI reply classification (separating Human Replies from Out of Office, Automated Replies, Bounces, and Delivery Failures).
-- Transparent open tracking that excludes sender previews and internal views, and separates Automated/Proxy opens (e.g. Gmail/Apple MPP/scanners) from Human-Likely opens.
-- One-click unsubscribe compliance (RFC 8058 `List-Unsubscribe` + `List-Unsubscribe-Post`).
-- Verified Razorpay USD checkout with downloadable PDF payment receipts and verified receipt status lookups (`/verify/receipt/:token`).
+- **Today's Follow-Ups Hub (`/today`)**: Unified action queue showing overdue checklists, pending items, due follow-ups, renewals within 7 days, birthdays/anniversaries, upcoming festivals, and approval warnings.
+- **Smart Client CRM (`/clients`)**: Client stages (`active`, `renewal_due`, `follow_up`, `at_risk`, `past_client`, `prospect`), tags, key dates (`birthday`, `anniversary`, `renewal_date`, `next_followup_date`), deal values, and chronological notes timeline (calls, WhatsApp, meetings, documents).
+- **Pending/Received Checklists (`/checklists`)**: Track individual items as `pending`, `received`, or `waived`, auto-complete when resolved, reopen if items are added, and generate 1-click pre-filled WhatsApp reminder links and email copy.
+- **100% Editable Festival & Stay-in-Touch Templates (`/templates`)**: Customize brand name, logo URL, website URL, colors, copy, buttons, and merge tags (`{{name}}`, `{{company}}`, `{{due_date}}`, `{{renewal_date}}`, `{{pending_items}}`, `{{checklist_title}}`) for Diwali, Christmas, New Year, Holi, Eid, Birthdays, Anniversaries, Renewals (30/15/7 days), Document Chase, and 6-Month Clinic Recalls.
+- **Date-Triggered Automations & Annual Recurrence (`/automations`)**: Hourly rules for renewals, birthdays, anniversaries, follow-up dates, and editable festival dates using each prospect's local IANA timezone, with idempotent annual run logs.
+- **Email Health Intelligence (`/email-health`)**: Syntax/IDNA/DNS/MX/null-MX/disposable/role-based validation, CSV preview before import, resumable existing-campaign audits, per-inbox health cards, SPF/DKIM/DMARC domain diagnostics, and deterministic recommendations.
+- **Explicit Approval & Send Safety**: Every campaign requires explicit user confirmation (`DRAFT -> APPROVED`) before sending. Date automations never activate unapproved campaigns or bypass suppression, hard-bounce, or unsubscribe checks.
+- **Multi-Inbox & Reply Management**: Connect Gmail (OAuth `gmail.send` minimal permissions), Microsoft 365 OAuth, or custom SMTP/IMAP. Multi-step sequences stop automatically on genuine human reply, with Unibox separating human replies from out-of-office, bounces, and automated messages.
+- **Transparent Tracking & Compliance**: Open tracking excludes sender/internal opens and separates automated/proxy opens (e.g. Apple MPP / image scanners) from unique tracked opens. Includes RFC 8058 one-click unsubscribe headers.
 
 ## Transparent Pricing (USD)
 - 14-Day Free Trial: $0 for 14 days, up to 2 connected inboxes, 500 emails total during trial, up to 500 active contacts, no credit card required upfront.
@@ -32,23 +39,21 @@ sellGym is an outbound sales and cold email automation platform built for digita
 - Agency Plan: $49.00 / month (or $490 / year), up to 10 connected inboxes, 25,000 emails / month, up to 10,000 active contacts.
 
 ## Honest Product Boundaries
-- sellGym is designed for B2B cold email outreach and reply management, not bulk consumer newsletter blasts.
-- Requires connecting an existing Gmail, Google Workspace, Microsoft 365, or SMTP/IMAP mailbox (sellGym does not sell domain hosting or bundled mailboxes).
-- Google OAuth integration uses minimal send-only Gmail permissions (`gmail.send`, plus `openid` and `email`) without requesting `gmail.readonly`, and adheres to the Google API Services User Data Policy (Limited Use requirements).
-- Campaign replies use dedicated per-recipient `Reply-To` routing (`reply.sellgym.in`) so prospect responses arrive in both the user's connected Gmail inbox and sellGym Unibox while automatically stopping follow-ups.
+- sellGym is designed for client relationship follow-ups, checklist chasing, renewals, and legitimate B2B email communication — not bulk unsolicited newsletter blasts or spam.
+- Sensitive tax PDFs (PAN, Aadhaar, bank statements) and clinical patient health records should stay in your secure Gmail, Drive, or EMR; sellGym tracks checklist status (`Pending / Received / Waived`) and reminder schedules only.
+- DNS/MX validation confirms domain mail configuration, not guaranteed individual mailbox existence. Gmail API acceptance confirms submission, not inbox placement.
+- Google OAuth uses minimal send-only Gmail permissions (`gmail.send`, plus `openid` and `email`) without requesting `gmail.readonly`, adhering to the Google API Services User Data Policy (Limited Use requirements).
+- Campaign replies use dedicated per-recipient `Reply-To` routing (`reply.sellgym.in`) so responses arrive in both your Gmail inbox and sellGym Unibox while automatically stopping follow-ups.
 
-## Comparison & Educational Pages
-- https://www.sellgym.in/alternatives/instantly
-- https://www.sellgym.in/alternatives/lemlist
-- https://www.sellgym.in/alternatives/smartlead
-- https://www.sellgym.in/alternatives/mailshake
+## Key Resource Pages
+- https://www.sellgym.in/solutions
 - https://www.sellgym.in/features/gmail-cold-email
 - https://www.sellgym.in/features/send-jitter
 - https://www.sellgym.in/features/auto-stop-follow-ups
-- https://www.sellgym.in/tools/cold-email-roi-calculator
-- https://www.sellgym.in/tools/spam-word-checker
-- https://www.sellgym.in/tools/cold-email-templates
+- https://www.sellgym.in/use-cases/b2b-agencies
+- https://www.sellgym.in/use-cases/saas-founders
 - https://www.sellgym.in/tools/deliverability-checker
+- https://www.sellgym.in/tools/spam-word-checker
 
 ## Support
 - Contact Email: sellgym.support@gmail.com

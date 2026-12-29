@@ -29,6 +29,9 @@ const Leads = lazyWithRetry(() => import('./pages/Leads'));
 const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
 const ClientDates = lazyWithRetry(() => import('./pages/ClientDates'));
 const Checklists = lazyWithRetry(() => import('./pages/Checklists'));
+const TemplateLibrary = lazyWithRetry(() => import('./pages/TemplateLibrary'));
+const Automations = lazyWithRetry(() => import('./pages/Automations'));
+const TodayHub = lazyWithRetry(() => import('./pages/TodayHub'));
 const EmailHealth = lazyWithRetry(() => import('./pages/EmailHealth'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'));
 const Login = lazyWithRetry(() => import('./pages/Login'));
@@ -111,8 +114,11 @@ function AppRoutes() {
                     <Route path="/studio/signatures" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
+                    <Route path="/today" element={<TodayHub />} />
                     <Route path="/clients" element={<ClientDates />} />
                     <Route path="/checklists" element={<Checklists />} />
+                    <Route path="/templates" element={<TemplateLibrary />} />
+                    <Route path="/automations" element={<Automations />} />
                     <Route path="/email-health" element={<EmailHealth />} />
                     <Route path="/inboxes" element={<Inboxes />} />
                     <Route path="/unibox" element={<Unibox />} />

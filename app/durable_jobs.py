@@ -766,6 +766,23 @@ async def _handle_email_health_audit(
     )
 
 
+async def _handle_crm_date_automations(
+    session: AsyncSession, payload: dict[str, Any]
+) -> None:
+    from app.crm_automations import run_due_date_automations
+
+    await run_due_date_automations(session)
+
+
+async def enqueue_crm_date_automations_job() -> None:
+    """Hourly APScheduler hook for date-triggered CRM automations."""
+    await enqueue_job_in_new_session(
+        "crm_date_automations",
+        {},
+        dedupe_key="crm_date_automations:hourly",
+    )
+
+
 HANDLERS: dict[str, Handler] = {
     "recalculate_global": _handle_recalculate_global,
     "recalculate_campaign": _handle_recalculate_campaign,
@@ -777,4 +794,5 @@ HANDLERS: dict[str, Handler] = {
     QUEUE_HORIZON_EXTEND_JOB_KIND: _handle_queue_horizon_extend,
     INBOUND_GMAIL_FORWARD_JOB_KIND: _handle_inbound_gmail_forward,
     "email_health_audit": _handle_email_health_audit,
+    "crm_date_automations": _handle_crm_date_automations,
 }

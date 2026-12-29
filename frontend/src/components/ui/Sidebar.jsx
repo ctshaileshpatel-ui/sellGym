@@ -23,6 +23,8 @@ import {
   RiShieldCheckLine,
   RiCalendarCheckLine,
   RiCheckboxCircleLine,
+  RiTimerFlashLine,
+  RiSunLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -32,6 +34,7 @@ import { useSystemHealth } from '../../context/SystemHealthContext';
 import { ENABLE_EMAIL_STUDIO } from '../../config/features';
 
 const links = [
+  { to: '/today', label: "Today's Follow-Ups", icon: <RiSunLine size={19} /> },
   { to: '/analytics', label: 'Analytics', icon: <RiLineChartLine size={19} /> },
   { to: '/campaigns', label: 'Campaigns', icon: <RiSendPlaneLine size={19} /> },
   ...(ENABLE_EMAIL_STUDIO
@@ -40,6 +43,8 @@ const links = [
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={19} /> },
   { to: '/clients', label: 'Clients & Dates', icon: <RiCalendarCheckLine size={19} /> },
   { to: '/checklists', label: 'Checklists', icon: <RiCheckboxCircleLine size={19} /> },
+  { to: '/templates', label: 'Templates', icon: <RiPaletteLine size={19} /> },
+  { to: '/automations', label: 'Automations', icon: <RiTimerFlashLine size={19} /> },
   { to: '/email-health', label: 'Email Health', icon: <RiShieldCheckLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={19} /> },

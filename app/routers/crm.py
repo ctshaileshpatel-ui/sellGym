@@ -5,14 +5,28 @@ import datetime as dt
 import re
 from typing import Any, Optional
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import ensure_owner, get_current_user
+from app.campaign_approval import is_campaign_authorized_to_send
+from app.crm_automations import FESTIVAL_CALENDAR
+from app.crm_presets import DEFAULT_INDUSTRY, INDUSTRY_PRESETS, get_preset, list_presets_summary
 from app.database import get_db
-from app.models import ClientNote, Lead, User
+from app.models import (
+    AppSetting,
+    Campaign,
+    ClientChecklist,
+    ClientChecklistItem,
+    ClientNote,
+    DateAutomation,
+    Lead,
+    User,
+)
 
 router = APIRouter(prefix="/api/crm", tags=["crm"])
 
@@ -81,6 +95,268 @@ def _serialize_note(note: ClientNote) -> dict[str, Any]:
         "note_type": note.note_type,
         "body": note.body,
         "created_at": note.created_at.isoformat() + "Z" if note.created_at else None,
+    }
+
+
+def _wa_url(phone: Optional[str], message: str) -> Optional[str]:
+    digits = re.sub(r"[^0-9]", "", phone or "")
+    if not digits:
+        return None
+    return f"https://wa.me/{digits}?text={quote(message)}"
+
+
+@router.get("/today")
+async def get_today_hub(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Unified 'Today's Follow-Ups' home dashboard aggregated strictly from real DB records."""
+    today = dt.date.today()
+
+    # Workspace role preset + whether user explicitly picked one during onboarding
+    sk = f"crm_industry_{user.id}"
+    ws_row = (await db.execute(select(AppSetting).where(AppSetting.key == sk))).scalar_one_or_none()
+    industry_chosen = bool(ws_row and ws_row.value and ws_row.value in INDUSTRY_PRESETS)
+    industry_key = ws_row.value if industry_chosen else DEFAULT_INDUSTRY
+
+    leads = (await db.execute(select(Lead).where(Lead.owner_id == user.id))).scalars().all()
+    lead_map = {l.id: l for l in leads}
+
+    checklists = (
+        await db.execute(
+            select(ClientChecklist).where(
+                ClientChecklist.owner_id == user.id,
+                ClientChecklist.status == "open",
+            )
+        )
+    ).scalars().all()
+    cl_ids = [c.id for c in checklists]
+    cl_items_by_parent: dict[int, list[ClientChecklistItem]] = {cid: [] for cid in cl_ids}
+    if cl_ids:
+        all_items = (
+            await db.execute(
+                select(ClientChecklistItem).where(ClientChecklistItem.checklist_id.in_(cl_ids))
+            )
+        ).scalars().all()
+        for it in all_items:
+            cl_items_by_parent.setdefault(it.checklist_id, []).append(it)
+
+    campaigns = (await db.execute(select(Campaign).where(Campaign.owner_id == user.id))).scalars().all()
+    camp_map = {c.id: c for c in campaigns}
+
+    automations = (
+        await db.execute(select(DateAutomation).where(DateAutomation.owner_id == user.id))
+    ).scalars().all()
+
+    action_items: list[dict[str, Any]] = []
+    overdue_checklists = 0
+    due_today_checklists = 0
+    pending_items_total = 0
+
+    for cc in checklists:
+        pending_labels = [it.label for it in cl_items_by_parent.get(cc.id, []) if it.status == "pending"]
+        if not pending_labels:
+            continue
+        pending_items_total += len(pending_labels)
+        days_left: Optional[int] = None
+        if cc.due_date:
+            try:
+                days_left = (dt.date.fromisoformat(cc.due_date) - today).days
+            except ValueError:
+                days_left = None
+        if days_left is not None and days_left < 0:
+            overdue_checklists += 1
+        elif days_left == 0:
+            due_today_checklists += 1
+        elif days_left is not None and days_left > 7:
+            continue
+
+        lead = lead_map.get(cc.lead_id)
+        if lead is None:
+            continue
+        first_name = (lead.name or lead.company or lead.email or "there").split(" ")[0]
+        due_str = cc.due_date or "soon"
+        wa_msg = (
+            f"Hi {first_name}, quick reminder for {cc.title} (due {due_str}). "
+            f"Still pending: {', '.join(pending_labels[:5])}. Please reply once sent. Thanks!"
+        )
+        priority_bucket = 0 if (days_left is not None and days_left < 0) else (1 if days_left == 0 else 2)
+        action_items.append({
+            "kind": "checklist",
+            "id": f"cl-{cc.id}",
+            "checklist_id": cc.id,
+            "lead_id": lead.id,
+            "client_name": lead.name or lead.email,
+            "client_email": lead.email,
+            "company": lead.company or "",
+            "title": cc.title,
+            "date": cc.due_date,
+            "days_away": days_left,
+            "overdue": bool(days_left is not None and days_left < 0),
+            "pending_count": len(pending_labels),
+            "reason": (
+                f"{len(pending_labels)} pending item(s)"
+                + (f" · {abs(days_left)}d overdue" if days_left is not None and days_left < 0 else "")
+                + (" · due today" if days_left == 0 else "")
+                + (f" · due in {days_left}d" if days_left is not None and days_left > 0 else "")
+            ),
+            "whatsapp_url": _wa_url(lead.phone, wa_msg),
+            "link": "/checklists",
+            "_sort": (priority_bucket, days_left if days_left is not None else 999),
+        })
+
+    due_followups = 0
+    upcoming_renewals_7d = 0
+    celebrations_today = 0
+
+    for lead in leads:
+        if (lead.status or "").lower() in ("bounced", "unsubscribed", "invalid"):
+            continue
+        first_name = (lead.name or lead.company or lead.email or "there").split(" ")[0]
+
+        if lead.next_followup_date:
+            d_away = _days_until_exact(lead.next_followup_date, today)
+            if d_away is not None and -90 <= d_away <= 7:
+                if d_away <= 0:
+                    due_followups += 1
+                action_items.append({
+                    "kind": "follow_up",
+                    "id": f"fu-{lead.id}",
+                    "lead_id": lead.id,
+                    "client_name": lead.name or lead.email,
+                    "client_email": lead.email,
+                    "company": lead.company or "",
+                    "title": "Client Follow-Up",
+                    "date": lead.next_followup_date,
+                    "days_away": d_away,
+                    "overdue": d_away < 0,
+                    "reason": (
+                        f"Follow-up {abs(d_away)}d overdue"
+                        if d_away < 0
+                        else ("Follow-up due today" if d_away == 0 else f"Follow-up in {d_away}d")
+                    ),
+                    "whatsapp_url": _wa_url(lead.phone, f"Hi {first_name}, checking in as planned. Is there anything you need from our side?"),
+                    "link": f"/leads/{lead.id}",
+                    "_sort": (0 if d_away < 0 else (1 if d_away == 0 else 2), d_away),
+                })
+
+        if lead.renewal_date:
+            d_away = _days_until_exact(lead.renewal_date, today)
+            if d_away is not None and -30 <= d_away <= 7:
+                upcoming_renewals_7d += 1
+                action_items.append({
+                    "kind": "renewal",
+                    "id": f"ren-{lead.id}",
+                    "lead_id": lead.id,
+                    "client_name": lead.name or lead.email,
+                    "client_email": lead.email,
+                    "company": lead.company or "",
+                    "title": f"Renewal{f' ({lead.deal_value})' if lead.deal_value else ''}",
+                    "date": lead.renewal_date,
+                    "days_away": d_away,
+                    "overdue": d_away < 0,
+                    "reason": (
+                        f"Renewal {abs(d_away)}d overdue"
+                        if d_away < 0
+                        else ("Renewal due today" if d_away == 0 else f"Renewal in {d_away}d")
+                    ),
+                    "whatsapp_url": _wa_url(lead.phone, f"Hi {first_name}, friendly reminder that your renewal date is {lead.renewal_date}. Let us know if you'd like to confirm or discuss."),
+                    "link": f"/leads/{lead.id}",
+                    "_sort": (0 if d_away < 0 else (1 if d_away == 0 else 2), d_away),
+                })
+
+        if lead.birthday:
+            d_away = _days_until_annual(lead.birthday, today)
+            if d_away is not None and d_away <= 7:
+                if d_away == 0:
+                    celebrations_today += 1
+                action_items.append({
+                    "kind": "celebration",
+                    "id": f"bday-{lead.id}",
+                    "lead_id": lead.id,
+                    "client_name": lead.name or lead.email,
+                    "client_email": lead.email,
+                    "company": lead.company or "",
+                    "title": "Birthday",
+                    "date": lead.birthday,
+                    "days_away": d_away,
+                    "overdue": False,
+                    "reason": "Birthday today!" if d_away == 0 else f"Birthday in {d_away}d",
+                    "whatsapp_url": _wa_url(lead.phone, f"Happy Birthday {first_name}! Wishing you a wonderful year ahead."),
+                    "link": f"/leads/{lead.id}",
+                    "_sort": (1 if d_away == 0 else 3, d_away),
+                })
+
+        if lead.anniversary:
+            d_away = _days_until_annual(lead.anniversary, today)
+            if d_away is not None and d_away <= 7:
+                if d_away == 0:
+                    celebrations_today += 1
+                action_items.append({
+                    "kind": "celebration",
+                    "id": f"ann-{lead.id}",
+                    "lead_id": lead.id,
+                    "client_name": lead.name or lead.email,
+                    "client_email": lead.email,
+                    "company": lead.company or "",
+                    "title": "Anniversary",
+                    "date": lead.anniversary,
+                    "days_away": d_away,
+                    "overdue": False,
+                    "reason": "Anniversary today!" if d_away == 0 else f"Anniversary in {d_away}d",
+                    "whatsapp_url": _wa_url(lead.phone, f"Happy Anniversary {first_name}! Wishing you continued success and happiness."),
+                    "link": f"/leads/{lead.id}",
+                    "_sort": (1 if d_away == 0 else 3, d_away),
+                })
+
+    action_items.sort(key=lambda x: x["_sort"])
+    for it in action_items:
+        it.pop("_sort", None)
+
+    active_autos = sum(1 for a in automations if a.enabled)
+    waiting_approval_autos = 0
+    for a in automations:
+        if not a.enabled:
+            continue
+        ok, _ = is_campaign_authorized_to_send(camp_map.get(a.campaign_id))
+        if not ok:
+            waiting_approval_autos += 1
+
+    festivals_soon: list[dict[str, Any]] = []
+    for f in FESTIVAL_CALENDAR:
+        d_away = _days_until_annual(f["default_date"], today)
+        if d_away is not None:
+            festivals_soon.append({
+                "key": f["key"],
+                "label": f["label"],
+                "default_date": f["default_date"],
+                "fixed": bool(f["fixed"]),
+                "days_away": d_away,
+            })
+    festivals_soon.sort(key=lambda x: x["days_away"])
+
+    return {
+        "today": today.isoformat(),
+        "workspace": {
+            "industry": industry_key,
+            "industry_chosen": industry_chosen,
+            "preset": get_preset(industry_key),
+            "available_industries": list_presets_summary(),
+        },
+        "summary": {
+            "total_clients": len(leads),
+            "overdue_checklists": overdue_checklists,
+            "due_today_checklists": due_today_checklists,
+            "pending_items_total": pending_items_total,
+            "due_followups": due_followups,
+            "upcoming_renewals_7d": upcoming_renewals_7d,
+            "celebrations_today": celebrations_today,
+            "active_automations": active_autos,
+            "automations_waiting_approval": waiting_approval_autos,
+            "total_campaigns": len(campaigns),
+        },
+        "action_items": action_items[:150],
+        "festivals_soon": festivals_soon[:3],
     }
 
 

@@ -185,9 +185,13 @@ async def get_crm_workspace(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    key = await _get_user_industry_key(db, user.id)
+    sk = _setting_key(user.id)
+    row = (await db.execute(select(AppSetting).where(AppSetting.key == sk))).scalar_one_or_none()
+    chosen = bool(row and row.value and row.value in INDUSTRY_PRESETS)
+    key = row.value if chosen else DEFAULT_INDUSTRY
     return {
         "industry": key,
+        "industry_chosen": chosen,
         "preset": get_preset(key),
         "available_industries": list_presets_summary(),
     }
@@ -211,6 +215,7 @@ async def set_crm_workspace(
     await db.commit()
     return {
         "industry": key,
+        "industry_chosen": True,
         "preset": get_preset(key),
         "available_industries": list_presets_summary(),
     }

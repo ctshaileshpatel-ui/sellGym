@@ -6,6 +6,7 @@ const SITE_URL = 'https://www.sellgym.in';
 
 const ROUTES = [
   { key: 'main', file: 'index.html', path: '/', changefreq: 'weekly', priority: '1.0' },
+  { key: 'solutions', file: 'solutions/index.html', path: '/solutions', changefreq: 'weekly', priority: '0.95' },
   { key: 'about', file: 'about/index.html', path: '/about', changefreq: 'monthly', priority: '0.85' },
   { key: 'altInstantly', file: 'alternatives/instantly/index.html', path: '/alternatives/instantly', changefreq: 'weekly', priority: '0.9' },
   { key: 'altLemlist', file: 'alternatives/lemlist/index.html', path: '/alternatives/lemlist', changefreq: 'weekly', priority: '0.9' },

@@ -77,6 +77,8 @@ from app.routers import studio as studio_router
 from app.routers import email_health as email_health_router
 from app.routers import crm as crm_router
 from app.routers import checklists as checklists_router
+from app.routers import crm_templates as crm_templates_router
+from app.routers import crm_automations as crm_automations_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -270,6 +272,17 @@ async def lifespan(app: FastAPI):
             replace_existing=True,
             max_instances=1,
             misfire_grace_time=3600,
+            coalesce=True,
+        )
+        # Hourly check catches prospect-local dates (IST, GST, EU, US) via durable queue
+        schedule.add_job(
+            durable_jobs.enqueue_crm_date_automations_job,
+            "interval",
+            hours=1,
+            id="crm_date_automations",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=1800,
             coalesce=True,
         )
         schedule.start()
@@ -517,6 +530,12 @@ app.include_router(crm_router.router, dependencies=_auth_deps)
 
 # Role-adaptive Checklists (Pending/Received) & Starter Templates
 app.include_router(checklists_router.router, dependencies=_auth_deps)
+
+# Editable Festival & Stay-in-Touch Template Library
+app.include_router(crm_templates_router.router, dependencies=_auth_deps)
+
+# Date-Triggered Automations & Annual Recurrence
+app.include_router(crm_automations_router.router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

@@ -1350,6 +1350,8 @@ class CustomerEmailTemplate(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
+
+
 class CustomerEmailCampaign(Base):
     """Admin-managed segmented email campaigns sent via transactional/marketing providers."""
     __tablename__ = "customer_email_campaign"
@@ -1375,6 +1377,8 @@ class CustomerEmailCampaign(Base):
     unsubscribe_count = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 
 
 class CustomerEmailDelivery(Base):
@@ -1406,6 +1410,8 @@ class CustomerEmailDelivery(Base):
     complained_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 
 
 class CustomerEmailSuppression(Base):
@@ -1501,6 +1507,8 @@ class InboundForwardOutbox(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
+
+
 # All supported webhook event types
 WEBHOOK_EVENT_TYPES = [
     "campaign.started",    # A campaign dispatched its first scheduled email
@@ -1560,6 +1568,8 @@ class EmailTemplate(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
+
+
 class EmailTemplateFavorite(Base):
     """Per-user favorites & recently-used tracking across system and custom templates."""
 
@@ -1596,6 +1606,8 @@ class EmailSignature(Base):
     rendered_html_cache = Column(Text, nullable=False, default="")
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 
 
 class InboxSignatureAssignment(Base):
@@ -1666,6 +1678,8 @@ class ICPProfile(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
+
+
     jobs = relationship("DiscoveryJob", back_populates="icp_profile")
 
 
@@ -1693,6 +1707,8 @@ class DiscoveryProvider(Base):
     last_used_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 
 
 class DiscoveryJob(Base):
@@ -1736,6 +1752,8 @@ class DiscoveryJob(Base):
     finished_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 
     icp_profile = relationship("ICPProfile", back_populates="jobs")
 
@@ -1782,6 +1800,8 @@ class DiscoveredCompany(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
+
+
     people = relationship("DiscoveredPerson", back_populates="company", cascade="all, delete-orphan")
     emails = relationship("DiscoveredEmail", back_populates="company", cascade="all, delete-orphan")
     evidences = relationship("LeadEvidence", back_populates="company", cascade="all, delete-orphan")
@@ -1823,6 +1843,8 @@ class DiscoveredPerson(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
+
+
     company = relationship("DiscoveredCompany", back_populates="people")
     emails = relationship("DiscoveredEmail", back_populates="person", cascade="all, delete-orphan")
 
@@ -1856,6 +1878,8 @@ class DiscoveredEmail(Base):
 
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 
     company = relationship("DiscoveredCompany", back_populates="emails")
     person = relationship("DiscoveredPerson", back_populates="emails")
@@ -1972,6 +1996,8 @@ class EmailValidationRecord(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
+
+
 class EmailDomainHealthCache(Base):
     """Cached DNS health records for recipient and sender domains."""
 
@@ -2047,6 +2073,8 @@ class EmailHealthAuditJob(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
+
+
 class EmailDeliveryEvent(Base):
     """Normalized delivery, failure, bounce, rate-limit, and auth event ledger."""
 
@@ -2117,6 +2145,8 @@ class ClientChecklist(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
+
+
     items = relationship(
         "ClientChecklistItem",
         back_populates="checklist",
@@ -2143,4 +2173,82 @@ class ClientChecklistItem(Base):
 
     checklist = relationship("ClientChecklist", back_populates="items")
 
+
+class SavedCrmTemplate(Base):
+    """User-customized, logo/color-branded CRM & Festival email templates."""
+
+    __tablename__ = "crm_saved_template"
+    __table_args__ = (
+        Index("ix_crm_saved_tpl_owner_cat", "owner_id", "category"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    base_template_key = Column(String(64), nullable=True)
+    title = Column(String(160), nullable=False)
+    category = Column(String(64), nullable=False, default="Custom")
+    fields_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class DateAutomation(Base):
+    """Date-triggered enrollment rule (renewals, birthdays, anniversaries, festivals).
+
+    Strictly reuses existing Campaign/Sequence/QueueSlot/PreSendGate machinery:
+    it NEVER sends directly and only enrolls eligible leads into an already
+    APPROVED target campaign.
+    """
+
+    __tablename__ = "crm_date_automation"
+    __table_args__ = (
+        Index("ix_crm_date_auto_owner_enabled", "owner_id", "enabled"),
+        Index("ix_crm_date_auto_campaign", "campaign_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(160), nullable=False)
+    # renewal_date | birthday | anniversary | next_followup_date | festival
+    trigger_type = Column(String(32), nullable=False)
+    # Negative = days before target date (e.g. -30 = 30 days before renewal); 0 = on the day
+    days_offset = Column(Integer, nullable=False, default=0)
+    # Editable YYYY-MM-DD used when trigger_type == 'festival'
+    festival_date = Column(String(10), nullable=True)
+    festival_key = Column(String(48), nullable=True)
+    repeat_annually = Column(Boolean, nullable=False, default=True)
+    tag_filter = Column(String(64), nullable=True)
+    stage_filter = Column(String(32), nullable=True)
+    # Explicit opt-in: defaults False so creating a rule never silently enrolls or sends
+    enabled = Column(Boolean, nullable=False, default=False)
+    last_run_at = Column(DateTime, nullable=True)
+    last_enrolled_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    runs = relationship("DateAutomationRun", back_populates="automation", cascade="all, delete-orphan")
+
+
+class DateAutomationRun(Base):
+    """Idempotent audit log preventing duplicate annual/exact enrollments."""
+
+    __tablename__ = "crm_date_automation_run"
+    __table_args__ = (
+        UniqueConstraint("automation_id", "lead_id", "occurrence_key", name="uq_crm_date_auto_occ"),
+        Index("ix_crm_date_auto_run_owner", "owner_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    automation_id = Column(Integer, ForeignKey("crm_date_automation.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    # YYYY-MM-DD of the matched target event occurrence (e.g. '2027-01-31')
+    occurrence_key = Column(String(32), nullable=False)
+    # enrolled | skipped_unapproved | skipped_suppressed | skipped_duplicate | skipped_opted_out
+    status = Column(String(32), nullable=False)
+    reason = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+    automation = relationship("DateAutomation", back_populates="runs")
 
