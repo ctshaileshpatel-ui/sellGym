@@ -218,9 +218,9 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
         )
         for cid, cnt in res.all():
             stats_map.setdefault(cid, {})["scheduled"] = cnt
-        # reply counts (HUMAN_REPLY only; excluding OOO, auto-reply, bounces, unsubscribes)
+        # reply counts (strictly HUMAN_REPLY, unique replying leads, excluding OOO/auto/bounce/unsub)
         res = await db.execute(
-            select(LeadReply.campaign_id, func.count())
+            select(LeadReply.campaign_id, func.count(func.distinct(LeadReply.lead_id)))
             .join(
                 CampaignLead,
                 (LeadReply.lead_id == CampaignLead.lead_id)
@@ -228,9 +228,10 @@ async def _campaign_stats_for(db: AsyncSession, campaign_ids: list[int]) -> dict
             )
             .where(
                 LeadReply.campaign_id.in_(campaign_ids),
+                LeadReply.classification == "HUMAN_REPLY",
                 or_(
-                    LeadReply.classification.is_(None),
-                    LeadReply.classification == "HUMAN_REPLY",
+                    CampaignLead.enrollment_status.is_(None),
+                    CampaignLead.enrollment_status.notin_(["bounced", "unsubscribed"]),
                 ),
                 or_(
                     CampaignLead.interest_status.is_(None),
@@ -541,9 +542,9 @@ async def get_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
         .where(CampaignLead.campaign_id == campaign_id, _one_eligible)
     )
     stats["scheduled"] = res.scalar() or 0
-    # replies (HUMAN_REPLY only; excluding OOO, auto-reply, bounces, unsubscribes)
+    # replies (strictly HUMAN_REPLY, unique replying leads, excluding OOO/auto/bounce/unsub)
     res = await db.execute(
-        select(func.count())
+        select(func.count(func.distinct(LeadReply.lead_id)))
         .select_from(LeadReply)
         .join(
             CampaignLead,
@@ -552,9 +553,10 @@ async def get_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
         )
         .where(
             LeadReply.campaign_id == campaign_id,
+            LeadReply.classification == "HUMAN_REPLY",
             or_(
-                LeadReply.classification.is_(None),
-                LeadReply.classification == "HUMAN_REPLY",
+                CampaignLead.enrollment_status.is_(None),
+                CampaignLead.enrollment_status.notin_(["bounced", "unsubscribed"]),
             ),
             or_(
                 CampaignLead.interest_status.is_(None),

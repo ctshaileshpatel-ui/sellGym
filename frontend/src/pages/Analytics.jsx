@@ -206,7 +206,7 @@ export default function Analytics() {
       }
       dailyMap[d].sent += row.sent;
       dailyMap[d].totalOpens += row.total_opens;
-      dailyMap[d].uniqueOpens += row.unique_opens || row.total_opens || 0;
+      dailyMap[d].uniqueOpens += row.unique_opens ?? row.total_opens ?? 0;
       dailyMap[d].totalReplies += row.total_replies;
       dailyMap[d].totalClicks += row.total_clicks;
     });

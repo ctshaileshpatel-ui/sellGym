@@ -70,11 +70,35 @@ def _reply_join():
     )
 
 
+def _unique_human_open_expr():
+    """Count distinct sent emails opened, excluding automated/proxy prefetches.
+
+    Never counts distinct IP addresses (which inflates >100% open rates when a
+    single recipient opens from mobile + desktop or through an image proxy).
+    """
+    return func.count(
+        func.distinct(
+            case(
+                (
+                    or_(
+                        EmailOpen.classification.is_(None),
+                        EmailOpen.classification != "AUTOMATED_OR_PROXY",
+                    ),
+                    EmailOpen.email_log_id,
+                ),
+                else_=None,
+            )
+        )
+    )
+
+
 def _reply_eligible():
+    """Only verified HUMAN_REPLY rows from non-bounced, non-unsubscribed prospects."""
     return and_(
+        LeadReply.classification == "HUMAN_REPLY",
         or_(
-            LeadReply.classification.is_(None),
-            LeadReply.classification == "HUMAN_REPLY",
+            CampaignLead.enrollment_status.is_(None),
+            CampaignLead.enrollment_status.notin_(("bounced", "unsubscribed")),
         ),
         or_(
             CampaignLead.interest_status.is_(None),
@@ -113,7 +137,7 @@ async def _daily_rows(
             func.date(EmailOpen.opened_at).label("day"),
             EmailLog.campaign_id,
             func.count().label("total_opens"),
-            func.count(func.distinct(EmailOpen.ip_address)).label("unique_opens"),
+            _unique_human_open_expr().label("unique_opens"),
             func.sum(case((EmailOpen.classification == "HUMAN_LIKELY", 1), else_=0)).label("human_opens"),
             func.sum(case((EmailOpen.classification == "AUTOMATED_OR_PROXY", 1), else_=0)).label("automated_opens"),
         )
@@ -136,7 +160,7 @@ async def _daily_rows(
         select(
             func.date(LeadReply.replied_at).label("day"),
             LeadReply.campaign_id,
-            func.count().label("total_replies"),
+            func.count(func.distinct(LeadReply.lead_id)).label("total_replies"),
         )
         .join(CampaignLead, _reply_join())
         .where(
@@ -243,7 +267,7 @@ async def daily_summary(
         select(
             func.date(EmailOpen.opened_at).label("day"),
             func.count().label("total_opens"),
-            func.count(func.distinct(EmailOpen.ip_address)).label("unique_opens"),
+            _unique_human_open_expr().label("unique_opens"),
             func.sum(case((EmailOpen.classification == "HUMAN_LIKELY", 1), else_=0)).label("human_opens"),
             func.sum(case((EmailOpen.classification == "AUTOMATED_OR_PROXY", 1), else_=0)).label("automated_opens"),
         )
@@ -262,7 +286,10 @@ async def daily_summary(
         .group_by(func.date(EmailClick.clicked_at))
     )
     replies_stmt = (
-        select(func.date(LeadReply.replied_at).label("day"), func.count().label("total_replies"))
+        select(
+            func.date(LeadReply.replied_at).label("day"),
+            func.count(func.distinct(LeadReply.lead_id)).label("total_replies"),
+        )
         .join(CampaignLead, _reply_join())
         .where(
             LeadReply.replied_at >= start,
@@ -351,7 +378,7 @@ async def campaign_leaderboard(
         select(
             EmailLog.campaign_id.label("cid"),
             func.count().label("total_opens"),
-            func.count(func.distinct(EmailOpen.ip_address)).label("unique_opens"),
+            _unique_human_open_expr().label("unique_opens"),
         )
         .join(EmailOpen, EmailOpen.email_log_id == EmailLog.id)
         .where(EmailOpen.opened_at >= start, EmailOpen.opened_at < end)
@@ -370,7 +397,10 @@ async def campaign_leaderboard(
         .subquery()
     )
     replies_q = (
-        select(LeadReply.campaign_id.label("cid"), func.count().label("replies"))
+        select(
+            LeadReply.campaign_id.label("cid"),
+            func.count(func.distinct(LeadReply.lead_id)).label("replies"),
+        )
         .join(CampaignLead, _reply_join())
         .where(
             LeadReply.replied_at >= start,
@@ -607,7 +637,7 @@ async def analytics_breakdown(
     }
     for r_cls, int_st, cnt in reply_rows:
         c = int(cnt or 0)
-        norm = (r_cls or "HUMAN_REPLY").upper()
+        norm = (r_cls or "UNKNOWN").upper()
         if norm == "HUMAN_REPLY":
             if int_st == "out_of_office":
                 norm = "OUT_OF_OFFICE"
