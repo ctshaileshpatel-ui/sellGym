@@ -1,85 +1,63 @@
 import { createContext, useState, useEffect, useContext, useCallback } from 'react';
-import { enable, disable } from 'darkreader';
+import { disable } from 'darkreader';
 
-const STORAGE_KEY = 'darkreader';
+const STORAGE_KEY = 'sellgym_theme';
 
-// central configuration for dark mode appearance
-const DARKREADER_SETTINGS = { brightness: 150, contrast: 100, sepia: 0 };
-
-/** @returns {'system' | 'dark' | 'light'} */
-function readDarkThemePreference() {
+/**
+ * Fixed consistent brand light theme by default.
+ * Never auto-inverts colors based on Chrome/OS prefers-color-scheme or DarkReader,
+ * so every user sees the exact designed sellGym palette on every browser.
+ */
+function readStoredPreference() {
   try {
     const s = localStorage.getItem(STORAGE_KEY);
-    if (s === 'on' || s === 'dark') return 'dark';
-    if (s === 'off' || s === 'light') return 'light';
-    return 'system';
+    if (s === 'dark') return 'dark';
+    return 'light';
   } catch {
-    return 'system';
+    return 'light';
   }
-}
-
-function systemPrefersDark() {
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-/** Effective dark state for a stored preference. */
-function effectiveDarkForPreference(pref) {
-  if (pref === 'dark') return true;
-  if (pref === 'light') return false;
-  return systemPrefersDark();
 }
 
 const DarkModeContext = createContext({
   darkMode: false,
-  themePreference: 'system',
-  setThemePreference: () => {}
+  themePreference: 'light',
+  setThemePreference: () => {},
 });
 
 export function DarkModeProvider({ children }) {
-  const [themePreference, setThemePreferenceState] = useState(readDarkThemePreference);
-  const [darkMode, setDarkMode] = useState(() =>
-    typeof window !== 'undefined' ? effectiveDarkForPreference(readDarkThemePreference()) : false
-  );
+  const [themePreference, setThemePreferenceState] = useState(readStoredPreference);
+  const darkMode = themePreference === 'dark';
 
-  const applyRootClass = on => {
-    const root = document.documentElement;
-    if (on) root.classList.add('dark');
-    else root.classList.remove('dark');
-  };
-
-  const applyEffectiveDark = useCallback(on => {
-    if (on) {
-      enable(DARKREADER_SETTINGS);
-      applyRootClass(true);
-    } else {
+  const applyTheme = useCallback(isDark => {
+    // Always keep DarkReader disabled so colors never distort unpredictably
+    try {
       disable();
-      applyRootClass(false);
+    } catch {
+      // no-op if DarkReader was never enabled
     }
-    setDarkMode(on);
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+      root.style.colorScheme = 'dark';
+    } else {
+      root.classList.remove('dark');
+      root.style.colorScheme = 'light';
+    }
   }, []);
 
   const setThemePreference = useCallback(pref => {
-    if (pref !== 'system' && pref !== 'dark' && pref !== 'light') return;
-    setThemePreferenceState(pref);
-    localStorage.setItem(
-      STORAGE_KEY,
-      pref === 'dark' ? 'dark' : pref === 'light' ? 'light' : 'system'
-    );
+    const next = pref === 'dark' ? 'dark' : 'light';
+    setThemePreferenceState(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   useEffect(() => {
-    const on = effectiveDarkForPreference(themePreference);
-    applyEffectiveDark(on);
-
-    if (themePreference !== 'system') return undefined;
-
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => {
-      applyEffectiveDark(mq.matches);
-    };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, [themePreference, applyEffectiveDark]);
+    applyTheme(darkMode);
+  }, [darkMode, applyTheme]);
 
   return (
     <DarkModeContext.Provider value={{ darkMode, themePreference, setThemePreference }}>

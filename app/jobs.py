@@ -1216,8 +1216,14 @@ async def run_send_job():
                                 _prev_plain, _from_name, _from_email, prev_sent_at
                             )
 
-                # Unsubscribe header
-                list_unsub_url = unsub_url if getattr(campaign, 'add_unsubscribe_header', True) else None
+                # Unsubscribe header + guaranteed visible opt-out footer link
+                include_unsub = bool(getattr(campaign, 'add_unsubscribe_header', True))
+                if include_unsub and unsub_url:
+                    from app.unsubscribe_footer import ensure_visible_unsubscribe_footer
+                    send_body = ensure_visible_unsubscribe_footer(
+                        send_body, unsub_url, is_html=is_html
+                    )
+                list_unsub_url = unsub_url if include_unsub else None
                 list_unsub_one_click = bool(getattr(campaign, "add_one_click_unsubscribe", True))
 
                 # Cryptographic Reply-To routing token (gmail.send / http_api)
@@ -2363,7 +2369,14 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 if _prev_plain:
                     send_body = send_body + build_quote_plain(_prev_plain, _from_name, _from_email, prev_sent_at)
 
-        list_unsub_url = unsub_url if getattr(campaign, "add_unsubscribe_header", True) else None
+        # Unsubscribe header + guaranteed visible opt-out footer link
+        include_unsub = bool(getattr(campaign, "add_unsubscribe_header", True))
+        if include_unsub and unsub_url:
+            from app.unsubscribe_footer import ensure_visible_unsubscribe_footer
+            send_body = ensure_visible_unsubscribe_footer(
+                send_body, unsub_url, is_html=is_html
+            )
+        list_unsub_url = unsub_url if include_unsub else None
         list_unsub_one_click = bool(getattr(campaign, "add_one_click_unsubscribe", True))
 
         # Cryptographic Reply-To routing token (gmail.send / http_api)

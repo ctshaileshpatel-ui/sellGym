@@ -1225,6 +1225,11 @@ async def _run_migrations(conn) -> None:
         bf_stats = await backfill_historical_lead_reply_classifications(conn)
         log.info("[DB-MIGRATION] Applied 20261228_backfill_lead_reply_classification: %s", bf_stats)
 
+    # 2026-12-29: Additive country_filter column for country-wise festival automations
+    await conn.execute(
+        text("ALTER TABLE crm_date_automation ADD COLUMN IF NOT EXISTS country_filter VARCHAR(120)")
+    )
+
 
 async def init_db():
     import asyncio

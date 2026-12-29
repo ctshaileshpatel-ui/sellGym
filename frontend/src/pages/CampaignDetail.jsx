@@ -12,6 +12,7 @@ import DatePicker from '../components/ui/DatePicker';
 import StudioPreviewModal from '../components/studio/StudioPreviewModal';
 import StudioStepControls from '../components/studio/StudioStepControls';
 import CampaignEmailHealthPanel from '../components/CampaignEmailHealthPanel';
+import VisualSequenceFlow from '../components/VisualSequenceFlow';
 import { ENABLE_EMAIL_STUDIO } from '../config/features';
 import {
   DayOfWeekSelector,
@@ -4252,7 +4253,22 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
   };
 
   return (
-    <div className="flex flex-col lg:flex-row gap-0 min-h-[520px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+    <>
+      <VisualSequenceFlow
+        sequences={sequences}
+        campaign={campaign}
+        selectedIdx={selectedIdx}
+        onSelectStep={(idx) => {
+          setEditing(null);
+          setShowAddForm(false);
+          setSelectedIdx(idx);
+        }}
+        onAddStep={() => {
+          setEditing(null);
+          setShowAddForm(true);
+        }}
+      />
+      <div className="flex flex-col lg:flex-row gap-0 min-h-[520px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
       {/* ── Left: Step timeline ── */}
       <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/80 flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200">
@@ -4827,5 +4843,6 @@ function SequencesTab({ sequences, campaignId, campaign, leads, refresh }) {
         />
       )}
     </div>
+    </>
   );
 }

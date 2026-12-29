@@ -1,45 +1,69 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RiCustomerService2Line, RiCloseLine, RiSendPlane2Line, RiArrowRightUpLine } from 'react-icons/ri';
+import { RiCustomerService2Line, RiCloseLine, RiSendPlane2Line, RiArrowRightUpLine, RiCompass3Line } from 'react-icons/ri';
 
 const KNOWLEDGE_BASE = [
   {
+    match: /start|begin|setup|first|new|how does|easy|guide|step/i,
+    answer:
+      'Simple 4-step flow: (1) Connect an inbox in Inboxes → (2) Add/import contacts in CRM & Dates or Contacts CSV → (3) Customize an animated branded email in Template Studio → (4) Add it to a Campaign visual sequence, review & click Start/Approve!',
+    action: { label: 'Open Dashboard Guide', to: '/today' },
+  },
+  {
     match: /inbox|gmail|smtp|oauth|resend|brevo|sendgrid|connect/i,
     answer:
-      'Go to Inboxes → Add Inbox. You can connect Gmail via Google OAuth, standard SMTP/IMAP, or an HTTP Email API (Resend, Brevo, SendGrid). Set a safe cap of 20–50 emails/day with Ramp-Up enabled.',
+      'Go to Inboxes → Add Inbox. Connect Gmail via Google OAuth (send-only gmail.send permission), Microsoft 365, or SMTP/IMAP. Start with a safe limit of 20–50 emails/day.',
     action: { label: 'Open Inboxes', to: '/inboxes' },
   },
   {
-    match: /follow|step|sequence|completed|not sending|queue/i,
+    match: /template|brand|logo|animated|color|design|studio/i,
     answer:
-      'To add follow-ups, open your Campaign → Sequences → Add Step and set Wait Days (e.g. 3 days). Leave the subject blank on follow-ups so replies thread cleanly under Step 1. Adding a step automatically schedules follow-ups for active and previously completed leads.',
+      'Open Template Studio to pick from 5 animated branded templates, payment reminders, and festival greetings. Plug in your logo, colors, hero image, button link, and social links — then click "Use in Campaign".',
+    action: { label: 'Open Template Studio', to: '/templates' },
+  },
+  {
+    match: /festival|country|india|diwali|christmas|holiday|eid|holi|greeting/i,
+    answer:
+      'In Automations, choose a country-wise festival preset (e.g. Diwali for IN, Christmas for US/GB/AU/CA/DE, Eid for AE/SA/QA). sellGym automatically matches contact country/timezone and sends once per year inside your approved campaign.',
+    action: { label: 'Open Automations', to: '/automations' },
+  },
+  {
+    match: /payment|invoice|due|overdue|billing reminder|chase/i,
+    answer:
+      'Use our Payment Due Reminder, Overdue Invoice (+7d), or Friendly Final Follow-Up templates in Template Studio, and link them to Payment presets in Automations so clients get polite reminders automatically.',
+    action: { label: 'Open Payment Templates', to: '/templates' },
+  },
+  {
+    match: /unsubscribe|opt.?out|spam|health|bounce|deliverability|mx|spf|dmarc/i,
+    answer:
+      'Every outbound campaign email now automatically includes BOTH the RFC 8058 header AND a visible Unsubscribe link in the footer (even if you forget to add one). Visit Email Health to validate contacts and inspect inbox SPF/DKIM/DMARC status.',
+    action: { label: 'Open Email Health', to: '/email-health' },
+  },
+  {
+    match: /follow|step|sequence|visual|flow|wait|approve/i,
+    answer:
+      'Open any Campaign → Sequences to see the Visual Flow Builder (Trigger → Email → Wait → If No Reply → Follow-Up). Click any node to edit copy. Campaigns stay safely paused in DRAFT until you explicitly click Start/Approve.',
     action: { label: 'View Campaigns', to: '/campaigns' },
   },
   {
-    match: /write|template|subject|copy|cold email|spam|open/i,
+    match: /reply|unibox|stop|ooo|out of office/i,
     answer:
-      'Keep subject lines 2–4 words, email copy under 90 words, and use {first_name} and {company} merge tags. Avoid attachments and spammy hype words. Preview your formatting anytime using Send Test Email.',
-    action: { label: 'Open Email Writing Guide', to: '/deliverability-tips' },
-  },
-  {
-    match: /reply|unibox|stop|notification/i,
-    answer:
-      'Replies from prospects sync into Unibox automatically. When a lead replies in a campaign with Stop on Reply enabled, sellGym pauses their remaining queued follow-ups.',
+      'Genuine human replies appear in Unibox and automatically stop remaining queued follow-ups. Out-of-office and bounce notices are separated so your reply metrics stay accurate.',
     action: { label: 'Open Unibox', to: '/unibox' },
   },
   {
-    match: /price|pricing|plan|trial|billing|support|help|yearly|monthly|solo|agency/i,
+    match: /price|pricing|plan|trial|billing|support|yearly|monthly|solo|agency/i,
     answer:
-      'sellGym starts with a 14-day free trial (2 inboxes, 500 emails, 500 contacts, no card required). Upgrade anytime to Solo ($20.99/mo or $209/yr for 5 inboxes) or Agency ($49/mo or $490/yr for 10 inboxes). Email sellgym.support@gmail.com for help.',
+      '14-day free trial (2 inboxes, 500 emails, 500 contacts, no card required). Paid USD plans: Solo ($20.99/mo or $209/yr, 5 inboxes) and Agency ($49/mo or $490/yr, 10 inboxes). Support: sellgym.support@gmail.com.',
     action: { label: 'Open Billing & Plans', to: '/billing' },
   },
 ];
 
 const QUICK_PROMPTS = [
-  'How do I add follow-ups?',
-  'How to write cold emails?',
-  'Connect Gmail / SMTP',
-  'Billing & support',
+  'Show me the 4-step setup',
+  'Country-wise greetings',
+  'Payment follow-ups',
+  'Unsubscribe & Email Health',
 ];
 
 export default function HelpChatWidget() {
@@ -48,8 +72,8 @@ export default function HelpChatWidget() {
   const [messages, setMessages] = useState([
     {
       from: 'bot',
-      text: 'Hi! I am the sellGym Guide. Ask how to connect inboxes, write cold emails, schedule follow-ups, or troubleshoot sending.',
-      action: null,
+      text: 'Hi! Need help setting up sellGym? I can walk you through the 4-step launch flow, branded animated templates, country-wise greetings, payment follow-ups, or visual sequences.',
+      action: { label: 'Go to Dashboard', to: '/today' },
     },
   ]);
   const listRef = useRef(null);
@@ -69,8 +93,8 @@ export default function HelpChatWidget() {
       ? { from: 'bot', text: hit.answer, action: hit.action }
       : {
           from: 'bot',
-          text: 'Check our Deliverability & Email Writing Guide inside the app, or reach support anytime at sellgym.support@gmail.com.',
-          action: { label: 'Open Email Guide', to: '/deliverability-tips' },
+          text: 'Try asking about "4-step setup", "animated templates", "country greetings", "payment follow-ups", "visual sequence", or "unsubscribe". Or email sellgym.support@gmail.com.',
+          action: { label: 'Open Dashboard', to: '/today' },
         };
     setMessages(prev => [...prev, { from: 'user', text: clean }, reply]);
     setInput('');
@@ -83,10 +107,10 @@ export default function HelpChatWidget() {
           <div className="bg-[#062056] text-white px-4 py-3 flex items-center justify-between">
             <div>
               <div className="text-sm font-bold flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#84F500]" />
-                sellGym Assistant
+                <RiCompass3Line size={16} className="text-[#84F500]" />
+                sellGym Setup Assistant
               </div>
-              <div className="text-[11px] text-slate-300">Setup guide, copywriting tips &amp; help</div>
+              <div className="text-[11px] text-slate-300">Guided steps, templates, sequences &amp; help</div>
             </div>
             <button
               type="button"
@@ -150,7 +174,7 @@ export default function HelpChatWidget() {
               type="text"
               value={input}
               onChange={e => setInput(e.target.value)}
-              placeholder="Ask how to setup campaigns..."
+              placeholder="Ask anything about sellGym..."
               className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:border-[#062056]"
             />
             <button
@@ -166,11 +190,11 @@ export default function HelpChatWidget() {
 
       <button
         type="button"
-        onClick={() => setOpen(v => !v)}
-        className="ml-auto flex items-center gap-2 rounded-full bg-[#062056] text-white px-4 py-2.5 text-xs font-bold shadow-xl ring-2 ring-[#84F500] hover:bg-[#0B2F70] transition-transform hover:-translate-y-0.5"
+        onClick={() => setOpen(o => !o)}
+        className="flex items-center gap-2 rounded-full bg-[#062056] hover:bg-[#0B2F70] text-white px-4 py-2.5 shadow-lg text-xs font-bold transition"
       >
-        <RiCustomerService2Line size={16} className="text-[#84F500]" />
-        <span>Help &amp; Guide</span>
+        <RiCustomerService2Line size={17} className="text-[#84F500]" />
+        <span>{open ? 'Close Guide' : 'Help & Guide'}</span>
       </button>
     </div>
   );

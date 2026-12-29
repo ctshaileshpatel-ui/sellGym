@@ -104,8 +104,8 @@ function AppRoutes() {
               <ErrorBoundary scope="route" resetKey={location.pathname}>
                 <Suspense fallback={<PageSkeleton />}>
                   <Routes>
-                    <Route path="/" element={<Analytics />} />
-                    <Route path="/dashboard" element={<Analytics />} />
+                    <Route path="/" element={<TodayHub />} />
+                    <Route path="/dashboard" element={<TodayHub />} />
                     <Route path="/campaigns" element={<Campaigns />} />
                     <Route path="/campaigns/add" element={<AddCampaign />} />
                     <Route path="/campaigns/:id" element={<CampaignDetail />} />

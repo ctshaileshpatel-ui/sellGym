@@ -44,6 +44,7 @@ const EMPTY_FORM = {
   campaign_id: '',
   tag_filter: '',
   stage_filter: '',
+  country_filter: '',
   enabled: false,
 };
 
@@ -92,6 +93,7 @@ export default function Automations() {
         summary: autoRes?.summary || {},
         presets: autoRes?.presets || [],
         festival_calendar: autoRes?.festival_calendar || [],
+        country_options: autoRes?.country_options || [],
       });
       setCampaigns(Array.isArray(campRes) ? campRes : campRes?.items || []);
       setError('');
@@ -120,6 +122,7 @@ export default function Automations() {
         festival_date: preset.festival_date || '2027-10-29',
         repeat_annually: preset.repeat_annually ?? true,
         campaign_id: defaultCampaignId,
+        country_filter: preset.country_filter || '',
         enabled: false,
       });
     } else {
@@ -141,6 +144,7 @@ export default function Automations() {
       campaign_id: String(rule.campaign_id || ''),
       tag_filter: rule.tag_filter || '',
       stage_filter: rule.stage_filter || '',
+      country_filter: rule.country_filter || '',
       enabled: Boolean(rule.enabled),
     });
     setShowModal(true);
@@ -164,6 +168,7 @@ export default function Automations() {
       campaign_id: Number(form.campaign_id),
       tag_filter: form.tag_filter.trim() || null,
       stage_filter: form.stage_filter || null,
+      country_filter: form.country_filter.trim().toUpperCase() || null,
       enabled: Boolean(form.enabled),
     };
     try {
@@ -391,6 +396,7 @@ export default function Automations() {
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         Timing: <strong className="text-slate-700 dark:text-slate-200">{describeOffset(rule.days_offset)}</strong>
                         {rule.trigger_type === 'festival' && rule.festival_date ? ` (${rule.festival_date})` : ''}
+                        {rule.country_filter ? ` · Country: ${rule.country_filter}` : ''}
                         {rule.stage_filter ? ` · Stage: ${rule.stage_filter}` : ''}
                         {rule.tag_filter ? ` · Tag: ${rule.tag_filter}` : ''}
                       </p>
@@ -603,7 +609,7 @@ export default function Automations() {
             </div>
 
             {form.trigger_type === 'festival' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block">
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Festival Reference</span>
                   <select
@@ -658,6 +664,42 @@ export default function Automations() {
                   Note: This campaign is not yet approved. Automation rules will safely skip enrolling until you click Start/Approve on the campaign.
                 </p>
               )}
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Country Filter (optional, e.g. IN or US,GB,AU,DE)
+              </span>
+              <input
+                type="text"
+                placeholder="Blank = all countries · e.g. IN, US, GB, AE"
+                value={form.country_filter}
+                onChange={(e) => setForm((p) => ({ ...p, country_filter: e.target.value.toUpperCase() }))}
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {['IN', 'US', 'GB', 'AU', 'CA', 'AE', 'DE'].map((code) => {
+                  const selected = (form.country_filter || '').split(',').map((s) => s.trim()).filter(Boolean).includes(code);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        const cur = (form.country_filter || '').split(',').map((s) => s.trim()).filter(Boolean);
+                        const next = cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code];
+                        setForm((p) => ({ ...p, country_filter: next.join(',') }));
+                      }}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        selected
+                          ? 'bg-[#062056] text-white border-[#062056]'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+                      }`}
+                    >
+                      {code}
+                    </button>
+                  );
+                })}
+              </div>
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -1,8 +1,9 @@
 """Deterministic Date-Triggered Automation & Annual Recurrence Engine.
 
-Reuses the existing Campaign, CampaignLead, durable_jobs, approval gate,
-prospect_local_timezone resolution, stop_on_reply, and suppression checks.
-It NEVER sends emails directly and NEVER activates unapproved campaigns.
+Supports renewals, birthdays, anniversaries, follow-up dates, country-wise
+festival greetings (IN / US / GB / AU / AE / DE / etc.), and scheduled payment
+follow-ups. Reuses the existing Campaign, CampaignLead, durable_jobs, approval
+gate, prospect_local_timezone resolution, stop_on_reply, and suppression checks.
 """
 from __future__ import annotations
 
@@ -38,30 +39,124 @@ BLOCKED_VALIDATION_STATUSES = frozenset(
 )
 BLOCKED_ENROLLMENT_STATUSES = frozenset({"bounced", "unsubscribed", "wrong_person"})
 
-# Editable festival reference calendar (fixed Gregorian dates + editable lunar estimates).
+# Map common country names & IANA timezone prefixes -> ISO 2-letter country code
+_COUNTRY_NAME_TO_CODE: dict[str, str] = {
+    "india": "IN",
+    "united states": "US",
+    "united states of america": "US",
+    "usa": "US",
+    "u.s.": "US",
+    "united kingdom": "GB",
+    "uk": "GB",
+    "great britain": "GB",
+    "england": "GB",
+    "australia": "AU",
+    "canada": "CA",
+    "germany": "DE",
+    "deutschland": "DE",
+    "france": "FR",
+    "united arab emirates": "AE",
+    "uae": "AE",
+    "saudi arabia": "SA",
+    "qatar": "QA",
+    "singapore": "SG",
+    "netherlands": "NL",
+    "new zealand": "NZ",
+}
+
+_TZ_TO_COUNTRY: dict[str, str] = {
+    "Asia/Kolkata": "IN",
+    "Asia/Calcutta": "IN",
+    "Asia/Dubai": "AE",
+    "Asia/Riyadh": "SA",
+    "Asia/Qatar": "QA",
+    "Asia/Singapore": "SG",
+    "Europe/London": "GB",
+    "Europe/Berlin": "DE",
+    "Europe/Paris": "FR",
+    "Europe/Amsterdam": "NL",
+    "Australia/": "AU",
+    "Pacific/Auckland": "NZ",
+    "America/Toronto": "CA",
+    "America/Vancouver": "CA",
+    "America/Montreal": "CA",
+    "America/": "US",
+}
+
+COUNTRY_OPTIONS: list[dict[str, str]] = [
+    {"code": "IN", "label": "India (IN)"},
+    {"code": "US", "label": "United States (US)"},
+    {"code": "GB", "label": "United Kingdom (GB)"},
+    {"code": "AU", "label": "Australia (AU)"},
+    {"code": "CA", "label": "Canada (CA)"},
+    {"code": "AE", "label": "UAE (AE)"},
+    {"code": "DE", "label": "Germany (DE)"},
+    {"code": "SG", "label": "Singapore (SG)"},
+]
+
 FESTIVAL_CALENDAR: list[dict[str, Any]] = [
-    {"key": "new_year", "label": "New Year's Day", "default_date": "2027-01-01", "fixed": True},
-    {"key": "holi", "label": "Holi (confirm lunar date)", "default_date": "2027-03-22", "fixed": False},
-    {"key": "eid_fitr", "label": "Eid al-Fitr (confirm lunar date)", "default_date": "2027-03-10", "fixed": False},
-    {"key": "diwali", "label": "Diwali (confirm lunar date)", "default_date": "2027-10-29", "fixed": False},
-    {"key": "christmas", "label": "Christmas Day", "default_date": "2027-12-25", "fixed": True},
+    {"key": "new_year", "label": "New Year's Day (Global)", "default_date": "2027-01-01", "fixed": True, "countries": ""},
+    {"key": "holi", "label": "Holi (India — confirm lunar date)", "default_date": "2027-03-22", "fixed": False, "countries": "IN"},
+    {"key": "eid_fitr", "label": "Eid al-Fitr (confirm lunar date)", "default_date": "2027-03-10", "fixed": False, "countries": "AE,SA,QA,IN"},
+    {"key": "diwali", "label": "Diwali (India — confirm lunar date)", "default_date": "2027-10-29", "fixed": False, "countries": "IN"},
+    {"key": "christmas", "label": "Christmas Day (Global / West)", "default_date": "2027-12-25", "fixed": True, "countries": "US,GB,AU,CA,DE,FR,NZ"},
 ]
 
 AUTOMATION_PRESETS: list[dict[str, Any]] = [
-    {"key": "renewal_30d", "name": "Renewal Reminder (30 days before)", "trigger_type": "renewal_date", "days_offset": -30, "repeat_annually": False},
-    {"key": "renewal_15d", "name": "Renewal Reminder (15 days before)", "trigger_type": "renewal_date", "days_offset": -15, "repeat_annually": False},
-    {"key": "renewal_7d", "name": "Renewal Reminder (7 days before)", "trigger_type": "renewal_date", "days_offset": -7, "repeat_annually": False},
-    {"key": "birthday_day", "name": "Birthday Wishes (on the day)", "trigger_type": "birthday", "days_offset": 0, "repeat_annually": True},
-    {"key": "anniversary_day", "name": "Anniversary Wishes (on the day)", "trigger_type": "anniversary", "days_offset": 0, "repeat_annually": True},
-    {"key": "followup_due", "name": "Follow-Up Due Today", "trigger_type": "next_followup_date", "days_offset": 0, "repeat_annually": False},
-    {"key": "diwali_greet", "name": "Diwali Greeting (1 day before)", "trigger_type": "festival", "festival_key": "diwali", "festival_date": "2027-10-29", "days_offset": -1, "repeat_annually": False},
-    {"key": "christmas_greet", "name": "Christmas Greeting", "trigger_type": "festival", "festival_key": "christmas", "festival_date": "2027-12-25", "days_offset": 0, "repeat_annually": True},
-    {"key": "new_year_greet", "name": "New Year Wishes", "trigger_type": "festival", "festival_key": "new_year", "festival_date": "2027-01-01", "days_offset": 0, "repeat_annually": True},
+    {"key": "payment_due_0", "name": "Payment Due Reminder (on due date)", "trigger_type": "renewal_date", "days_offset": 0, "repeat_annually": False, "country_filter": ""},
+    {"key": "payment_overdue_7", "name": "Overdue Invoice Follow-Up (+7 days)", "trigger_type": "renewal_date", "days_offset": 7, "repeat_annually": False, "country_filter": ""},
+    {"key": "payment_final_14", "name": "Friendly Final Payment Reminder (+14 days)", "trigger_type": "renewal_date", "days_offset": 14, "repeat_annually": False, "country_filter": ""},
+    {"key": "renewal_30d", "name": "Renewal Reminder (30 days before)", "trigger_type": "renewal_date", "days_offset": -30, "repeat_annually": False, "country_filter": ""},
+    {"key": "renewal_7d", "name": "Renewal Reminder (7 days before)", "trigger_type": "renewal_date", "days_offset": -7, "repeat_annually": False, "country_filter": ""},
+    {"key": "birthday_day", "name": "Birthday Wishes (Annual)", "trigger_type": "birthday", "days_offset": 0, "repeat_annually": True, "country_filter": ""},
+    {"key": "anniversary_day", "name": "Anniversary Wishes (Annual)", "trigger_type": "anniversary", "days_offset": 0, "repeat_annually": True, "country_filter": ""},
+    {"key": "followup_due", "name": "Follow-Up Due Today", "trigger_type": "next_followup_date", "days_offset": 0, "repeat_annually": False, "country_filter": ""},
+    {"key": "diwali_in", "name": "Diwali Greeting — India (IN)", "trigger_type": "festival", "festival_key": "diwali", "festival_date": "2027-10-29", "days_offset": -1, "repeat_annually": False, "country_filter": "IN"},
+    {"key": "holi_in", "name": "Holi Greeting — India (IN)", "trigger_type": "festival", "festival_key": "holi", "festival_date": "2027-03-22", "days_offset": 0, "repeat_annually": False, "country_filter": "IN"},
+    {"key": "christmas_west", "name": "Merry Christmas — US/UK/AU/CA/DE", "trigger_type": "festival", "festival_key": "christmas", "festival_date": "2027-12-25", "days_offset": -1, "repeat_annually": True, "country_filter": "US,GB,AU,CA,DE"},
+    {"key": "eid_mena", "name": "Eid Mubarak — UAE/SA/QA", "trigger_type": "festival", "festival_key": "eid_fitr", "festival_date": "2027-03-10", "days_offset": 0, "repeat_annually": False, "country_filter": "AE,SA,QA"},
+    {"key": "new_year_global", "name": "Happy New Year — Global", "trigger_type": "festival", "festival_key": "new_year", "festival_date": "2027-01-01", "days_offset": 0, "repeat_annually": True, "country_filter": ""},
 ]
 
 
+def _resolve_lead_country_code(lead: Lead) -> str:
+    """Deterministically infer 2-letter ISO code from country_code, country_name, or timezone."""
+    cc = (getattr(lead, "country_code", None) or "").strip().upper()
+    if len(cc) == 2 and cc.isalpha():
+        return cc
+    cname = (getattr(lead, "country_name", None) or "").strip().lower()
+    if cname:
+        if len(cname) == 2 and cname.isalpha():
+            return cname.upper()
+        if cname in _COUNTRY_NAME_TO_CODE:
+            return _COUNTRY_NAME_TO_CODE[cname]
+    tz_name = (getattr(lead, "timezone", None) or "").strip()
+    if tz_name:
+        for prefix, code in _TZ_TO_COUNTRY.items():
+            if tz_name == prefix or (prefix.endswith("/") and tz_name.startswith(prefix)):
+                return code
+    return ""
+
+
+def _parse_country_filter(raw: Optional[str]) -> set[str]:
+    if not raw:
+        return set()
+    tokens: set[str] = set()
+    for part in str(raw).split(","):
+        p = part.strip()
+        if not p:
+            continue
+        low = p.lower()
+        if len(p) == 2 and p.isalpha():
+            tokens.add(p.upper())
+        elif low in _COUNTRY_NAME_TO_CODE:
+            tokens.add(_COUNTRY_NAME_TO_CODE[low])
+        else:
+            tokens.add(p.upper())
+    return tokens
+
+
 def _lead_local_today(lead: Lead, fallback_utc_date: dt.date, now_utc: Optional[dt.datetime] = None) -> dt.date:
-    """Resolve the prospect's local calendar date if they have a valid IANA timezone."""
     tz_name = (getattr(lead, "timezone", None) or "").strip()
     if tz_name:
         try:
@@ -79,7 +174,6 @@ def _safe_date_in_year(month: int, day: int, year: int) -> dt.date:
     try:
         return dt.date(year, month, day)
     except ValueError:
-        # Feb 29 maps cleanly to Feb 28 in non-leap years
         return dt.date(year, 2, 28)
 
 
@@ -116,7 +210,6 @@ def resolve_trigger_occurrence(
         send_on = parsed + dt.timedelta(days=offset)
         return parsed.isoformat() if send_on == local_today else None
 
-    # Annual recurrence: check adjacent years so offsets crossing Dec/Jan match properly
     for year in (local_today.year - 1, local_today.year, local_today.year + 1):
         occ = _safe_date_in_year(parsed.month, parsed.day, year)
         if occ + dt.timedelta(days=offset) == local_today:
@@ -133,6 +226,11 @@ def _matches_filters(automation: DateAutomation, lead: Lead) -> bool:
         lead_tags = {str(t).strip().lower() for t in (lead.tags or []) if t}
         if tag_f not in lead_tags:
             return False
+    allowed_countries = _parse_country_filter(getattr(automation, "country_filter", None))
+    if allowed_countries:
+        lead_cc = _resolve_lead_country_code(lead)
+        if not lead_cc or lead_cc not in allowed_countries:
+            return False
     return True
 
 
@@ -143,7 +241,6 @@ async def evaluate_automation_matches(
     now_utc: Optional[dt.datetime] = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Evaluate (and optionally enroll) all leads matching *automation* today."""
     ref_utc = now_utc or utcnow()
     fallback_date = ref_utc.date()
 
@@ -222,13 +319,13 @@ async def evaluate_automation_matches(
                 "lead_id": lead.id,
                 "email": lead.email,
                 "name": lead.name or "",
+                "country": _resolve_lead_country_code(lead),
                 "occurrence_key": occ_key,
                 "action": "skipped_duplicate",
                 "reason": "Already enrolled for this occurrence",
             })
             continue
 
-        # Hard bounce / unsubscribe / invalid / Email Health suppression check
         lead_st = (lead.status or "").lower()
         norm_email = (lead.email or "").strip().lower()
         val_st = val_status_map.get(norm_email, "")
@@ -243,6 +340,7 @@ async def evaluate_automation_matches(
                 "lead_id": lead.id,
                 "email": lead.email,
                 "name": lead.name or "",
+                "country": _resolve_lead_country_code(lead),
                 "occurrence_key": occ_key,
                 "action": "skipped_suppressed",
                 "reason": reason,
@@ -258,7 +356,6 @@ async def evaluate_automation_matches(
                 ))
             continue
 
-        # Existing CampaignLead check: preserve history, never re-enroll opted-out/completed rows
         existing_cl = enrollment_by_lead.get(lead.id)
         if existing_cl is not None:
             cl_st = (existing_cl.enrollment_status or "").lower()
@@ -273,6 +370,7 @@ async def evaluate_automation_matches(
                 "lead_id": lead.id,
                 "email": lead.email,
                 "name": lead.name or "",
+                "country": _resolve_lead_country_code(lead),
                 "occurrence_key": occ_key,
                 "action": action,
                 "reason": reason,
@@ -288,13 +386,13 @@ async def evaluate_automation_matches(
                 ))
             continue
 
-        # Campaign approval safety gate: NEVER bypass approval
         if not camp_ok:
             skipped_count += 1
             items.append({
                 "lead_id": lead.id,
                 "email": lead.email,
                 "name": lead.name or "",
+                "country": _resolve_lead_country_code(lead),
                 "occurrence_key": occ_key,
                 "action": "skipped_unapproved",
                 "reason": camp_reason,
@@ -310,11 +408,11 @@ async def evaluate_automation_matches(
                 ))
             continue
 
-        # Safe to enroll
         items.append({
             "lead_id": lead.id,
             "email": lead.email,
             "name": lead.name or "",
+            "country": _resolve_lead_country_code(lead),
             "occurrence_key": occ_key,
             "action": "would_enroll" if dry_run else "enrolled",
             "reason": "Matched trigger date and passed safety checks",
@@ -340,7 +438,6 @@ async def evaluate_automation_matches(
         automation.last_enrolled_count = enrolled_count
         if enrolled_count > 0:
             await db.flush()
-            # Reuse the existing durable queue & APScheduler recalculation job
             await enqueue_job(
                 db,
                 "recalculate_campaign",
@@ -363,7 +460,6 @@ async def evaluate_automation_matches(
 
 
 async def run_due_date_automations(db: AsyncSession, *, now_utc: Optional[dt.datetime] = None) -> dict[str, int]:
-    """Run all enabled DateAutomation rules across tenants (isolated per automation)."""
     rules = (
         await db.execute(
             select(DateAutomation)

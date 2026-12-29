@@ -61,10 +61,10 @@ async def test_today_hub_onboarding_aggregation_and_tenant_isolation(session: As
         assert d0["action_items"] == []
         assert len(d0["festivals_soon"]) == 3
 
-        # User picks 'clinic' role -> industry_chosen flips True
-        r_pick = await c.put("/api/crm/workspace", json={"industry": "clinic"})
+        # User confirms general workspace mode
+        r_pick = await c.put("/api/crm/workspace", json={"industry": "general"})
         assert r_pick.status_code == 200
-        assert r_pick.json()["industry"] == "clinic"
+        assert r_pick.json()["industry"] == "general"
         assert r_pick.json()["industry_chosen"] is True
 
     # 2. Seed real overdue checklist, due follow-up, renewal in 3d, birthday today & unapproved automation
@@ -130,7 +130,7 @@ async def test_today_hub_onboarding_aggregation_and_tenant_isolation(session: As
         r1 = await c.get("/api/crm/today")
         assert r1.status_code == 200
         d1 = r1.json()
-        assert d1["workspace"]["industry"] == "clinic"
+        assert d1["workspace"]["industry"] == "general"
         assert d1["workspace"]["industry_chosen"] is True
         s = d1["summary"]
         assert s["overdue_checklists"] == 1

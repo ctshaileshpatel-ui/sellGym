@@ -68,6 +68,25 @@ def test_resolve_trigger_occurrence_offsets_annual_and_leap_year():
     assert resolve_trigger_occurrence(auto_ny, lead_bday, dt.date(2027, 12, 31)) == "2028-01-01"
 
 
+def test_country_filter_matches_code_name_and_timezone():
+    from app.crm_automations import _matches_filters
+
+    auto_in = SimpleNamespace(stage_filter=None, tag_filter=None, country_filter="IN")
+    auto_west = SimpleNamespace(stage_filter=None, tag_filter=None, country_filter="US,GB,AU,DE")
+
+    l_in = SimpleNamespace(client_stage="active", tags=[], country_code=None, country_name="India", timezone="Asia/Kolkata")
+    l_us = SimpleNamespace(client_stage="active", tags=[], country_code=None, country_name=None, timezone="America/New_York")
+    l_gb = SimpleNamespace(client_stage="active", tags=[], country_code="GB", country_name=None, timezone=None)
+    l_unk = SimpleNamespace(client_stage="active", tags=[], country_code=None, country_name=None, timezone=None)
+
+    assert _matches_filters(auto_in, l_in) is True
+    assert _matches_filters(auto_in, l_us) is False
+    assert _matches_filters(auto_in, l_unk) is False
+    assert _matches_filters(auto_west, l_us) is True
+    assert _matches_filters(auto_west, l_gb) is True
+    assert _matches_filters(auto_west, l_in) is False
+
+
 @pytest.mark.asyncio
 async def test_automation_safety_gates_idempotency_and_tenant_isolation(session: AsyncSession):
     alice = User(email="alice_auto@example.com", username="alice_auto", role="user", is_active=True)

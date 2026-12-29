@@ -539,10 +539,10 @@ def render_signature_html(
     if layout_key == "modern_minimal":
         body_block = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border-left:3px solid {accent};padding-left:14px;">'
-            f'<tr><td style="padding-left:14px;">{name_html}{role_html}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:8px;line-height:1.5;\">{contact_line}</div>" if contact_line else ""}'
-            f'{desc_html}{cta_html}{social_html}{custom_html}'
-            f'{f"<div style=\"margin-top:8px;\">{logo_img}</div>" if logo_img else ""}</td></tr></table>'
+            f'<tr><td style="padding-left:14px;">{name_html}{role_html}' +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:8px;line-height:1.5;">{contact_line}</div>""" if contact_line else "")) +
+            f'{desc_html}{cta_html}{social_html}{custom_html}' +
+            ((f"""<div style="margin-top:8px;">{logo_img}</div>""" if logo_img else "")) + f'</td></tr></table>'
         )
     elif layout_key == "profile_photo":
         left_cell = (
@@ -552,8 +552,8 @@ def render_signature_html(
         body_block = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">'
             f'<tr>{left_cell}<td valign="top">'
-            f'{name_html}{role_html}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:6px;line-height:1.5;\">{contact_line}</div>" if contact_line else ""}'
+            f'{name_html}{role_html}' +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:6px;line-height:1.5;">{contact_line}</div>""" if contact_line else "")) +
             f'{desc_html}{cta_html}{social_html}{custom_html}'
             f'</td></tr></table>'
         )
@@ -562,14 +562,14 @@ def render_signature_html(
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:500px;border-collapse:collapse;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;">'
             f'<tr><td style="background-color:{primary};padding:12px 16px;">'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-            f'<td valign="middle">'
-            f'{f"<div style=\"font-size:16px;font-weight:bold;color:#ffffff;\">{full_name_esc}</div>" if fields["full_name"] else ""}'
-            f'{f"<div style=\"font-size:12px;color:{accent};margin-top:2px;\">{role_str_esc}</div>" if role_parts else ""}'
-            f'</td>'
-            f'{f"<td align=\"right\" valign=\"middle\">{logo_img}</td>" if logo_img else ""}'
+            f'<td valign="middle">' +
+            ((f"""<div style="font-size:16px;font-weight:bold;color:#ffffff;">{full_name_esc}</div>""" if fields["full_name"] else "")) +
+            ((f"""<div style="font-size:12px;color:{accent};margin-top:2px;">{role_str_esc}</div>""" if role_parts else "")) +
+            f'</td>' +
+            ((f"""<td align="right" valign="middle">{logo_img}</td>""" if logo_img else "")) +
             f'</tr></table></td></tr>'
-            f'<tr><td style="background-color:#ffffff;padding:12px 16px;">'
-            f'{f"<div style=\"font-size:12px;color:{text_col};line-height:1.5;\">{contact_line}</div>" if contact_line else ""}'
+            f'<tr><td style="background-color:#ffffff;padding:12px 16px;">' +
+            ((f"""<div style="font-size:12px;color:{text_col};line-height:1.5;">{contact_line}</div>""" if contact_line else "")) +
             f'{desc_html}{cta_html}{social_html}{custom_html}</td></tr></table>'
         )
     elif layout_key == "modern_saas":
@@ -578,8 +578,8 @@ def render_signature_html(
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">'
             f'<tr><td style="padding:14px 16px;">'
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>{left_av}<td valign="top">'
-            f'{name_html}{role_html}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:6px;line-height:1.5;\">{contact_line}</div>" if contact_line else ""}'
+            f'{name_html}{role_html}' +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:6px;line-height:1.5;">{contact_line}</div>""" if contact_line else "")) +
             f'{desc_html}{cta_html}{social_html}{custom_html}'
             f'</td></tr></table></td></tr></table>'
         )
@@ -588,18 +588,18 @@ def render_signature_html(
         body_block = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border-left:4px solid {primary};">'
             f'<tr><td style="padding:4px 0 4px 14px;">'
-            f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>{left_av}<td valign="top">'
-            f'{f"<div style=\"font-size:18px;font-weight:800;color:{primary};letter-spacing:-0.3px;\">{full_name_esc}</div>" if fields["full_name"] else ""}'
-            f'{role_html}{desc_html}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:6px;\">{contact_line}</div>" if contact_line else ""}'
+            f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>{left_av}<td valign="top">' +
+            ((f"""<div style="font-size:18px;font-weight:800;color:{primary};letter-spacing:-0.3px;">{full_name_esc}</div>""" if fields["full_name"] else "")) +
+            f'{role_html}{desc_html}' +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:6px;">{contact_line}</div>""" if contact_line else "")) +
             f'{cta_html}{social_html}{custom_html}</td></tr></table></td></tr></table>'
         )
     elif layout_key == "horizontal_professional":
         media_col = ""
         if photo_circle or logo_img:
             media_col = (
-                f'<td valign="top" style="padding-right:14px;border-right:1px solid #e2e8f0;">'
-                f'{photo_circle}{f"<div style=\"margin-top:6px;\">{logo_img}</div>" if logo_img else ""}</td>'
+                f'<td valign="top" style="padding-right:14px;border-right:1px solid #e2e8f0;">' +
+                f'{photo_circle}' + ((f"""<div style="margin-top:6px;">{logo_img}</div>""" if logo_img else "")) + f'</td>'
             )
         horiz_pad = "14px" if media_col else "0"
         body_block = (
@@ -607,17 +607,17 @@ def render_signature_html(
             f'<tr>{media_col}'
             f'<td valign="top" style="padding:0 16px 0 {horiz_pad};border-right:1px solid #e2e8f0;">'
             f'{name_html}{role_html}{desc_html}</td>'
-            f'<td valign="top" style="padding-left:14px;">'
-            f'{f"<div style=\"font-size:12px;color:{text_col};line-height:1.5;\">{contact_line}</div>" if contact_line else ""}'
+            f'<td valign="top" style="padding-left:14px;">' +
+            ((f"""<div style="font-size:12px;color:{text_col};line-height:1.5;">{contact_line}</div>""" if contact_line else "")) +
             f'{cta_html}{social_html}{custom_html}</td></tr></table>'
         )
     elif layout_key == "compact_minimal":
         head = " · ".join(p for p in (fields["full_name"], fields["job_title"], fields["company"]) if p)
         body_block = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">'
-            f'<tr><td>'
-            f'{f"<div style=\"font-size:13px;font-weight:bold;color:{primary};\">{_esc(head)}</div>" if head else ""}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:3px;\">{contact_line}</div>" if contact_line else ""}'
+            f'<tr><td>' +
+            ((f"""<div style="font-size:13px;font-weight:bold;color:{primary};">{_esc(head)}</div>""" if head else "")) +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:3px;">{contact_line}</div>""" if contact_line else "")) +
             f'{social_html}{custom_html}</td></tr></table>'
         )
     elif layout_key == "corporate_logo_social":
@@ -626,10 +626,10 @@ def render_signature_html(
         body_block = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">'
             f'<tr>{left_logo}<td valign="top" style="padding-left:{corp_pad};">'
-            f'{name_html}{role_html}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:5px;\">{contact_line}</div>" if contact_line else ""}'
-            f'{desc_html}{cta_html}</td></tr>'
-            f'{f"<tr><td colspan=\"2\" style=\"padding-top:8px;\">{social_html}{custom_html}</td></tr>" if (social_html or custom_html) else ""}'
+            f'{name_html}{role_html}' +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:5px;">{contact_line}</div>""" if contact_line else "")) +
+            f'{desc_html}{cta_html}</td></tr>' +
+            ((f"""<tr><td colspan="2" style="padding-top:8px;">{social_html}{custom_html}</td></tr>""" if (social_html or custom_html) else "")) +
             f'</table>'
         )
     elif layout_key == "premium_illustrated":
@@ -639,10 +639,10 @@ def render_signature_html(
             f'<tr><td style="height:5px;background-color:{primary};font-size:0;line-height:0;">&nbsp;</td></tr>'
             f'<tr><td style="padding:14px 16px;">'
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>{left_av}<td valign="top">'
-            f'{name_html}{role_html}{desc_html}'
-            f'{f"<div style=\"font-size:12px;color:{text_col};margin-top:6px;line-height:1.5;\">{contact_line}</div>" if contact_line else ""}'
-            f'{cta_html}{social_html}{custom_html}'
-            f'{f"<div style=\"margin-top:8px;\">{logo_img}</div>" if logo_img else ""}</td></tr></table>'
+            f'{name_html}{role_html}{desc_html}' +
+            ((f"""<div style="font-size:12px;color:{text_col};margin-top:6px;line-height:1.5;">{contact_line}</div>""" if contact_line else "")) +
+            f'{cta_html}{social_html}{custom_html}' +
+            ((f"""<div style="margin-top:8px;">{logo_img}</div>""" if logo_img else "")) + f'</td></tr></table>' +
             f'</td></tr></table>'
         )
     else:
@@ -650,10 +650,10 @@ def render_signature_html(
         body_block = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">'
             f'<tr><td>{name_html}{role_html}'
-            f'<div style="height:2px;width:48px;background-color:{primary};margin:8px 0;"></div>'
-            f'{f"<div style=\"font-size:12px;color:{text_col};line-height:1.55;\">{contact_line}</div>" if contact_line else ""}'
-            f'{desc_html}{cta_html}{social_html}'
-            f'{f"<div style=\"margin-top:8px;\">{logo_img}</div>" if logo_img else ""}{custom_html}</td></tr></table>'
+            f'<div style="height:2px;width:48px;background-color:{primary};margin:8px 0;"></div>' +
+            ((f"""<div style="font-size:12px;color:{text_col};line-height:1.55;">{contact_line}</div>""" if contact_line else "")) +
+            f'{desc_html}{cta_html}{social_html}' +
+            ((f"""<div style="margin-top:8px;">{logo_img}</div>""" if logo_img else "")) + f'{custom_html}</td></tr></table>'
         )
 
     full_html = (
@@ -807,9 +807,9 @@ def render_template_html(
         if not sec_h and not sec_body:
             return ""
         return (
-            f'<div style="margin-top:22px;padding-top:18px;border-top:1px solid #e2e8f0;text-align:{text_align};">'
-            f'{f"<h2 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:16px;font-weight:bold;color:{primary};\">{sec_h}</h2>" if sec_h else ""}'
-            f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.65;color:{text_color};\">{sec_body}</div>" if sec_body else ""}'
+            f'<div style="margin-top:22px;padding-top:18px;border-top:1px solid #e2e8f0;text-align:{text_align};">' +
+            ((f"""<h2 style="margin:0 0 8px 0;font-family:{head_font};font-size:16px;font-weight:bold;color:{primary};">{sec_h}</h2>""" if sec_h else "")) +
+            ((f"""<div style="font-family:{body_font};font-size:14px;line-height:1.65;color:{text_color};">{sec_body}</div>""" if sec_body else "")) +
             f'</div>'
         )
 
@@ -828,11 +828,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;background-color:{card_bg};">'
             f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 36px;text-align:{text_align};">'
-            f'{logo_html}'
-            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:28px;font-weight:700;line-height:1.25;letter-spacing:-0.3px;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 24px 0;font-family:{body_font};font-size:15px;line-height:1.5;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{divider}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:26px;font-family:{body_font};font-size:11px;line-height:1.5;color:#9ca3af;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}' +
+            ((f"""<h1 style="margin:0 0 10px 0;font-family:{head_font};font-size:28px;font-weight:700;line-height:1.25;letter-spacing:-0.3px;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 24px 0;font-family:{body_font};font-size:15px;line-height:1.5;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{divider}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:26px;font-family:{body_font};font-size:11px;line-height:1.5;color:#9ca3af;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -852,11 +852,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">'
             f'<tr><td style="background-color:{primary};padding:{header_pad};text-align:{hdr_pos};">{logo_html}{hdr_txt_html}</td></tr>'
-            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">'
-            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.25;color:{text_color};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:24px;{f_border}font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">' +
+            ((f"""<h1 style="margin:0 0 10px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.25;color:{text_color};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:24px;{f_border}font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -871,9 +871,9 @@ def render_template_html(
         split_hero = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:8px;">'
             f'<tr><td style="font-size:0;text-align:left;vertical-align:top;">'
-            f'<div class="sg-col" style="display:inline-block;width:100%;max-width:288px;vertical-align:top;padding-right:16px;box-sizing:border-box;font-size:15px;">'
-            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.22;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 14px 0;font-family:{body_font};font-size:14px;line-height:1.5;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
+            f'<div class="sg-col" style="display:inline-block;width:100%;max-width:288px;vertical-align:top;padding-right:16px;box-sizing:border-box;font-size:15px;">' +
+            ((f"""<h1 style="margin:0 0 10px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.22;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 14px 0;font-family:{body_font};font-size:14px;line-height:1.5;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
             f'{inner_styled}'
             f'</div>'
             f'<div class="sg-col" style="display:inline-block;width:100%;max-width:248px;vertical-align:top;box-sizing:border-box;font-size:14px;">'
@@ -885,8 +885,8 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;border-radius:12px;overflow:hidden;">'
             f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
-            f'{logo_html}{split_hero}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}{split_hero}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -907,11 +907,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">'
             f'{top_rows}'
-            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">'
-            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">' +
+            ((f"""<h1 style="margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;line-height:1.25;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{_secondary_block()}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:22px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -942,13 +942,13 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;">'
             f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 32px;text-align:{text_align};">'
-            f'{logo_html}'
-            f'{f"<div style=\"font-family:{body_font};font-size:11px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:{accent};\">{hdr_label}</div>" if hdr_label else ""}'
-            f'{top_rule}'
-            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:30px;font-weight:700;line-height:1.2;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 20px 0;font-family:{head_font};font-size:16px;font-style:italic;color:#57534e;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{quote_html}{sec_img_html}{bot_rule}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:20px;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}' +
+            ((f"""<div style="font-family:{body_font};font-size:11px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:{accent};">{hdr_label}</div>""" if hdr_label else "")) +
+            f'{top_rule}' +
+            ((f"""<h1 style="margin:0 0 10px 0;font-family:{head_font};font-size:30px;font-weight:700;line-height:1.2;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 20px 0;font-family:{head_font};font-size:16px;font-style:italic;color:#57534e;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{quote_html}{sec_img_html}{bot_rule}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:20px;font-size:11px;color:#78716c;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -973,9 +973,9 @@ def render_template_html(
             )
             box = (
                 f'<div style="background-color:{m_bg};border:1px solid #e2e8f0;border-radius:10px;padding:{m_pad}px;text-align:left;">'
-                f'{m_img_html}'
-                f'{f"<h3 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:16px;font-weight:700;color:{primary};\">{m_head}</h3>" if m_head else ""}'
-                f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.6;color:{text_color};\">{m_body}</div>" if m_body else ""}'
+                f'{m_img_html}' +
+                ((f"""<h3 style="margin:0 0 6px 0;font-family:{head_font};font-size:16px;font-weight:700;color:{primary};">{m_head}</h3>""" if m_head else "")) +
+                ((f"""<div style="font-family:{body_font};font-size:14px;line-height:1.6;color:{text_color};">{m_body}</div>""" if m_body else "")) +
                 f'{m_cta}</div>'
             )
             if mod_layout == "grid":
@@ -994,11 +994,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">'
             f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
-            f'{logo_html}'
-            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 14px 0;font-family:{body_font};font-size:14px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{mods_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}' +
+            ((f"""<h1 style="margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 14px 0;font-family:{body_font};font-size:14px;color:#64748b;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{mods_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -1026,9 +1026,9 @@ def render_template_html(
             return (
                 f'<div class="sg-col" style="display:inline-block;width:100%;max-width:262px;vertical-align:top;padding:0 6px 12px 6px;box-sizing:border-box;font-size:14px;">'
                 f'<div style="background-color:{c_bg};border:1px solid #e2e8f0;border-radius:10px;padding:16px;text-align:{c_align};">'
-                f'{img_tag}'
-                f'{f"<h3 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:16px;font-weight:700;color:{primary};\">{c_head}</h3>" if c_head else ""}'
-                f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.55;color:{text_color};\">{c_body}</div>" if c_body else ""}'
+                f'{img_tag}' +
+                ((f"""<h3 style="margin:0 0 6px 0;font-family:{head_font};font-size:16px;font-weight:700;color:{primary};">{c_head}</h3>""" if c_head else "")) +
+                ((f"""<div style="font-family:{body_font};font-size:14px;line-height:1.55;color:{text_color};">{c_body}</div>""" if c_body else "")) +
                 f'{c_cta_wrap}</div></div>'
             )
 
@@ -1040,11 +1040,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">'
             f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
-            f'{logo_html}'
-            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 12px 0;font-family:{body_font};font-size:14px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{cols_html}{_secondary_block()}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}' +
+            ((f"""<h1 style="margin:0 0 8px 0;font-family:{head_font};font-size:25px;font-weight:700;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 12px 0;font-family:{body_font};font-size:14px;color:#64748b;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{cols_html}{_secondary_block()}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -1098,20 +1098,20 @@ def render_template_html(
             c_body = sanitize_studio_html(d.get("contrast_body_html") or "")
             if c_head or c_body:
                 contrast_html = (
-                    f'<div style="margin:20px 0 8px 0;padding:20px 22px;background-color:{c_bg};border-radius:10px;color:{c_fg};text-align:{text_align};">'
-                    f'{f"<h2 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:17px;font-weight:700;color:{c_fg};\">{c_head}</h2>" if c_head else ""}'
-                    f'{f"<div style=\"font-family:{body_font};font-size:14px;line-height:1.6;color:{c_fg};\">{c_body}</div>" if c_body else ""}'
+                    f'<div style="margin:20px 0 8px 0;padding:20px 22px;background-color:{c_bg};border-radius:10px;color:{c_fg};text-align:{text_align};">' +
+                    ((f"""<h2 style="margin:0 0 8px 0;font-family:{head_font};font-size:17px;font-weight:700;color:{c_fg};">{c_head}</h2>""" if c_head else "")) +
+                    ((f"""<div style="font-family:{body_font};font-size:14px;line-height:1.6;color:{c_fg};">{c_body}</div>""" if c_body else "")) +
                     f'</div>'
                 )
         btn = _cta_button_table(cta_label, cta_url, b_cols[0], _contrast_fg(b_cols[0]), "6px") if show_cta else ""
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border-radius:12px;overflow:hidden;">'
             f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 28px;text-align:{text_align};">'
-            f'{logo_html}{geo_header}{art_html}'
-            f'{f"<h1 style=\"margin:8px 0 8px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.22;color:{text_color};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 16px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{contrast_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:11px;color:#6b7280;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}{geo_header}{art_html}' +
+            ((f"""<h1 style="margin:8px 0 8px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.22;color:{text_color};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 16px 0;font-family:{body_font};font-size:14px;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{contrast_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:11px;color:#6b7280;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -1128,11 +1128,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;background-color:{card_bg};border:{bdr_w}px solid {bdr_col};">'
             f'<tr><td class="sg-mobile-pad" style="padding:{in_pad}px;text-align:{text_align};">'
-            f'{logo_html}'
-            f'{f"<h1 style=\"margin:0 0 10px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 20px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{divider}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:24px;font-family:{body_font};font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'{logo_html}' +
+            ((f"""<h1 style="margin:0 0 10px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.25;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 20px 0;font-family:{body_font};font-size:14px;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{divider}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:24px;font-family:{body_font};font-size:11px;color:#78716c;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -1153,14 +1153,14 @@ def render_template_html(
         )
         btn = _cta_button_table(cta_label, cta_url, accent, _contrast_fg(accent), "8px") if show_cta else ""
         card = (
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;border-radius:14px;overflow:hidden;">'
-            f'{f"<tr><td style=\"padding:16px 28px 12px 28px;\">{logo_html}</td></tr>" if logo_html else ""}'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #e7e5e4;border-radius:14px;overflow:hidden;">' +
+            ((f"""<tr><td style="padding:16px 28px 12px 28px;">{logo_html}</td></tr>""" if logo_html else "")) +
             f'{hero_row}'
-            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">'
-            f'{f"<h1 style=\"margin:0 0 8px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{sec_img_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td class="sg-mobile-pad" style="padding:{pad_y} 30px;text-align:{text_align};">' +
+            ((f"""<h1 style="margin:0 0 8px 0;font-family:{head_font};font-size:26px;font-weight:700;line-height:1.25;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 18px 0;font-family:{body_font};font-size:14px;color:{accent};">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{sec_img_html}{_align_cta(btn)}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 
@@ -1180,12 +1180,12 @@ def render_template_html(
         )
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:{card_bg};border-top:3px solid {primary};">'
-            f'<tr><td style="padding:{pad_y} 28px;">'
-            f'{f"<div style=\"font-size:11px;letter-spacing:1.4px;font-weight:bold;color:#64748b;margin-bottom:8px;\">{kicker}</div>" if kicker else ""}'
-            f'{f"<h1 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:24px;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 18px 0;font-size:13px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{quote}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 28px;">' +
+            ((f"""<div style="font-size:11px;letter-spacing:1.4px;font-weight:bold;color:#64748b;margin-bottom:8px;">{kicker}</div>""" if kicker else "")) +
+            ((f"""<h1 style="margin:0 0 6px 0;font-family:{head_font};font-size:24px;line-height:1.25;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 18px 0;font-size:13px;color:#64748b;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{quote}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
     elif layout == "modern_saas":
@@ -1209,12 +1209,12 @@ def render_template_html(
             f'<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background-color:{accent};margin-right:8px;"></span>'
             f'<span style="font-size:12px;font-weight:bold;letter-spacing:0.8px;color:#ffffff;">{kicker or "PRODUCT UPDATE"}</span>'
             f'</td></tr>'
-            f'<tr><td style="padding:24px 24px 12px 24px;">'
-            f'{f"<h1 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:23px;line-height:1.25;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0;font-size:14px;color:#475569;\">{subheadline}</p>" if subheadline else ""}'
+            f'<tr><td style="padding:24px 24px 12px 24px;">' +
+            ((f"""<h1 style="margin:0 0 6px 0;font-family:{head_font};font-size:23px;line-height:1.25;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0;font-size:14px;color:#475569;">{subheadline}</p>""" if subheadline else "")) +
             f'</td></tr>{hero}'
-            f'<tr><td style="padding:4px 24px {pad_y} 24px;">{inner_styled}{feat_row}{cta}{SIGNATURE_SLOT_COMMENT}</td></tr>'
-            f'{f"<tr><td style=\"background-color:#f8fafc;padding:12px 24px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</td></tr>" if footer_text else ""}'
+            f'<tr><td style="padding:4px 24px {pad_y} 24px;">{inner_styled}{feat_row}{cta}{SIGNATURE_SLOT_COMMENT}</td></tr>' +
+            ((f"""<tr><td style="background-color:#f8fafc;padding:12px 24px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</td></tr>""" if footer_text else "")) +
             f'</table>'
         )
     elif layout == "corporate_editorial":
@@ -1236,12 +1236,12 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:620px;background-color:{card_bg};border:1px solid #d6d3d1;">'
             f'<tr><td style="padding:26px 32px;border-bottom:2px solid {primary};">'
-            f'<div style="font-size:11px;letter-spacing:1.6px;font-weight:bold;color:#78716c;">{kicker}</div>'
-            f'{f"<h1 style=\"margin:8px 0 6px 0;font-family:{head_font};font-size:26px;line-height:1.2;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<div style=\"font-size:13px;color:#57534e;font-style:italic;\">{subheadline}</div>" if subheadline else ""}'
+            f'<div style="font-size:11px;letter-spacing:1.6px;font-weight:bold;color:#78716c;">{kicker}</div>' +
+            ((f"""<h1 style="margin:8px 0 6px 0;font-family:{head_font};font-size:26px;line-height:1.2;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<div style="font-size:13px;color:#57534e;font-style:italic;">{subheadline}</div>""" if subheadline else "")) +
             f'</td></tr>'
-            f'<tr><td style="padding:{pad_y} 32px;">{inner_styled}{quote}{pts_tbl}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 32px;">{inner_styled}{quote}{pts_tbl}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:22px;padding-top:12px;border-top:1px solid #e7e5e4;font-size:11px;color:#78716c;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
     elif layout == "premium_sales_pitch":
@@ -1255,13 +1255,13 @@ def render_template_html(
         sec = f'<div style="font-size:12px;color:#64748b;margin-top:4px;">{_esc(d.get("secondary_label"))}</div>' if d.get("secondary_label") else ""
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border-radius:14px;overflow:hidden;border:1px solid #cbd5e1;">'
-            f'<tr><td style="background-color:{primary};padding:26px 28px;">'
-            f'{f"<div style=\"display:inline-block;padding:4px 10px;border-radius:999px;background-color:{accent};color:{primary};font-size:11px;font-weight:bold;letter-spacing:0.8px;\">{kicker}</div>" if kicker else ""}'
-            f'{f"<h1 style=\"margin:12px 0 6px 0;font-family:{head_font};font-size:25px;line-height:1.25;color:#ffffff;\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0;font-size:13px;color:#cbd5e1;\">{subheadline}</p>" if subheadline else ""}'
+            f'<tr><td style="background-color:{primary};padding:26px 28px;">' +
+            ((f"""<div style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:{accent};color:{primary};font-size:11px;font-weight:bold;letter-spacing:0.8px;">{kicker}</div>""" if kicker else "")) +
+            ((f"""<h1 style="margin:12px 0 6px 0;font-family:{head_font};font-size:25px;line-height:1.25;color:#ffffff;">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0;font-size:13px;color:#cbd5e1;">{subheadline}</p>""" if subheadline else "")) +
             f'</td></tr>'
-            f'<tr><td style="padding:{pad_y} 28px;">{inner_styled}{m_tbl}{cta}{sec}{SIGNATURE_SLOT_COMMENT}</td></tr>'
-            f'{f"<tr><td style=\"background-color:#f8fafc;padding:12px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</td></tr>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 28px;">{inner_styled}{m_tbl}{cta}{sec}{SIGNATURE_SLOT_COMMENT}</td></tr>' +
+            ((f"""<tr><td style="background-color:#f8fafc;padding:12px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</td></tr>""" if footer_text else "")) +
             f'</table>'
         )
     elif layout == "relationship_builder":
@@ -1294,12 +1294,12 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border-radius:16px;overflow:hidden;border:1px solid #fed7aa;">'
             f'{hero}'
-            f'<tr><td style="padding:{pad_y} 26px;">'
-            f'{f"<div style=\"font-size:11px;font-weight:bold;letter-spacing:1.2px;color:{accent};\">{kicker}</div>" if kicker else ""}'
-            f'{f"<h1 style=\"margin:6px 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 14px 0;font-size:13px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{hl_tbl}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #ffedd5;font-size:11px;color:#78716c;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 26px;">' +
+            ((f"""<div style="font-size:11px;font-weight:bold;letter-spacing:1.2px;color:{accent};">{kicker}</div>""" if kicker else "")) +
+            ((f"""<h1 style="margin:6px 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 14px 0;font-size:13px;color:#64748b;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{hl_tbl}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:18px;padding-top:12px;border-top:1px solid #ffedd5;font-size:11px;color:#78716c;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
     elif layout == "animated_motion":
@@ -1320,11 +1320,11 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border-radius:14px;overflow:hidden;border:1px solid #334155;">'
             f'{hero}'
-            f'<tr><td style="padding:{pad_y} 26px;">'
-            f'{f"<h1 style=\"margin:0 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 14px 0;font-size:13px;color:#475569;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{steps_tbl}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 26px;">' +
+            ((f"""<h1 style="margin:0 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 14px 0;font-size:13px;color:#475569;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{steps_tbl}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
     elif layout == "gradient_abstract":
@@ -1337,12 +1337,12 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border-radius:16px;overflow:hidden;border:1px solid #cbd5e1;">'
             f'{hero}'
-            f'<tr><td style="padding:{pad_y} 28px;">'
-            f'{f"<span style=\"display:inline-block;padding:3px 10px;border-radius:999px;background-color:#ecfdf5;color:#065f46;font-size:11px;font-weight:bold;\">{kicker}</span>" if kicker else ""}'
-            f'{f"<h1 style=\"margin:10px 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 14px 0;font-size:13px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
-            f'{inner_styled}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 28px;">' +
+            ((f"""<span style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:#ecfdf5;color:#065f46;font-size:11px;font-weight:bold;">{kicker}</span>""" if kicker else "")) +
+            ((f"""<h1 style="margin:10px 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 14px 0;font-size:13px;color:#64748b;">{subheadline}</p>""" if subheadline else "")) +
+            f'{inner_styled}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
     elif layout == "infographic_inspired":
@@ -1359,8 +1359,8 @@ def render_template_html(
                 f'<td align="right" style="font-size:16px;font-weight:bold;color:{accent};">{_esc(st.get("value"))}</td>'
                 f'</tr></table>'
                 f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;background-color:#e2e8f0;border-radius:4px;">'
-                f'<tr><td width="{pct}%" style="height:6px;background-color:{primary};border-radius:4px;font-size:0;line-height:0;">&nbsp;</td><td width="{100 - pct}%"></td></tr></table>'
-                f'{f"<div style=\"font-size:11px;color:#64748b;margin-top:4px;\">{note_esc}</div>" if note_esc else ""}'
+                f'<tr><td width="{pct}%" style="height:6px;background-color:{primary};border-radius:4px;font-size:0;line-height:0;">&nbsp;</td><td width="{100 - pct}%"></td></tr></table>' +
+                ((f"""<div style="font-size:11px;color:#64748b;margin-top:4px;">{note_esc}</div>""" if note_esc else "")) +
                 f'</td></tr>'
             )
         stats_tbl = f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0;background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">{stat_rows}</table>' if stat_rows else ""
@@ -1372,13 +1372,13 @@ def render_template_html(
         cta = _cta_button_table(cta_label, cta_url, primary, "#ffffff", "8px") if show_cta else ""
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:620px;background-color:{card_bg};border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;">'
-            f'<tr><td style="padding:20px 24px 8px 24px;border-bottom:1px solid #e2e8f0;">'
-            f'{f"<div style=\"font-size:11px;font-weight:bold;color:{accent};letter-spacing:1.2px;\">{kicker}</div>" if kicker else ""}'
-            f'{f"<h1 style=\"margin:6px 0 4px 0;font-family:{head_font};font-size:21px;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0;font-size:13px;color:#64748b;\">{subheadline}</p>" if subheadline else ""}'
+            f'<tr><td style="padding:20px 24px 8px 24px;border-bottom:1px solid #e2e8f0;">' +
+            ((f"""<div style="font-size:11px;font-weight:bold;color:{accent};letter-spacing:1.2px;">{kicker}</div>""" if kicker else "")) +
+            ((f"""<h1 style="margin:6px 0 4px 0;font-family:{head_font};font-size:21px;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0;font-size:13px;color:#64748b;">{subheadline}</p>""" if subheadline else "")) +
             f'</td></tr>{hero}'
-            f'<tr><td style="padding:18px 24px {pad_y} 24px;">{inner_styled}{stats_tbl}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:16px;padding-top:10px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:18px 24px {pad_y} 24px;">{inner_styled}{stats_tbl}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:16px;padding-top:10px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
     else:
@@ -1404,12 +1404,12 @@ def render_template_html(
         card = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:{card_bg};border:1px solid #cbd5e1;border-radius:14px;overflow:hidden;">'
             f'{hero}'
-            f'<tr><td style="padding:{pad_y} 26px;">'
-            f'{f"<div style=\"font-size:11px;font-weight:bold;color:{primary};letter-spacing:1.2px;\">{kicker}</div>" if kicker else ""}'
-            f'{f"<h1 style=\"margin:6px 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};\">{headline}</h1>" if headline else ""}'
-            f'{f"<p style=\"margin:0 0 14px 0;font-size:13px;color:#475569;\">{subheadline}</p>" if subheadline else ""}'
-            f'{ev_grid}{inner_styled}{cta}{SIGNATURE_SLOT_COMMENT}'
-            f'{f"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;\">{footer_text}</div>" if footer_text else ""}'
+            f'<tr><td style="padding:{pad_y} 26px;">' +
+            ((f"""<div style="font-size:11px;font-weight:bold;color:{primary};letter-spacing:1.2px;">{kicker}</div>""" if kicker else "")) +
+            ((f"""<h1 style="margin:6px 0 6px 0;font-family:{head_font};font-size:22px;color:{primary};">{headline}</h1>""" if headline else "")) +
+            ((f"""<p style="margin:0 0 14px 0;font-size:13px;color:#475569;">{subheadline}</p>""" if subheadline else "")) +
+            f'{ev_grid}{inner_styled}{cta}{SIGNATURE_SLOT_COMMENT}' +
+            ((f"""<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">{footer_text}</div>""" if footer_text else "")) +
             f'</td></tr></table>'
         )
 

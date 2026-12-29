@@ -1,11 +1,11 @@
-# sellGym — Client Follow-Up CRM, Checklists & Relationship Automation
-> Keep every client follow-up, renewal, checklist, and greeting on track — without enterprise bloat.
+# sellGym — Client CRM, Branded Animated Email Campaigns & Follow-Up Automation
+> Unique CRM + branded animated emails + country-wise greetings + scheduled payment follow-ups + guaranteed opt-out compliance.
 
-sellGym is a role-adaptive client follow-up CRM, checklist tracker, and email workflow platform built for CA and accounting firms, digital and service agencies, insurance and AMC providers, clinics and dental practices, and small B2B teams.
+sellGym is a clean, unified client CRM and email workflow automation SaaS built for businesses, founders, and teams that want to manage contacts, send branded animated marketing and relationship emails, schedule country-wise festival greetings, automate payment follow-ups, and run visual multi-step follow-up sequences without enterprise bloat.
 
 ## Canonical URLs
 - Homepage: https://www.sellgym.in/
-- Industry Solutions (Accounting, Agency, Insurance/AMC, Clinic): https://www.sellgym.in/solutions
+- Platform Features & Workflows: https://www.sellgym.in/solutions
 - Application Dashboard: https://app.sellgym.in/
 - About & Product Truth: https://www.sellgym.in/about
 - Email Best-Practices Guide: https://www.sellgym.in/guide
@@ -16,22 +16,15 @@ sellGym is a role-adaptive client follow-up CRM, checklist tracker, and email wo
 - Security & Architecture: https://www.sellgym.in/security
 - Contact & Support: https://www.sellgym.in/contact
 
-## Four Role-Adaptive Industry Modes (One Shared Platform)
-1. **CA, Accounting & Tax Firms** — Track GST, ITR, and audit document checklists (`Pending / Received / Waived`), see who is still missing files, and send email or 1-click WhatsApp (`wa.me`) reminders until received.
-2. **Digital & Service Agencies** — Manage client onboarding checklists, pending brand/access assets, retainer renewals, and festival/anniversary stay-in-touch greetings.
-3. **Insurance & AMC Providers** — Track policy/contract renewal dates with 30/15/7-day automated reminder rules, KYC checklists, and annual relationship touches.
-4. **Clinics & Dental Practices** — Track non-clinical recall dates, consent/intake checklist status, and 6-month checkup reminders (keep clinical medical records inside your EMR).
-
 ## Core Product Capabilities
-- **Today's Follow-Ups Hub (`/today`)**: Unified action queue showing overdue checklists, pending items, due follow-ups, renewals within 7 days, birthdays/anniversaries, upcoming festivals, and approval warnings.
-- **Smart Client CRM (`/clients`)**: Client stages (`active`, `renewal_due`, `follow_up`, `at_risk`, `past_client`, `prospect`), tags, key dates (`birthday`, `anniversary`, `renewal_date`, `next_followup_date`), deal values, and chronological notes timeline (calls, WhatsApp, meetings, documents).
-- **Pending/Received Checklists (`/checklists`)**: Track individual items as `pending`, `received`, or `waived`, auto-complete when resolved, reopen if items are added, and generate 1-click pre-filled WhatsApp reminder links and email copy.
-- **100% Editable Festival & Stay-in-Touch Templates (`/templates`)**: Customize brand name, logo URL, website URL, colors, copy, buttons, and merge tags (`{{name}}`, `{{company}}`, `{{due_date}}`, `{{renewal_date}}`, `{{pending_items}}`, `{{checklist_title}}`) for Diwali, Christmas, New Year, Holi, Eid, Birthdays, Anniversaries, Renewals (30/15/7 days), Document Chase, and 6-Month Clinic Recalls.
-- **Date-Triggered Automations & Annual Recurrence (`/automations`)**: Hourly rules for renewals, birthdays, anniversaries, follow-up dates, and editable festival dates using each prospect's local IANA timezone, with idempotent annual run logs.
-- **Email Health Intelligence (`/email-health`)**: Syntax/IDNA/DNS/MX/null-MX/disposable/role-based validation, CSV preview before import, resumable existing-campaign audits, per-inbox health cards, SPF/DKIM/DMARC domain diagnostics, and deterministic recommendations.
-- **Explicit Approval & Send Safety**: Every campaign requires explicit user confirmation (`DRAFT -> APPROVED`) before sending. Date automations never activate unapproved campaigns or bypass suppression, hard-bounce, or unsubscribe checks.
-- **Multi-Inbox & Reply Management**: Connect Gmail (OAuth `gmail.send` minimal permissions), Microsoft 365 OAuth, or custom SMTP/IMAP. Multi-step sequences stop automatically on genuine human reply, with Unibox separating human replies from out-of-office, bounces, and automated messages.
-- **Transparent Tracking & Compliance**: Open tracking excludes sender/internal opens and separates automated/proxy opens (e.g. Apple MPP / image scanners) from unique tracked opens. Includes RFC 8058 one-click unsubscribe headers.
+- **Unified Client CRM & Dashboard (`/today`, `/clients`)**: Fixed clean light-mode dashboard with 4-step launch guide, Quick Actions, contact stages, tags, renewal/payment dates, birthdays, anniversaries, chronological notes, and upcoming reminders.
+- **3-Pane Branded Template Studio (`/templates`)**: 5 professional CSS-animated branded email templates (with graceful static fallbacks), custom logo, hero image URL, brand colors, padding slider, CTA button, social links, 100% editable copy, and zero locked text.
+- **Visual Sequence Flow Builder (`/campaigns`)**: Dotted-grid workflow canvas showing Trigger -> Email Step -> Wait X Days -> Stop on Reply / Unibox branch -> Follow-Up, with right-hand Shortcuts panel and explicit approval gate before sending.
+- **Country-Wise Festival Greetings (`/automations`)**: Filter automations by contact country (`IN`, `US`, `GB`, `AU`, `CA`, `AE`, `DE`, `SG`) using country codes, names, or IANA timezones — Diwali/Holi to India, Christmas to US/UK/AU/CA/DE, Eid to UAE/MENA, New Year globally.
+- **Scheduled Payment Follow-Ups (`/templates`, `/automations`)**: Built-in editable templates and presets for Payment Due Reminder, Overdue Invoice (+7 days), and Friendly Final Payment Follow-Up using `{{amount}}`, `{{invoice_no}}`, and `{{due_date}}`.
+- **Guaranteed Visible Unsubscribe / Opt-Out Footer**: Every outbound campaign email automatically includes BOTH the RFC 8058 `List-Unsubscribe` header AND a clean visible Unsubscribe link inside the HTML and plain-text body (even if a template omits one).
+- **Email Health Intelligence (`/email-health`)**: Syntax, IDNA, DNS, MX, null-MX, disposable, and role-based validation; CSV preview; existing campaign audits; sender inbox health; and SPF/DKIM/DMARC diagnostics.
+- **Multi-Inbox & Reply Management**: Connect Gmail (minimal send-only `gmail.send` OAuth), Microsoft 365 OAuth, or custom SMTP/IMAP. Follow-ups stop automatically on genuine human reply; Unibox separates human replies from out-of-office messages, bounces, and automated acknowledgements.
 
 ## Transparent Pricing (USD)
 - 14-Day Free Trial: $0 for 14 days, up to 2 connected inboxes, 500 emails total during trial, up to 500 active contacts, no credit card required upfront.
@@ -39,21 +32,10 @@ sellGym is a role-adaptive client follow-up CRM, checklist tracker, and email wo
 - Agency Plan: $49.00 / month (or $490 / year), up to 10 connected inboxes, 25,000 emails / month, up to 10,000 active contacts.
 
 ## Honest Product Boundaries
-- sellGym is designed for client relationship follow-ups, checklist chasing, renewals, and legitimate B2B email communication — not bulk unsolicited newsletter blasts or spam.
-- Sensitive tax PDFs (PAN, Aadhaar, bank statements) and clinical patient health records should stay in your secure Gmail, Drive, or EMR; sellGym tracks checklist status (`Pending / Received / Waived`) and reminder schedules only.
+- sellGym requires connecting your own Gmail, Google Workspace, Microsoft 365, or SMTP/IMAP mailbox (we do not sell domains or bundled mailboxes).
+- Every campaign stays safely paused in DRAFT until you explicitly click Start/Approve.
+- Google OAuth uses minimal send-only Gmail permissions (`gmail.send`, `openid`, `email`) without requesting `gmail.readonly`, adhering to the Google API Services User Data Policy (Limited Use requirements).
 - DNS/MX validation confirms domain mail configuration, not guaranteed individual mailbox existence. Gmail API acceptance confirms submission, not inbox placement.
-- Google OAuth uses minimal send-only Gmail permissions (`gmail.send`, plus `openid` and `email`) without requesting `gmail.readonly`, adhering to the Google API Services User Data Policy (Limited Use requirements).
-- Campaign replies use dedicated per-recipient `Reply-To` routing (`reply.sellgym.in`) so responses arrive in both your Gmail inbox and sellGym Unibox while automatically stopping follow-ups.
-
-## Key Resource Pages
-- https://www.sellgym.in/solutions
-- https://www.sellgym.in/features/gmail-cold-email
-- https://www.sellgym.in/features/send-jitter
-- https://www.sellgym.in/features/auto-stop-follow-ups
-- https://www.sellgym.in/use-cases/b2b-agencies
-- https://www.sellgym.in/use-cases/saas-founders
-- https://www.sellgym.in/tools/deliverability-checker
-- https://www.sellgym.in/tools/spam-word-checker
 
 ## Support
 - Contact Email: sellgym.support@gmail.com

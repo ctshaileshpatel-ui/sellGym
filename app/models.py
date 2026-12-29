@@ -2220,6 +2220,8 @@ class DateAutomation(Base):
     repeat_annually = Column(Boolean, nullable=False, default=True)
     tag_filter = Column(String(64), nullable=True)
     stage_filter = Column(String(32), nullable=True)
+    # Optional comma-separated country filter (e.g. 'IN', 'US,GB,AU,DE', 'AE,SA')
+    country_filter = Column(String(120), nullable=True)
     # Explicit opt-in: defaults False so creating a rule never silently enrolls or sends
     enabled = Column(Boolean, nullable=False, default=False)
     last_run_at = Column(DateTime, nullable=True)

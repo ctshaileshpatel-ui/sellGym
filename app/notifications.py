@@ -584,9 +584,11 @@ async def dispatch_notification(
                 f"View in sellGym: {_deep_link('/notifications')}\n"
             )
             if info.get("lead_id"):
-                body += f"View lead: {_deep_link(f'/leads/{info['lead_id']}')}\n"
+                lid = info["lead_id"]
+                body += f"View lead: {_deep_link(f'/leads/{lid}')}\n"
             if info.get("campaign_id"):
-                body += f"View campaign: {_deep_link(f'/campaigns/{info['campaign_id']}')}\n"
+                cid = info["campaign_id"]
+                body += f"View campaign: {_deep_link(f'/campaigns/{cid}')}\n"
 
             success = await _send_notification_for_user(
                 db, user, config, info["title"], body

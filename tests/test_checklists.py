@@ -41,33 +41,31 @@ async def test_workspace_role_switching_and_checklist_lifecycle(session: AsyncSe
 
     app = _make_app(session, u)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # Default workspace is accounting
+        # Default workspace is unified 'general'
         r_ws = await client.get("/api/crm/workspace")
         assert r_ws.status_code == 200
-        assert r_ws.json()["industry"] == "accounting"
-        assert r_ws.json()["preset"]["labels"]["checklists"] == "Document Checklists"
+        assert r_ws.json()["industry"] == "general"
+        assert r_ws.json()["preset"]["labels"]["checklists"] == "Checklists"
 
-        # Switch to agency -> labels & templates adapt
-        r_sw = await client.put("/api/crm/workspace", json={"industry": "agency"})
-        assert r_sw.status_code == 200
-        assert r_sw.json()["preset"]["labels"]["checklists"] == "Onboarding & Assets"
+        # Invalid industry is rejected cleanly
+        assert (await client.put("/api/crm/workspace", json={"industry": "accounting"})).status_code == 400
 
-        # Switch back to accounting
-        assert (await client.put("/api/crm/workspace", json={"industry": "accounting"})).status_code == 200
+        # Confirm valid general mode persists
+        assert (await client.put("/api/crm/workspace", json={"industry": "general"})).status_code == 200
 
-        # Create checklist from GST starter preset with past due date
+        # Create checklist from onboarding starter preset with past due date
         overdue_date = (dt.date.today() - dt.timedelta(days=2)).isoformat()
         r_cc = await client.post(
             "/api/crm/checklists",
-            json={"lead_id": client_lead.id, "preset_key": "gst_monthly", "due_date": overdue_date},
+            json={"lead_id": client_lead.id, "preset_key": "client_onboarding", "due_date": overdue_date},
         )
         assert r_cc.status_code == 201
         cc = r_cc.json()
-        assert cc["title"] == "GST Monthly Return"
+        assert cc["title"] == "New Client Onboarding"
         assert cc["pending_count"] == 4
         assert cc["overdue"] is True
         assert cc["whatsapp_url"].startswith("https://wa.me/919876543210?text=")
-        assert "Sales" in cc["reminder_text"]
+        assert "Signed" in cc["reminder_text"]
 
         # Mark first 3 items received, last item waived -> auto-completes parent
         for idx, it in enumerate(cc["items"]):

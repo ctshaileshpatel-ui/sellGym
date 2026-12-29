@@ -75,12 +75,13 @@ async def test_template_library_catalog_saved_crud_and_tenant_isolation(session:
     alice_app = _make_app(session, alice)
     bob_app = _make_app(session, bob)
 
+    # Full 18-template catalog (5 animated + 3 payment + 5 festivals + 2 milestones + 3 renewals)
     async with AsyncClient(transport=ASGITransport(app=alice_app), base_url="http://test") as a_client:
-        # Full 12-template catalog
         res = await a_client.get("/api/crm/template-library")
         assert res.status_code == 200
         data = res.json()
-        assert len(data["starters"]) == len(TEMPLATE_CATALOG) == 12
+        assert len(data["starters"]) == len(TEMPLATE_CATALOG) == 18
+        assert sum(1 for t in data["starters"] if t.get("animated")) >= 5
         assert data["saved"] == []
 
         # Category filtering
@@ -88,10 +89,13 @@ async def test_template_library_catalog_saved_crud_and_tenant_isolation(session:
         assert fest.status_code == 200
         assert {t["key"] for t in fest.json()["starters"]} >= {"diwali", "christmas", "new_year", "holi", "eid"}
 
-        # Industry filtering
-        clinic = await a_client.get("/api/crm/template-library?industry=clinic")
-        assert clinic.status_code == 200
-        assert any(t["key"] == "clinic_recall" for t in clinic.json()["starters"])
+        pay = await a_client.get("/api/crm/template-library?category=Payments")
+        assert pay.status_code == 200
+        assert {t["key"] for t in pay.json()["starters"]} == {
+            "payment_due_reminder",
+            "payment_overdue_7d",
+            "payment_final_reminder",
+        }
 
         # Render endpoint
         r = await a_client.post(

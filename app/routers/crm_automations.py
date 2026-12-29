@@ -14,6 +14,7 @@ from app.auth import ensure_owner, get_current_user
 from app.campaign_approval import is_campaign_authorized_to_send
 from app.crm_automations import (
     AUTOMATION_PRESETS,
+    COUNTRY_OPTIONS,
     FESTIVAL_CALENDAR,
     TRIGGER_TYPES,
     evaluate_automation_matches,
@@ -57,6 +58,7 @@ def _serialize(row: DateAutomation, campaign: Optional[Campaign] = None) -> dict
         "campaign_auth_reason": reason,
         "tag_filter": row.tag_filter or "",
         "stage_filter": row.stage_filter or "",
+        "country_filter": getattr(row, "country_filter", None) or "",
         "enabled": bool(row.enabled),
         "last_run_at": row.last_run_at.isoformat() + "Z" if row.last_run_at else None,
         "last_enrolled_count": int(row.last_enrolled_count or 0),
@@ -75,6 +77,7 @@ class AutomationCreatePayload(BaseModel):
     campaign_id: int
     tag_filter: Optional[str] = Field(default=None, max_length=64)
     stage_filter: Optional[str] = Field(default=None, max_length=32)
+    country_filter: Optional[str] = Field(default=None, max_length=120)
     enabled: bool = False
 
 
@@ -88,6 +91,7 @@ class AutomationPatchPayload(BaseModel):
     campaign_id: Optional[int] = None
     tag_filter: Optional[str] = Field(default=None, max_length=64)
     stage_filter: Optional[str] = Field(default=None, max_length=32)
+    country_filter: Optional[str] = Field(default=None, max_length=120)
     enabled: Optional[bool] = None
 
 
@@ -121,6 +125,7 @@ async def list_automations(
         "summary": summary,
         "presets": AUTOMATION_PRESETS,
         "festival_calendar": FESTIVAL_CALENDAR,
+        "country_options": COUNTRY_OPTIONS,
         "trigger_types": sorted(TRIGGER_TYPES),
     }
 
@@ -152,6 +157,7 @@ async def create_automation(
         repeat_annually=bool(payload.repeat_annually),
         tag_filter=(payload.tag_filter or "").strip() or None,
         stage_filter=(payload.stage_filter or "").strip().lower() or None,
+        country_filter=(payload.country_filter or "").strip().upper() or None,
         enabled=bool(payload.enabled),
     )
     db.add(row)
@@ -197,6 +203,8 @@ async def update_automation(
         row.tag_filter = payload.tag_filter.strip() or None
     if payload.stage_filter is not None:
         row.stage_filter = payload.stage_filter.strip().lower() or None
+    if payload.country_filter is not None:
+        row.country_filter = payload.country_filter.strip().upper() or None
     if payload.enabled is not None:
         row.enabled = bool(payload.enabled)
     if payload.campaign_id is not None:
