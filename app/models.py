@@ -2096,3 +2096,51 @@ class ClientNote(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
+class ClientChecklist(Base):
+    """Role-adaptive checklist per client (documents, onboarding assets, KYC, recalls)."""
+
+    __tablename__ = "client_checklist"
+    __table_args__ = (
+        Index("ix_client_checklist_owner_status", "owner_id", "status"),
+        Index("ix_client_checklist_owner_due", "owner_id", "due_date"),
+        Index("ix_client_checklist_lead", "lead_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    category = Column(String(64), nullable=True)
+    due_date = Column(String(10), nullable=True)  # YYYY-MM-DD
+    status = Column(String(24), nullable=False, default="open")  # open | completed
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    items = relationship(
+        "ClientChecklistItem",
+        back_populates="checklist",
+        cascade="all, delete-orphan",
+        order_by="ClientChecklistItem.sort_order.asc(), ClientChecklistItem.id.asc()",
+    )
+
+
+class ClientChecklistItem(Base):
+    """Individual pending/received/waived item inside a ClientChecklist."""
+
+    __tablename__ = "client_checklist_item"
+    __table_args__ = (
+        Index("ix_cc_item_checklist", "checklist_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    checklist_id = Column(Integer, ForeignKey("client_checklist.id", ondelete="CASCADE"), nullable=False, index=True)
+    label = Column(String(255), nullable=False)
+    status = Column(String(24), nullable=False, default="pending")  # pending | received | waived
+    received_at = Column(DateTime, nullable=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+
+    checklist = relationship("ClientChecklist", back_populates="items")
+
+

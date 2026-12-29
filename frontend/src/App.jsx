@@ -28,6 +28,7 @@ const SystemHealth = lazyWithRetry(() => import('./pages/SystemHealth'));
 const Leads = lazyWithRetry(() => import('./pages/Leads'));
 const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
 const ClientDates = lazyWithRetry(() => import('./pages/ClientDates'));
+const Checklists = lazyWithRetry(() => import('./pages/Checklists'));
 const EmailHealth = lazyWithRetry(() => import('./pages/EmailHealth'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'));
 const Login = lazyWithRetry(() => import('./pages/Login'));
@@ -111,6 +112,7 @@ function AppRoutes() {
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
                     <Route path="/clients" element={<ClientDates />} />
+                    <Route path="/checklists" element={<Checklists />} />
                     <Route path="/email-health" element={<EmailHealth />} />
                     <Route path="/inboxes" element={<Inboxes />} />
                     <Route path="/unibox" element={<Unibox />} />

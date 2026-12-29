@@ -22,6 +22,7 @@ import {
   RiSparkling2Line,
   RiShieldCheckLine,
   RiCalendarCheckLine,
+  RiCheckboxCircleLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -38,6 +39,7 @@ const links = [
     : []),
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={19} /> },
   { to: '/clients', label: 'Clients & Dates', icon: <RiCalendarCheckLine size={19} /> },
+  { to: '/checklists', label: 'Checklists', icon: <RiCheckboxCircleLine size={19} /> },
   { to: '/email-health', label: 'Email Health', icon: <RiShieldCheckLine size={19} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={19} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={19} /> },
