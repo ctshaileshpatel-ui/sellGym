@@ -302,6 +302,17 @@ class Lead(Base):
     timezone = Column(String(64), nullable=True, default=None, index=True)
     timezone_confidence = Column(String(24), nullable=True, default=None)
     location_evidence_url = Column(String(1000), nullable=True, default=None)
+    # Smart Client CRM fields (additive, backward-compatible)
+    client_stage = Column(String(32), nullable=False, default="active", server_default="active", index=True)
+    company = Column(String(255), nullable=True, default=None)
+    phone = Column(String(64), nullable=True, default=None)
+    tags = Column(JSON, nullable=False, default=list)
+    birthday = Column(String(10), nullable=True, default=None)            # YYYY-MM-DD
+    anniversary = Column(String(10), nullable=True, default=None)         # YYYY-MM-DD
+    renewal_date = Column(String(10), nullable=True, default=None, index=True)       # YYYY-MM-DD
+    next_followup_date = Column(String(10), nullable=True, default=None, index=True) # YYYY-MM-DD
+    deal_value = Column(String(64), nullable=True, default=None)
+    industry_preset = Column(String(32), nullable=True, default=None)
     created_at = Column(DateTime, default=_utcnow)
     campaign_leads = relationship("CampaignLead", back_populates="lead", cascade="all, delete-orphan")
     email_logs = relationship("EmailLog", back_populates="lead")
@@ -2066,5 +2077,22 @@ class EmailDeliveryEvent(Base):
     dedupe_key = Column(String(255), nullable=True, unique=True)
     metadata_json = Column(JSON, nullable=False, default=dict)
     occurred_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+
+
+class ClientNote(Base):
+    """Chronological CRM notes & activity logs per client (tenant-isolated)."""
+
+    __tablename__ = "client_note"
+    __table_args__ = (
+        Index("ix_client_note_owner_lead", "owner_id", "lead_id"),
+        Index("ix_client_note_lead_created", "lead_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="CASCADE"), nullable=False, index=True)
+    note_type = Column(String(24), nullable=False, default="note")  # note | call | whatsapp | meeting | renewal | document
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
 

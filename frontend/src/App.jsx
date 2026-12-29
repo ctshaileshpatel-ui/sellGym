@@ -27,6 +27,7 @@ const EmailStudio = lazyWithRetry(() => import('./pages/EmailStudio'));
 const SystemHealth = lazyWithRetry(() => import('./pages/SystemHealth'));
 const Leads = lazyWithRetry(() => import('./pages/Leads'));
 const LeadDetail = lazyWithRetry(() => import('./pages/LeadDetail'));
+const ClientDates = lazyWithRetry(() => import('./pages/ClientDates'));
 const EmailHealth = lazyWithRetry(() => import('./pages/EmailHealth'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'));
 const Login = lazyWithRetry(() => import('./pages/Login'));
@@ -109,6 +110,7 @@ function AppRoutes() {
                     <Route path="/studio/signatures" element={ENABLE_EMAIL_STUDIO ? <EmailStudio /> : <Navigate to="/campaigns" replace />} />
                     <Route path="/leads" element={<Leads />} />
                     <Route path="/leads/:id" element={<LeadDetail />} />
+                    <Route path="/clients" element={<ClientDates />} />
                     <Route path="/email-health" element={<EmailHealth />} />
                     <Route path="/inboxes" element={<Inboxes />} />
                     <Route path="/unibox" element={<Unibox />} />

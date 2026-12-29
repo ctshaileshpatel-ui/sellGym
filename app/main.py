@@ -75,6 +75,7 @@ from app.routers import admin_marketing_templates as admin_marketing_templates_r
 from app.routers import inbound as inbound_router
 from app.routers import studio as studio_router
 from app.routers import email_health as email_health_router
+from app.routers import crm as crm_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -509,6 +510,9 @@ app.include_router(studio_router.router, dependencies=_auth_deps)
 
 # Email Health Intelligence & Campaign Protection (strictly tenant-isolated)
 app.include_router(email_health_router.router, dependencies=_auth_deps)
+
+# Smart Client CRM (tags, notes timeline, key dates, upcoming reminders)
+app.include_router(crm_router.router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)
