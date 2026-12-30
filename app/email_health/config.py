@@ -33,13 +33,13 @@ def is_email_health_enabled() -> bool:
 def is_pre_send_enforcement_enabled() -> bool:
     """Controlled feature flag for strict pre-send enforcement.
 
-    Read-only auditing is always active; confirmed hard-bounced, unsubscribed,
-    suppressed, and invalid prospects are always blocked when enforcement is
-    enabled. Defaults to False so rollout starts safely in audit mode unless
-    explicitly enabled via ``EMAIL_HEALTH_PRE_SEND_ENFORCE=true``.
+    Defaults to True so every outbound email is validated (syntax, domain, MX,
+    Null MX, disposable, global hard bounce, suppression, unsubscribe) BEFORE
+    sending. Set ``EMAIL_HEALTH_PRE_SEND_ENFORCE=false`` only if explicitly
+    switching back to read-only audit mode.
     """
     override = _truthy(os.getenv("EMAIL_HEALTH_PRE_SEND_ENFORCE"))
-    return False if override is None else override
+    return True if override is None else override
 
 
 def catch_all_policy() -> str:

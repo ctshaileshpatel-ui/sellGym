@@ -304,39 +304,63 @@ async def _process_unibox_inbound(
                     locked_cls.append(locked)
 
         if det_class == "bounce":
-            for cl in locked_cls:
-                prev_status = cl.enrollment_status or "active"
-                cl.enrollment_status = "bounced"
-                webhook_events_to_fire.append((
-                    "email.bounced",
-                    {
-                        "lead_id": lead.id,
-                        "lead_email": lead.email,
-                        "campaign_id": cl.campaign_id,
-                        "inbox_id": inbox.id,
-                        "error_type": "bounce",
-                        "error_message": snippet[:300] or inbound.subject,
-                        "timestamp": now.isoformat() + "Z",
-                    },
-                ))
-                webhook_events_to_fire.append((
-                    "lead.status_changed",
-                    {
-                        "lead_id": lead.id,
-                        "lead_email": lead.email,
-                        "campaign_id": cl.campaign_id,
-                        "old_enrollment_status": prev_status,
-                        "new_enrollment_status": "bounced",
-                        "reason": "Inbound DSN bounce notification",
-                        "timestamp": now.isoformat() + "Z",
-                    },
-                ))
-            lead.status = "bounced"
-            if locked_cls:
-                await db.execute(
-                    delete(QueueSlot).where(
-                        QueueSlot.campaign_lead_id.in_([c.id for c in locked_cls])
-                    )
+            from app.email_health.events import pause_inbox_for_sender_limit, suppress_bounced_lead_globally
+            from app.reply_classification import is_sender_limit_bounce
+
+            if is_sender_limit_bounce(
+                subject=inbound.subject or "",
+                text_body=inbound.text_body or "",
+                html_body=inbound.html_body or "",
+            ):
+                log.warning(
+                    "Inbound bounce is a SENDER sending-limit notice for inbox_id=%s (%s); pausing inbox and sparing lead_id=%s",
+                    inbox.id, inbox.email, lead.id,
+                )
+                await pause_inbox_for_sender_limit(
+                    db,
+                    inbox=inbox,
+                    owner_id=inbox.owner_id,
+                    campaign_id=campaign_ids[0] if campaign_ids else None,
+                    lead_id=lead.id,
+                    recipient_email=lead.email,
+                    reason=(snippet[:300] or inbound.subject or "Sender hit sending limit"),
+                    source="inbound_dsn",
+                )
+            else:
+                reason_txt = snippet[:300] or inbound.subject or "Inbound DSN bounce notification"
+                for cl in locked_cls:
+                    prev_status = cl.enrollment_status or "active"
+                    cl.enrollment_status = "bounced"
+                    webhook_events_to_fire.append((
+                        "email.bounced",
+                        {
+                            "lead_id": lead.id,
+                            "lead_email": lead.email,
+                            "campaign_id": cl.campaign_id,
+                            "inbox_id": inbox.id,
+                            "error_type": "bounce",
+                            "error_message": reason_txt,
+                            "timestamp": now.isoformat() + "Z",
+                        },
+                    ))
+                    webhook_events_to_fire.append((
+                        "lead.status_changed",
+                        {
+                            "lead_id": lead.id,
+                            "lead_email": lead.email,
+                            "campaign_id": cl.campaign_id,
+                            "old_enrollment_status": prev_status,
+                            "new_enrollment_status": "bounced",
+                            "reason": "Inbound DSN bounce notification",
+                            "timestamp": now.isoformat() + "Z",
+                        },
+                    ))
+                await suppress_bounced_lead_globally(
+                    db,
+                    lead=lead,
+                    reason=reason_txt,
+                    owner_id=lead.owner_id,
+                    evidence_source="inbound_dsn_bounce",
                 )
         else:
             new_lead_reply_recorded = False

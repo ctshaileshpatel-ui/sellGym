@@ -887,9 +887,22 @@ def _send_via_gmail(
                     "gmail service has not been used",
                 )
             )
+            is_sender_quota_limit = status_code == 403 and any(
+                marker in err_lower
+                for marker in ("quotaexceeded", "daily limit", "daily user sending limit", "limit for sending mail", "userratelimitexceeded")
+            )
+            if is_sender_quota_limit:
+                log.warning(
+                    "Gmail 403 sender quota/limit reached for %s — pausing inbox",
+                    _mask_email(from_email),
+                )
+                return SendFailure(
+                    error_type="sender_limit_exceeded",
+                    message=f"Gmail sending limit/quota reached (403): {err_body[:300]}",
+                )
             is_transient_rate_limit = status_code == 403 and any(
                 marker in err_lower
-                for marker in ("ratelimitexceeded", "userratelimitexceeded", "quotaexceeded", "backenderror")
+                for marker in ("ratelimitexceeded", "backenderror")
             )
             if is_transient_rate_limit:
                 log.warning("Gmail 403 transient rate/quota error for %s; retaining slot", _mask_email(from_email))

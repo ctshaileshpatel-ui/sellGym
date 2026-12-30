@@ -48,7 +48,12 @@ from app import time as time_provider
 from app.queue_logic import _parse_time, compute_effective_daily_limit
 from app.campaign_lead_status import campaign_lead_may_receive_sends
 from app import pre_send_hook
-from app.email_health.events import classify_send_failure, record_delivery_event
+from app.email_health.events import (
+    classify_send_failure,
+    pause_inbox_for_sender_limit,
+    record_delivery_event,
+    suppress_bounced_lead_globally,
+)
 from app.email_health.pre_send_gate import evaluate_pre_send_safety_gate
 
 log = logging.getLogger(__name__)
@@ -1349,17 +1354,18 @@ async def run_send_job():
                     if reply_token_row is not None:
                         await session.delete(reply_token_row)
 
-                    # Mark lead as bounced and delete remaining queue slots
+                    # Mark lead as bounced globally and delete remaining queue slots
                     if result.error_type in ("bounce", "invalid_recipient"):
                         prev_enr = getattr(cl, "enrollment_status", None) or "active"
-                        cl.enrollment_status = "bounced"
-                        # Delete ALL remaining queue slots for this lead+campaign
-                        from sqlalchemy import delete as sql_delete
-                        await session.execute(
-                            sql_delete(QueueSlot).where(
-                                QueueSlot.campaign_lead_id == cl.id,
-                            )
+                        affected_rows = await suppress_bounced_lead_globally(
+                            session,
+                            lead=lead,
+                            reason=result.message,
+                            owner_id=campaign.owner_id,
+                            evidence_source="send_worker_bounce",
                         )
+                        if cl.enrollment_status not in ("bounced", "unsubscribed"):
+                            cl.enrollment_status = "bounced"
                         await fire_webhook_event(session, "email.bounced", {
                             "lead_id": lead.id,
                             "lead_email": lead.email,
@@ -1378,6 +1384,19 @@ async def run_send_job():
                             "reason": result.message,
                             "timestamp": time_provider.utcnow().isoformat() + "Z",
                         })
+                    elif result.error_type == "sender_limit_exceeded":
+                        await pause_inbox_for_sender_limit(
+                            session,
+                            inbox=inbox,
+                            owner_id=campaign.owner_id,
+                            campaign_id=campaign.id,
+                            lead_id=lead.id,
+                            recipient_email=lead.email,
+                            reason=result.message,
+                            source="send_worker",
+                        )
+                        # Stop processing this inbox immediately; innocent lead is untouched
+                        break
                     elif result.error_type in ("auth_failed", "permission_denied"):
                         _mark_inbox_auth_failure(inbox.id, now)
                         if not inbox.paused:
@@ -2496,11 +2515,15 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 await session.delete(reply_token_row)
             if result.error_type in ("bounce", "invalid_recipient"):
                 prev_enr = getattr(cl, "enrollment_status", None) or "active"
-                cl.enrollment_status = "bounced"
-                from sqlalchemy import delete as _sql_delete
-                await session.execute(
-                    _sql_delete(QueueSlot).where(QueueSlot.campaign_lead_id == cl.id)
+                await suppress_bounced_lead_globally(
+                    session,
+                    lead=lead,
+                    reason=result.message,
+                    owner_id=campaign.owner_id,
+                    evidence_source="send_worker_bounce",
                 )
+                if cl.enrollment_status not in ("bounced", "unsubscribed"):
+                    cl.enrollment_status = "bounced"
                 await fire_webhook_event(session, "email.bounced", {
                     "lead_id": lead.id, "lead_email": lead.email,
                     "campaign_id": campaign.id, "inbox_id": inbox.id,
@@ -2514,6 +2537,19 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                     "reason": result.message,
                     "timestamp": time_provider.utcnow().isoformat() + "Z",
                 })
+            elif result.error_type == "sender_limit_exceeded":
+                await pause_inbox_for_sender_limit(
+                    session,
+                    inbox=inbox,
+                    owner_id=campaign.owner_id,
+                    campaign_id=campaign.id,
+                    lead_id=lead.id,
+                    recipient_email=lead.email,
+                    reason=result.message,
+                    source="send_slot_job",
+                )
+                slot.status = "scheduled"
+                slot.processing_started_at = None
             elif result.error_type in ("auth_failed", "permission_denied"):
                 _mark_inbox_auth_failure(inbox.id, now)
                 if not inbox.paused:

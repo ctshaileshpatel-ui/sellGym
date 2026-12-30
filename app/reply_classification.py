@@ -89,6 +89,36 @@ _UNSUB_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Sender-side sending quota / Gmail daily limit notices MUST NEVER mark an
+# innocent recipient as hard-bounced; they must pause the SENDER inbox instead.
+_SENDER_LIMIT_RE = re.compile(
+    r"(?:you\s+have\s+reached\s+a\s+limit\s+for\s+sending\s+mail|"
+    r"daily\s+user\s+sending\s+(?:limit|quota)\s+exceeded|"
+    r"daily\s+sending\s+(?:limit|quota)\s+exceeded|"
+    r"exceeded\s+(?:your|the)\s+(?:daily\s+)?(?:mail|email|message|sending)\s+(?:limit|quota)|"
+    r"sending\s+quota\s+exceeded|"
+    r"message\s+sending\s+rate\s+exceeded|"
+    r"too\s+many\s+messages\s+sent|"
+    r"user[\s-]?rate\s+limit\s+exceeded|"
+    r"quotaexceeded|"
+    r"\b5\.4\.5\b)",
+    re.IGNORECASE,
+)
+
+
+def is_sender_limit_bounce(
+    *,
+    subject: str = "",
+    text_body: str = "",
+    html_body: str = "",
+) -> bool:
+    """Return True if a bounce/NDR indicates the SENDER hit a provider sending limit."""
+    plain = text_body or ""
+    if not plain and html_body:
+        plain = re.sub(r"<[^>]+>", " ", html_body)
+    combined = f"{subject or ''}\n{plain[:4000]}"
+    return bool(_SENDER_LIMIT_RE.search(combined))
+
 
 @dataclass(frozen=True)
 class ReplyClassificationResult:

@@ -1241,36 +1241,39 @@ async def _upsert_message_from_gmail(
             # Accept any mailer-daemon sender or a subject that clearly
             # indicates a delivery failure.
             if not subject_hdr or _BOUNCE_SUBJECT_RE.search(subject_hdr):
-                bounced_addr = _extract_bounced_recipient(body_plain, body_html, snippet)
+                from app.email_health.events import pause_inbox_for_sender_limit, suppress_bounced_lead_globally
+                from app.reply_classification import is_sender_limit_bounce
+
+                if is_sender_limit_bounce(subject=subject_hdr, text_body=body_plain or snippet, html_body=body_html or ""):
+                    inb_obj = await db.get(Inbox, inbox_id)
+                    if inb_obj is not None:
+                        await pause_inbox_for_sender_limit(
+                            db,
+                            inbox=inb_obj,
+                            reason=(snippet[:300] or subject_hdr or "Sender hit sending limit"),
+                            source="gmail_ndr",
+                        )
+                    bounced_addr = None
+                else:
+                    bounced_addr = _extract_bounced_recipient(body_plain, body_html, snippet)
                 if bounced_addr:
                     b_lead_res = await db.execute(
                         select(Lead).where(func.lower(Lead.email) == bounced_addr)
                     )
                     b_lead = b_lead_res.scalar_one_or_none()
                     if b_lead is not None:
-                        b_rows = (
-                            await db.execute(
-                                select(CampaignLead).where(CampaignLead.lead_id == b_lead.id)
-                            )
-                        ).scalars().all()
-                        if any(
-                            getattr(r, "enrollment_status", None) not in ("bounced", "unsubscribed")
-                            for r in b_rows
-                        ):
+                        b_rows = await suppress_bounced_lead_globally(
+                            db,
+                            lead=b_lead,
+                            reason=(snippet[:300] or subject_hdr or "NDR hard bounce"),
+                            owner_id=b_lead.owner_id,
+                            evidence_source="gmail_ndr_bounce",
+                        )
+                        if b_rows:
                             log.info(
                                 "NDR bounce detected for lead_id=%s email=%s (inbox_id=%s)",
                                 b_lead.id, bounced_addr, inbox_id,
                             )
-                            for _bcl in b_rows:
-                                _bcl.enrollment_status = "bounced"
-                            b_cl_ids = [r.id for r in b_rows]
-                            if b_cl_ids:
-                                await db.execute(
-                                    delete(QueueSlot).where(
-                                        QueueSlot.campaign_lead_id.in_(b_cl_ids)
-                                    )
-                                )
-                            await db.flush()
                             b_camp_ids = list({r.campaign_id for r in b_rows})
                             for b_camp_id in b_camp_ids:
                                 try:
@@ -1859,23 +1862,36 @@ async def _process_smtp_inbound_message(
                 b_lead_res = await db.execute(select(Lead).where(func.lower(Lead.email) == bounced_addr))
                 b_lead = b_lead_res.scalar_one_or_none()
                 if b_lead is not None:
-                    b_rows = (
-                        await db.execute(select(CampaignLead).where(CampaignLead.lead_id == b_lead.id))
-                    ).scalars().all()
-                    if any(
-                        getattr(r, "enrollment_status", None) not in ("bounced", "unsubscribed")
-                        for r in b_rows
+                    from app.email_health.events import pause_inbox_for_sender_limit, suppress_bounced_lead_globally
+                    from app.reply_classification import is_sender_limit_bounce
+
+                    if is_sender_limit_bounce(
+                        subject=subject_hdr,
+                        text_body=parsed.get("body_plain", "") or parsed.get("snippet", ""),
+                        html_body=parsed.get("body_html", ""),
                     ):
+                        await pause_inbox_for_sender_limit(
+                            db,
+                            inbox=inbox,
+                            lead_id=b_lead.id,
+                            recipient_email=b_lead.email,
+                            reason=((parsed.get("snippet", "") or subject_hdr)[:300] or "Sender hit sending limit"),
+                            source="smtp_ndr",
+                        )
+                        await db.flush()
+                        return row, True, (inbox.id, thread_key)
+                    b_rows = await suppress_bounced_lead_globally(
+                        db,
+                        lead=b_lead,
+                        reason=((parsed.get("snippet", "") or subject_hdr)[:300] or "SMTP NDR hard bounce"),
+                        owner_id=b_lead.owner_id,
+                        evidence_source="smtp_ndr_bounce",
+                    )
+                    if b_rows:
                         log.info(
                             "SMTP NDR bounce detected for lead_id=%s email=%s (inbox_id=%s)",
                             b_lead.id, bounced_addr, inbox.id,
                         )
-                        for _bcl in b_rows:
-                            _bcl.enrollment_status = "bounced"
-                        b_cl_ids = [r.id for r in b_rows]
-                        if b_cl_ids:
-                            await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(b_cl_ids)))
-                        await db.flush()
                         for b_camp_id in list({r.campaign_id for r in b_rows}):
                             try:
                                 from app.webhooks import fire_webhook_event as _fwe
@@ -4522,6 +4538,18 @@ async def _detect_o365_lead_replies(
         body_plain_ndr = body_content if body_type == "text" else _strip_html_tags(body_content)
         body_html_ndr = body_content if body_type == "html" else ""
 
+        from app.email_health.events import pause_inbox_for_sender_limit, suppress_bounced_lead_globally
+        from app.reply_classification import is_sender_limit_bounce
+
+        if is_sender_limit_bounce(subject=subject_ndr, text_body=body_plain_ndr, html_body=body_html_ndr):
+            await pause_inbox_for_sender_limit(
+                db,
+                inbox=inbox,
+                reason=(subject_ndr or "O365 sender hit sending limit"),
+                source="o365_ndr",
+            )
+            continue
+
         bounced_addr = _extract_bounced_recipient(body_plain_ndr, body_html_ndr)
         if not bounced_addr:
             continue
@@ -4532,27 +4560,20 @@ async def _detect_o365_lead_replies(
         b_lead = b_lead_res.scalar_one_or_none()
         if b_lead is None:
             continue
-        b_rows_o365 = (
-            await db.execute(select(CampaignLead).where(CampaignLead.lead_id == b_lead.id))
-        ).scalars().all()
-        if not b_rows_o365 or all(
-            getattr(r, "enrollment_status", None) in ("bounced", "unsubscribed")
-            for r in b_rows_o365
-        ):
+        b_rows_o365 = await suppress_bounced_lead_globally(
+            db,
+            lead=b_lead,
+            reason=(subject_ndr or "O365 NDR hard bounce"),
+            owner_id=b_lead.owner_id,
+            evidence_source="o365_ndr_bounce",
+        )
+        if not b_rows_o365:
             continue
 
         log.info(
             "O365 NDR bounce detected for lead_id=%s email=%s (inbox_id=%s)",
             b_lead.id, bounced_addr, inbox.id,
         )
-        for _bcl in b_rows_o365:
-            _bcl.enrollment_status = "bounced"
-        b_cl_ids = [r.id for r in b_rows_o365]
-        if b_cl_ids:
-            await db.execute(
-                delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(b_cl_ids))
-            )
-        await db.flush()
 
         b_camp_res = await db.execute(
             select(CampaignLead.campaign_id).where(
