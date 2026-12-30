@@ -17,6 +17,7 @@ BRAND_TEXT = "#0F172A"
 BRAND_MUTED = "#475569"
 BRAND_LOGO_URL = "https://www.sellgym.in/assets/brand/sellgym-logo.png"
 DEFAULT_CTA_URL = "https://www.sellgym.in/"
+FOUNDER_LINKEDIN_URL = "https://www.linkedin.com/in/shailesh-patel-3102bb277/"
 
 SUPPORTED_MERGE_TAGS = ("{{name}}", "{{companyname}}")
 DEFAULT_SAMPLE_VALUES = {
@@ -547,9 +548,23 @@ def _email_shell_close(*, cta_label: str, cta_url: str, sig_name: str, sig_title
               </table>
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:1px solid #e2e8f0;padding-top:16px;">
                 <tr>
-                  <td style="padding-top:14px;font-size:13px;line-height:20px;color:{BRAND_TEXT};">
+                  <td style="padding-top:14px;font-size:13px;line-height:20px;color:{BRAND_TEXT};vertical-align:middle;">
                     <div style="font-weight:800;color:{BRAND_NAVY};">{sig_name}</div>
                     <div style="color:{BRAND_MUTED};font-size:12px;">{sig_title} &middot; <a href="{_esc(DEFAULT_CTA_URL)}" target="_blank" rel="noopener noreferrer" style="color:{BRAND_NAVY};text-decoration:underline;">www.sellgym.in</a></div>
+                  </td>
+                  <td align="right" style="padding-top:14px;vertical-align:middle;white-space:nowrap;">
+                    <a href="{_esc(FOUNDER_LINKEDIN_URL)}" target="_blank" rel="noopener noreferrer" aria-label="Connect with Shailesh Patel on LinkedIn" style="text-decoration:none;display:inline-block;">
+                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="display:inline-table;vertical-align:middle;">
+                        <tr>
+                          <td align="center" valign="middle" width="28" height="28" bgcolor="#0A66C2" style="width:28px;height:28px;background-color:#0A66C2;border-radius:6px;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:800;color:#ffffff;line-height:28px;text-align:center;">
+                            in
+                          </td>
+                          <td style="padding-left:7px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;color:#0A66C2;">
+                            LinkedIn
+                          </td>
+                        </tr>
+                      </table>
+                    </a>
                   </td>
                 </tr>
               </table>
