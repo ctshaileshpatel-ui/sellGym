@@ -358,16 +358,35 @@ async def build_inboxes_health(
 
         status, score, reasons = _classify_inbox_status(conn, sending, dom_diag)
 
+        from app.email_health.quota import get_inbox_quota_snapshot
+        quota_snap = await get_inbox_quota_snapshot(db, inb, now_utc=now)
+        gmail_restricted = bool(quota_errs > 0 and inb.paused)
+        recovery_note = (
+            "Google has not provided a confirmed recovery time. Check your Gmail account activity and retry when Google allows sending again."
+            if gmail_restricted
+            else None
+        )
+        if gmail_restricted:
+            reasons.insert(
+                0,
+                "Gmail has temporarily restricted sending from this inbox. Sending is paused to prevent repeated failures. Google has not provided a confirmed recovery time.",
+            )
+
         out.append({
             "id": inb.id,
             "email": inb.email,
             "display_name": inb.display_name or inb.email,
             "provider": conn["provider"],
-            "status": status,
+            "status": "CRITICAL" if gmail_restricted else status,
             "health_score": score,
             "reasons": reasons,
             "connection": conn,
             "sending": sending,
+            "quota": {
+                **quota_snap,
+                "gmail_limit_restricted": gmail_restricted,
+                "recovery_note": recovery_note,
+            },
             "domain_diagnostics": dom_diag,
             "campaigns": camps_by_inbox.get(inb.id, []),
             "daily_limit": int(inb.max_emails_per_day or 0),

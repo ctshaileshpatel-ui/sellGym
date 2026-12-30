@@ -54,6 +54,11 @@ from app.email_health.events import (
     record_delivery_event,
     suppress_bounced_lead_globally,
 )
+from app.email_health.quota import (
+    finalize_inbox_quota_reservation,
+    get_inbox_quota_snapshot,
+    reserve_inbox_send_quota,
+)
 from app.email_health.pre_send_gate import evaluate_pre_send_safety_gate
 
 log = logging.getLogger(__name__)
@@ -543,6 +548,7 @@ async def run_send_job():
         today = now.date()
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1)
+        utc_now = time_provider.utcnow()
 
         result = await session.execute(select(Inbox).where(Inbox.paused == False, Inbox.is_deleted.isnot(True)))  # noqa: E712
         inboxes = result.scalars().all()
@@ -564,20 +570,13 @@ async def run_send_job():
                     "Send job: inbox %s in auth-failure cooldown – skipping", inbox.email
                 )
                 continue
-            # compute how many emails already sent today so we enforce a hard
-            # daily cap rather than only relying on ``sent_this_inbox`` below.
-            # Use the warmup-aware effective limit so ramp-up is respected.
-            max_per_day = compute_effective_daily_limit(inbox)
-            sent_count_result = await session.execute(
-                select(func.count(EmailLog.id))
-                .where(
-                    EmailLog.inbox_id == inbox.id,
-                    EmailLog.sent_at >= day_start,
-                    EmailLog.sent_at < day_end,
-                )
-            )
-            already_sent = sent_count_result.scalar() or 0
-            quota_remaining = max_per_day - already_sent
+            # Serialize quota checks & sends per inbox across workers (same lock as send_slot_job)
+            await _acquire_send_advisory_lock(session, inbox.id)
+            # Rolling 24h UTC attempt-based quota shared across ALL campaigns on this inbox
+            quota_snap = await get_inbox_quota_snapshot(session, inbox, now_utc=utc_now)
+            max_per_day = quota_snap["configured_daily_limit"]
+            already_sent = quota_snap["attempts_last_24h"]
+            quota_remaining = quota_snap["remaining_app_quota"]
 
             result = await session.execute(
                 select(QueueSlot, CampaignLead, Campaign, Lead, Sequence)
@@ -716,9 +715,9 @@ async def run_send_job():
                     )
                     break
 
-                # HARD LIMIT: rate/minutes between messages
+                # HARD LIMIT: rate/minutes between messages (compare UTC vs UTC)
                 if last_sent_time is not None:
-                    delta = now - last_sent_time
+                    delta = time_provider.utcnow() - last_sent_time
                     required = timedelta(minutes=inbox.wait_minutes_between)
                     # allow up to 20 second of slack before firing rate_limit
                     if delta + timedelta(seconds=20) < required:
@@ -1261,12 +1260,31 @@ async def run_send_job():
                 ):
                     continue
 
-                # ── phase 3: send ────────────────────────────────────────────
-                # Commit before the network call.  The pre-created EmailLog row
-                # and tracking tokens must exist, but keeping the transaction
-                # open across a blocking SMTP/HTTP send leaves connections
-                # "idle in transaction" and exhausts the pool when many sends
-                # run concurrently.
+                # ── phase 3: atomic quota reservation + send ────────────────
+                # Reserve a durable rolling-24h UTC attempt slot BEFORE network I/O
+                # so concurrent workers/campaigns cannot exceed the inbox limit.
+                quota_res, q_after = await reserve_inbox_send_quota(
+                    session,
+                    inbox=inbox,
+                    owner_id=campaign.owner_id if campaign.owner_id is not None else inbox.owner_id,
+                    campaign_id=campaign.id,
+                    lead_id=lead.id,
+                    queue_slot_id=slot.id,
+                    sequence_index=slot.sequence_index,
+                    now_utc=time_provider.utcnow(),
+                )
+                if quota_res is None:
+                    log.warning(
+                        "Send job: rolling 24h quota exhausted for inbox_id=%s (%d/%d); stopping inbox",
+                        inbox.id, q_after["attempts_last_24h"], q_after["configured_daily_limit"],
+                    )
+                    await session.delete(email_log_entry)
+                    if reply_token_row is not None:
+                        await session.delete(reply_token_row)
+                    await session.commit()
+                    break
+
+                # Commit before the network call so DB connections aren't held idle in transaction.
                 await session.commit()
                 if simulate_send:
                     fake_thread_id = prev_thread_id or f"test-thread-{email_log_entry.id}"
@@ -1329,11 +1347,29 @@ async def run_send_job():
                         await session.commit()
                         raise
 
-                # ── Handle permanent failure (bounce / auth) ─────────────────
+                # ── Handle classified failures ───────────────────────────────
                 if isinstance(result, SendFailure):
                     log.warning(
-                        "Permanent send failure for lead_id=%s inbox=%s: [%s] %s",
-                        lead.id, inbox.email, result.error_type, result.message,
+                        "Send failure lead_id=%s campaign_id=%s inbox_id=%s slot_id=%s res_id=%s "
+                        "type=%s http=%s reason=%s domain=%s retry_after=%s",
+                        lead.id, campaign.id, inbox.id, slot.id, quota_res.id,
+                        result.error_type, result.http_status, result.error_reason or "-",
+                        result.error_domain or "-", result.retry_after_seconds,
+                    )
+                    res_status = (
+                        "ambiguous" if result.error_type == "ambiguous_outcome"
+                        else "deferred" if result.error_type in ("api_rate_limited", "temporary_error")
+                        else "rejected"
+                    )
+                    await finalize_inbox_quota_reservation(
+                        session,
+                        quota_res,
+                        status=res_status,
+                        http_status=result.http_status,
+                        error_domain=result.error_domain,
+                        error_reason=result.error_reason,
+                        error_code=result.error_type,
+                        retry_after_seconds=result.retry_after_seconds,
                     )
                     ev_t, ev_perm, ev_code = classify_send_failure(result.error_type, result.message)
                     await record_delivery_event(
@@ -1344,12 +1380,13 @@ async def run_send_job():
                         lead_id=lead.id,
                         recipient_email=lead.email,
                         event_type=ev_t,
-                        error_code=ev_code,
+                        error_code=result.error_reason or ev_code,
                         reason=result.message,
                         is_permanent=ev_perm,
                         source="send_worker",
                     )
-                    # Delete the pre-created log entry
+                    # Delete the pre-created log entry (EmailLog tracks accepted sends only;
+                    # InboxQuotaReservation preserves the durable attempt record!)
                     await session.delete(email_log_entry)
                     if reply_token_row is not None:
                         await session.delete(reply_token_row)
@@ -1397,6 +1434,22 @@ async def run_send_job():
                         )
                         # Stop processing this inbox immediately; innocent lead is untouched
                         break
+                    elif result.error_type == "api_rate_limited":
+                        backoff_s = result.retry_after_seconds or min(900, 60 * (2 ** min(4, quota_res.attempt_number)))
+                        jitter_s = random.randint(5, 30)
+                        slot.scheduled_date = now + timedelta(seconds=backoff_s + jitter_s)
+                        await session.commit()
+                        # Stop hitting Gmail API on this inbox during this tick
+                        break
+                    elif result.error_type == "temporary_error":
+                        backoff_s = result.retry_after_seconds or min(1800, 120 * (2 ** min(4, quota_res.attempt_number)))
+                        slot.scheduled_date = now + timedelta(seconds=backoff_s)
+                        await session.commit()
+                    elif result.error_type == "ambiguous_outcome":
+                        # Do NOT blindly retry immediately; mark slot held so operator/recovery reconciles
+                        slot.status = "ambiguous"
+                        slot.processing_started_at = None
+                        await session.commit()
                     elif result.error_type in ("auth_failed", "permission_denied"):
                         _mark_inbox_auth_failure(inbox.id, now)
                         if not inbox.paused:
@@ -1414,8 +1467,11 @@ async def run_send_job():
                     continue
 
                 if not result:
-                    # Transient failure — roll back the pre-created log; slot stays for retry
+                    # Transient failure — roll back the pre-created log; keep reservation counted
                     err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
+                    await finalize_inbox_quota_reservation(
+                        session, quota_res, status="deferred", error_code="transient_unknown", error_reason=err_hint[:160]
+                    )
                     ev_t, ev_perm, ev_code = classify_send_failure("temporary", err_hint)
                     await record_delivery_event(
                         session,
@@ -1438,7 +1494,14 @@ async def run_send_job():
                     )
                     continue
 
-                # ── success: update log and consume the slot ─────────────────
+                # ── success: update log, reservation, and consume the slot ──
+                await finalize_inbox_quota_reservation(
+                    session,
+                    quota_res,
+                    status="accepted",
+                    provider_message_id=result.gmail_message_id or result.message_id,
+                    http_status=200,
+                )
                 email_log_entry.message_id = result.message_id
                 email_log_entry.thread_id = result.thread_id or prev_thread_id
                 if reply_token_row is not None:
@@ -1463,8 +1526,8 @@ async def run_send_job():
                 sent_this_inbox += 1
                 total_sent += 1
                 quota_remaining -= 1
-                # update last_sent_time for rate-limit comparisons
-                last_sent_time = now
+                # update last_sent_time (UTC) for rate-limit comparisons
+                last_sent_time = time_provider.utcnow()
 
                 # For Gmail: save the sent message to the local mirror so the body
                 # is available for quoting in future follow-up emails.
@@ -1844,31 +1907,21 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             await _release_claim(new_scheduled_date=next_win)
             return
 
-        # ── Daily quota check ────────────────────────────────────────────
-        # ``sent_at`` is UTC; comparing local time grants the tz offset as slack.
+        # ── Rolling 24h UTC attempt-based quota check ────────────────────
         utc_now = time_provider.utcnow()
         today = utc_now.date()
-        day_start = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = day_start + timedelta(days=1)
-        max_per_day = compute_effective_daily_limit(inbox)
-        sent_count_res = await session.execute(
-            select(func.count(EmailLog.id))
-            .where(
-                EmailLog.inbox_id == inbox.id,
-                EmailLog.sent_at >= day_start,
-                EmailLog.sent_at < day_end,
-            )
-        )
-        already_sent = sent_count_res.scalar() or 0
-        if already_sent >= max_per_day:
+        quota_snap = await get_inbox_quota_snapshot(session, inbox, now_utc=utc_now)
+        max_per_day = quota_snap["configured_daily_limit"]
+        already_sent = quota_snap["attempts_last_24h"]
+        if quota_snap["remaining_app_quota"] <= 0:
             next_day_win = _next_sending_window_start(
                 datetime.combine(now.date() + timedelta(days=1), time(0, 0)),
                 campaign,
                 lead=lead,
             )
             log.warning(
-                "send_slot_job: daily limit hit for inbox %s (sent=%d cap=%d), moving slot %d to %s",
-                inbox.email, already_sent, max_per_day, slot_id, next_day_win.isoformat(),
+                "send_slot_job: rolling 24h quota exhausted for inbox_id=%s (attempts=%d cap=%d), moving slot %d to %s",
+                inbox.id, already_sent, max_per_day, slot_id, next_day_win.isoformat(),
             )
             await fire_webhook_event(
                 session, "daily_limit",
@@ -2428,11 +2481,34 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         ):
             return
 
-        # ── Send ──────────────────────────────────────────────────────────
-        # Commit before the network call.  The pre-created EmailLog row and
-        # tracking tokens must exist, but keeping the transaction open across
-        # a blocking SMTP/HTTP send leaves connections "idle in transaction"
-        # and exhausts the pool when many slots are due at once.
+        # ── Atomic quota reservation + Send ──────────────────────────────
+        quota_res, q_after = await reserve_inbox_send_quota(
+            session,
+            inbox=inbox,
+            owner_id=campaign.owner_id if campaign.owner_id is not None else inbox.owner_id,
+            campaign_id=campaign.id,
+            lead_id=lead.id,
+            queue_slot_id=slot.id,
+            sequence_index=slot.sequence_index,
+            now_utc=time_provider.utcnow(),
+        )
+        if quota_res is None:
+            next_day_win = _next_sending_window_start(
+                datetime.combine(now.date() + timedelta(days=1), time(0, 0)),
+                campaign,
+                lead=lead,
+            )
+            log.warning(
+                "send_slot_job: rolling 24h quota exhausted at reservation for inbox_id=%s (%d/%d); deferring slot %d",
+                inbox.id, q_after["attempts_last_24h"], q_after["configured_daily_limit"], slot_id,
+            )
+            await session.delete(email_log_entry)
+            if reply_token_row is not None:
+                await session.delete(reply_token_row)
+            await _release_claim(new_scheduled_date=next_day_win)
+            return
+
+        # Commit before the network call so DB connections aren't held idle in transaction.
         await session.commit()
         if simulate_send:
             fake_thread_id = prev_thread_id or f"test-thread-{email_log_entry.id}"
@@ -2490,11 +2566,29 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 await _release_claim()
                 raise
 
-        # ── Permanent failure ─────────────────────────────────────────────
+        # ── Classified failure handling ───────────────────────────────────
         if isinstance(result, SendFailure):
             log.warning(
-                "send_slot_job: permanent failure for lead_id=%s inbox=%s: [%s] %s",
-                lead.id, inbox.email, result.error_type, result.message,
+                "send_slot_job failure lead_id=%s campaign_id=%s inbox_id=%s slot_id=%s res_id=%s "
+                "type=%s http=%s reason=%s domain=%s retry_after=%s",
+                lead.id, campaign.id, inbox.id, slot_id, quota_res.id,
+                result.error_type, result.http_status, result.error_reason or "-",
+                result.error_domain or "-", result.retry_after_seconds,
+            )
+            res_status = (
+                "ambiguous" if result.error_type == "ambiguous_outcome"
+                else "deferred" if result.error_type in ("api_rate_limited", "temporary_error")
+                else "rejected"
+            )
+            await finalize_inbox_quota_reservation(
+                session,
+                quota_res,
+                status=res_status,
+                http_status=result.http_status,
+                error_domain=result.error_domain,
+                error_reason=result.error_reason,
+                error_code=result.error_type,
+                retry_after_seconds=result.retry_after_seconds,
             )
             ev_t, ev_perm, ev_code = classify_send_failure(result.error_type, result.message)
             await record_delivery_event(
@@ -2505,7 +2599,7 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 lead_id=lead.id,
                 recipient_email=lead.email,
                 event_type=ev_t,
-                error_code=ev_code,
+                error_code=result.error_reason or ev_code,
                 reason=result.message,
                 is_permanent=ev_perm,
                 source="send_worker",
@@ -2550,6 +2644,21 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
                 )
                 slot.status = "scheduled"
                 slot.processing_started_at = None
+            elif result.error_type == "api_rate_limited":
+                backoff_s = result.retry_after_seconds or min(900, 60 * (2 ** min(4, quota_res.attempt_number)))
+                jitter_s = random.randint(5, 30)
+                slot.status = "scheduled"
+                slot.processing_started_at = None
+                slot.scheduled_date = now + timedelta(seconds=backoff_s + jitter_s)
+            elif result.error_type == "temporary_error":
+                backoff_s = result.retry_after_seconds or min(1800, 120 * (2 ** min(4, quota_res.attempt_number)))
+                slot.status = "scheduled"
+                slot.processing_started_at = None
+                slot.scheduled_date = now + timedelta(seconds=backoff_s)
+            elif result.error_type == "ambiguous_outcome":
+                # Keep slot held to prevent duplicate sends when Gmail acceptance is uncertain
+                slot.status = "ambiguous"
+                slot.processing_started_at = None
             elif result.error_type in ("auth_failed", "permission_denied"):
                 _mark_inbox_auth_failure(inbox.id, now)
                 if not inbox.paused:
@@ -2571,8 +2680,11 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             return
 
         if not result:
-            # Transient failure – roll back the pre-created log; release slot claim for retry
+            # Transient failure – roll back pre-created EmailLog; keep reservation deferred
             err_hint = getattr(smtp_account, "last_send_error", "") or getattr(http_email_account, "last_send_error", "") or ""
+            await finalize_inbox_quota_reservation(
+                session, quota_res, status="deferred", error_code="transient_unknown", error_reason=err_hint[:160]
+            )
             ev_t, ev_perm, ev_code = classify_send_failure("temporary", err_hint)
             await record_delivery_event(
                 session,
@@ -2600,6 +2712,13 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
             return
 
         # ── Success ───────────────────────────────────────────────────────
+        await finalize_inbox_quota_reservation(
+            session,
+            quota_res,
+            status="accepted",
+            provider_message_id=result.gmail_message_id or result.message_id,
+            http_status=200,
+        )
         email_log_entry.message_id = result.message_id
         email_log_entry.thread_id = result.thread_id or prev_thread_id
         if reply_token_row is not None:

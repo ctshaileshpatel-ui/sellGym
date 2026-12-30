@@ -2277,3 +2277,40 @@ class TemplateAsset(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
+class InboxQuotaReservation(Base):
+    """Durable per-inbox send-attempt & rolling 24h UTC quota reservation.
+
+    Shared across ALL campaigns and workers sending through the same inbox.
+    Never released on ambiguous network timeouts so uncertain sends stay
+    counted and cannot trigger runaway retries or duplicate sends.
+    """
+
+    __tablename__ = "inbox_quota_reservation"
+    __table_args__ = (
+        Index("ix_inbox_quota_res_inbox_reserved", "inbox_id", "reserved_at"),
+        Index("ix_inbox_quota_res_slot", "queue_slot_id"),
+        Index("ix_inbox_quota_res_status", "inbox_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="SET NULL"), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True, index=True)
+    queue_slot_id = Column(Integer, nullable=True)
+    sequence_index = Column(Integer, nullable=False, default=0)
+    worker_id = Column(String(64), nullable=False, default="worker")
+    attempt_number = Column(Integer, nullable=False, default=1)
+    # reserved | accepted | rejected | deferred | ambiguous | failed
+    status = Column(String(24), nullable=False, default="reserved")
+    provider_message_id = Column(String(255), nullable=True, default=None)
+    http_status = Column(Integer, nullable=True, default=None)
+    error_domain = Column(String(120), nullable=True, default=None)
+    error_reason = Column(String(160), nullable=True, default=None)
+    error_code = Column(String(80), nullable=True, default=None)
+    retry_after_seconds = Column(Integer, nullable=True, default=None)
+    reserved_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+    completed_at = Column(DateTime, nullable=True, default=None)
+
+
+

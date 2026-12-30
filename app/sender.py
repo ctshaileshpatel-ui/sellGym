@@ -58,16 +58,68 @@ class SendResult:
 
 @dataclass
 class SendFailure:
-    """Returned when sending fails permanently (e.g. bounce, invalid recipient).
+    """Returned when sending fails with a classified provider outcome.
 
-    Callers should NOT retry the send.  The lead should be marked with the
-    appropriate status (e.g. ``bounced``) and remaining queue slots deleted.
+    Permanent errors (``bounce``, ``invalid_recipient``, ``permission_denied``,
+    ``auth_failed``, ``sender_limit_exceeded``) must NOT be retried blindly.
+    ``ambiguous_outcome`` means the request may have reached the provider before
+    a network/timeout error and must NOT be auto-retried immediately.
     """
-    error_type: str   # "bounce", "invalid_recipient", "permission_denied", "auth_failed"
+    error_type: str
     message: str
+    http_status: Optional[int] = None
+    error_reason: str = ""
+    error_domain: str = ""
+    retry_after_seconds: Optional[int] = None
+    provider_message_id: Optional[str] = None
 
     def __bool__(self):
         return False
+
+
+def _parse_gmail_http_error(exc: HttpError) -> dict[str, Any]:
+    """Extract structured Gmail API error fields without leaking credentials or PII."""
+    status_code = int(getattr(exc.resp, "status", 0) or 0)
+    raw_body = ""
+    try:
+        raw_body = exc.content.decode("utf-8", errors="replace") if getattr(exc, "content", None) else ""
+    except Exception:
+        raw_body = ""
+
+    retry_after_s: Optional[int] = None
+    try:
+        ra_raw = exc.resp.get("retry-after") if exc.resp else None
+        if ra_raw and str(ra_raw).strip().isdigit():
+            retry_after_s = max(1, min(86400 * 7, int(str(ra_raw).strip())))
+    except Exception:
+        retry_after_s = None
+
+    error_reason = ""
+    error_domain = ""
+    api_message = raw_body[:300]
+    try:
+        parsed = json.loads(raw_body) if raw_body else {}
+        err_obj = parsed.get("error") if isinstance(parsed, dict) else {}
+        if isinstance(err_obj, dict):
+            if err_obj.get("message"):
+                api_message = str(err_obj["message"])[:300]
+            errs = err_obj.get("errors") or []
+            if isinstance(errs, list) and errs and isinstance(errs[0], dict):
+                error_reason = str(errs[0].get("reason") or "")[:120]
+                error_domain = str(errs[0].get("domain") or "")[:120]
+            if not error_reason and err_obj.get("status"):
+                error_reason = str(err_obj.get("status"))[:120]
+    except Exception:
+        pass
+
+    return {
+        "status_code": status_code,
+        "raw_body": raw_body,
+        "api_message": api_message,
+        "error_reason": error_reason,
+        "error_domain": error_domain,
+        "retry_after_seconds": retry_after_s,
+    }
 
 
 # ---- Mail debug file loggers ----
@@ -847,11 +899,12 @@ def _send_via_gmail(
             gmail_message_id=gmail_msg_id,
         )
     except HttpError as e:
-        err_body = ""
-        try:
-            err_body = e.content.decode()
-        except Exception:
-            pass
+        info = _parse_gmail_http_error(e)
+        status_code = info["status_code"]
+        err_body = info["raw_body"]
+        err_lower = f"{err_body} {info['error_reason']} {info['api_message']}".lower()
+        reason_l = info["error_reason"].lower()
+
         _log_gmail_call(
             to_email,
             from_email,
@@ -859,61 +912,111 @@ def _send_via_gmail(
             msg.as_string(),
             body_payload,
             thread_id,
-            status=f"ERROR {e.resp.status}",
-            error=f"{e.resp.reason}: {err_body}",
+            status=f"ERROR {status_code}",
+            error=f"{getattr(e.resp, 'reason', '')}: {info['api_message']}",
         )
-        status_code = e.resp.status
-        log.error("Gmail API error %s %s: %s", status_code, e.resp.reason, err_body)
+        # Structured redacted log — NEVER logs tokens, bodies, or raw recipient address
+        log.error(
+            "Gmail API error status=%s domain=%s reason=%s retry_after=%s from=%s to=%s msg=%s",
+            status_code,
+            info["error_domain"] or "-",
+            info["error_reason"] or "-",
+            info["retry_after_seconds"],
+            _mask_email(from_email),
+            _mask_email(to_email),
+            info["api_message"][:180],
+        )
 
-        # --- classify the error ---------------------------------------------------
-        # Permanent errors should NOT be retried — the lead's queue slots should
-        # be cleared and the lead marked appropriately.
+        # --- classify the error structurally ---
         if status_code == 400:
-            # Bad request: typically invalid recipient, malformed message, or
-            # the message was rejected by Gmail (e.g. classified as spam).
             return SendFailure(
                 error_type="bounce",
-                message=f"Gmail rejected the message (400): {err_body[:300]}",
+                message=f"Gmail rejected the message (400): {info['api_message']}",
+                http_status=400,
+                error_reason=info["error_reason"],
+                error_domain=info["error_domain"],
             )
-        if status_code in (401, 403):
-            err_lower = err_body.lower()
-            is_scope_or_perm_error = status_code == 403 and any(
+
+        if status_code == 404:
+            return SendFailure(
+                error_type="invalid_recipient",
+                message=f"Gmail 404 — user or resource not found: {info['api_message']}",
+                http_status=404,
+                error_reason=info["error_reason"],
+                error_domain=info["error_domain"],
+            )
+
+        # Account-level sending limit / daily quota (HTTP 403 or 429) — STOP inbox immediately
+        is_sender_quota_limit = status_code in (403, 429) and (
+            reason_l in ("dailylimitexceeded", "quotaexceeded", "userratelimitexceeded")
+            or any(
                 marker in err_lower
                 for marker in (
-                    "insufficientpermissions",
-                    "access_token_scope_insufficient",
-                    "insufficient permission",
-                    "insufficient authentication scopes",
-                    "gmail service has not been used",
+                    "daily limit",
+                    "daily user sending limit",
+                    "dailylimitexceeded",
+                    "limit for sending mail",
+                    "mail sending quota",
+                    "sending limit",
+                    "5.4.5",
                 )
             )
-            is_sender_quota_limit = status_code == 403 and any(
-                marker in err_lower
-                for marker in ("quotaexceeded", "daily limit", "daily user sending limit", "limit for sending mail", "userratelimitexceeded")
+        )
+        if is_sender_quota_limit:
+            log.warning(
+                "Gmail %s sender quota/limit reached for %s (reason=%s) — pausing inbox",
+                status_code,
+                _mask_email(from_email),
+                info["error_reason"] or "-",
             )
-            if is_sender_quota_limit:
-                log.warning(
-                    "Gmail 403 sender quota/limit reached for %s — pausing inbox",
-                    _mask_email(from_email),
-                )
-                return SendFailure(
-                    error_type="sender_limit_exceeded",
-                    message=f"Gmail sending limit/quota reached (403): {err_body[:300]}",
-                )
-            is_transient_rate_limit = status_code == 403 and any(
-                marker in err_lower
-                for marker in ("ratelimitexceeded", "backenderror")
+            return SendFailure(
+                error_type="sender_limit_exceeded",
+                message=(
+                    f"Gmail has temporarily restricted sending from this inbox ({status_code} "
+                    f"{info['error_reason'] or 'sending_limit'}). Google has not provided a confirmed recovery time."
+                ),
+                http_status=status_code,
+                error_reason=info["error_reason"] or "sender_limit_exceeded",
+                error_domain=info["error_domain"],
+                retry_after_seconds=info["retry_after_seconds"],
             )
-            if is_transient_rate_limit:
-                log.warning("Gmail 403 transient rate/quota error for %s; retaining slot", _mask_email(from_email))
-                return None
+
+        # API request / concurrency throttling (HTTP 403/429 rateLimitExceeded) — bounded backoff
+        if status_code == 429 or (status_code == 403 and reason_l == "ratelimitexceeded"):
+            return SendFailure(
+                error_type="api_rate_limited",
+                message=f"Gmail API rate limited ({status_code} {info['error_reason'] or 'rateLimitExceeded'})",
+                http_status=status_code,
+                error_reason=info["error_reason"] or "rateLimitExceeded",
+                error_domain=info["error_domain"],
+                retry_after_seconds=info["retry_after_seconds"],
+            )
+
+        if status_code in (401, 403):
+            is_scope_or_perm_error = status_code == 403 and (
+                reason_l in ("insufficientpermissions", "domainpolicy", "forbidden")
+                or any(
+                    marker in err_lower
+                    for marker in (
+                        "insufficientpermissions",
+                        "access_token_scope_insufficient",
+                        "insufficient permission",
+                        "insufficient authentication scopes",
+                        "domain policy",
+                        "gmail service has not been used",
+                    )
+                )
+            )
             if is_scope_or_perm_error:
                 if gmail_account:
                     from app.gmail_tokens import mark_gmail_api_permission_error
-                    mark_gmail_api_permission_error(gmail_account, err_body[:250])
+                    mark_gmail_api_permission_error(gmail_account, info["api_message"][:250])
                 return SendFailure(
                     error_type="permission_denied",
-                    message=f"Gmail insufficient permissions (403): {err_body[:300]}",
+                    message=f"Gmail permission/policy error (403 {info['error_reason']}): {info['api_message']}",
+                    http_status=403,
+                    error_reason=info["error_reason"],
+                    error_domain=info["error_domain"],
                 )
             if retry_on_auth_fail and gmail_account and gmail_account.refresh_token:
                 from app.gmail_tokens import refresh_gmail_token_with_outcome
@@ -942,25 +1045,45 @@ def _send_via_gmail(
                         reply_to_email=reply_to_email,
                     )
                 if not outcome.permanent:
-                    return None
+                    return SendFailure(
+                        error_type="temporary_error",
+                        message="Temporary OAuth refresh error — will retry with backoff",
+                        http_status=status_code,
+                        error_reason="token_refresh_transient",
+                        error_domain=info["error_domain"],
+                    )
                 return SendFailure(
                     error_type="auth_failed",
                     message=outcome.error_message or f"Gmail OAuth failure ({status_code})",
+                    http_status=status_code,
+                    error_reason=info["error_reason"] or "authError",
+                    error_domain=info["error_domain"],
                 )
-            # Auth / permission: token expired or account suspended.
             err_type = "auth_failed" if status_code == 401 else "permission_denied"
             return SendFailure(
                 error_type=err_type,
-                message=f"Gmail auth/permission error ({status_code}): {err_body[:300]}",
+                message=f"Gmail auth/permission error ({status_code}): {info['api_message']}",
+                http_status=status_code,
+                error_reason=info["error_reason"] or err_type,
+                error_domain=info["error_domain"],
             )
-        if status_code == 404:
+
+        if 500 <= status_code < 600:
             return SendFailure(
-                error_type="invalid_recipient",
-                message=f"Gmail 404 — user or resource not found: {err_body[:300]}",
+                error_type="temporary_error",
+                message=f"Gmail server error ({status_code} {info['error_reason'] or 'backendError'})",
+                http_status=status_code,
+                error_reason=info["error_reason"] or "backendError",
+                error_domain=info["error_domain"],
+                retry_after_seconds=info["retry_after_seconds"],
             )
-        # 429 / 5xx are transient (rate-limit or server issue) → return None so
-        # the caller can retry later.
-        return None
+        return SendFailure(
+            error_type="temporary_error",
+            message=f"Gmail unexpected HTTP error ({status_code}): {info['api_message']}",
+            http_status=status_code,
+            error_reason=info["error_reason"],
+            error_domain=info["error_domain"],
+        )
     except Exception as e:
         _log_gmail_call(
             to_email,
@@ -972,7 +1095,25 @@ def _send_via_gmail(
             status="ERROR",
             error=str(e),
         )
-        log.error("Gmail API error: %s", e)
+        err_name = type(e).__name__.lower()
+        err_str = str(e).lower()
+        is_ambiguous = any(
+            k in err_name or k in err_str
+            for k in ("timeout", "timed out", "connection reset", "broken pipe", "eof", "ssl", "remotedisconnected")
+        )
+        log.error(
+            "Gmail API transport error type=%s ambiguous=%s from=%s to=%s",
+            type(e).__name__,
+            is_ambiguous,
+            _mask_email(from_email),
+            _mask_email(to_email),
+        )
+        if is_ambiguous:
+            return SendFailure(
+                error_type="ambiguous_outcome",
+                message="Network timeout or reset during Gmail send — outcome unknown; held to prevent duplicate sends.",
+                error_reason=type(e).__name__,
+            )
         return None
 
 
