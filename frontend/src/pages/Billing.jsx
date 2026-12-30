@@ -140,10 +140,12 @@ export default function Billing() {
   const [loading, setLoading] = useState(true);
   const [billingCycle, setBillingCycle] = useState('monthly');
   const [busyTier, setBusyTier] = useState(null);
+  const [busyPaypalTier, setBusyPaypalTier] = useState(null);
   const [cancellingSub, setCancellingSub] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [lastReceipt, setLastReceipt] = useState(null);
   const autoTriggeredRef = useRef(false);
+  const paypalHandledRef = useRef(false);
 
   const loadBilling = useCallback(async () => {
     try {
@@ -163,6 +165,74 @@ export default function Billing() {
   useEffect(() => {
     loadBilling();
   }, [loadBilling]);
+
+  // Handle PayPal approval return / cancel callbacks via server-side verification only
+  useEffect(() => {
+    const ppState = searchParams.get('paypal');
+    const ppOrderId = searchParams.get('token');
+    if (!ppState || !ppOrderId || paypalHandledRef.current) return;
+    paypalHandledRef.current = true;
+
+    const cleanParams = () => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('paypal');
+      next.delete('token');
+      next.delete('PayerID');
+      next.delete('tier');
+      setSearchParams(next, { replace: true });
+    };
+
+    if (ppState === 'cancel') {
+      api.post('/billing/paypal/cancel-order', { paypal_order_id: ppOrderId }).catch(() => {});
+      notify({ type: 'info', message: 'PayPal checkout was cancelled. No charge was made.' });
+      cleanParams();
+      return;
+    }
+
+    if (ppState === 'return') {
+      setBusyPaypalTier('capturing');
+      api
+        .post('/billing/paypal/capture-order', { paypal_order_id: ppOrderId })
+        .then(async (verified) => {
+          setLastReceipt(verified);
+          notify({
+            type: 'success',
+            message:
+              verified.resumed_campaigns > 0
+                ? `PayPal payment verified! ${verified.resumed_campaigns} paused campaign(s) resumed.`
+                : 'PayPal payment verified! Your PDF receipt has been emailed.',
+          });
+          await checkSetup();
+          await loadBilling();
+        })
+        .catch((err) => {
+          setErrorMsg(err.message || 'PayPal payment could not be verified. Contact sellgym.support@gmail.com.');
+        })
+        .finally(() => {
+          setBusyPaypalTier(null);
+          cleanParams();
+        });
+    }
+  }, [searchParams, setSearchParams, notify, checkSetup, loadBilling]);
+
+  const startPaypalCheckout = useCallback(
+    async (planTier) => {
+      if (busyPaypalTier || busyTier) return;
+      setErrorMsg('');
+      setBusyPaypalTier(planTier);
+      try {
+        const res = await api.post('/billing/paypal/create-order', { plan_tier: planTier });
+        if (!res?.approve_url) {
+          throw new Error('PayPal checkout URL was not returned.');
+        }
+        window.location.assign(res.approve_url);
+      } catch (err) {
+        setErrorMsg(err.message || 'Could not start PayPal checkout.');
+        setBusyPaypalTier(null);
+      }
+    },
+    [busyPaypalTier, busyTier],
+  );
 
   const startCheckout = useCallback(
     async (planTier) => {
@@ -629,6 +699,18 @@ export default function Billing() {
                 >
                   {isBusy ? 'Opening Secure Checkout…' : isCurrent ? `Renew ${plan.title}` : tierInfo.cta}
                 </button>
+                {status?.paypal?.checkout_enabled && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyPaypalTier || busyTier)}
+                    onClick={() => startPaypalCheckout(tierInfo.tier)}
+                    className="w-full py-2.5 rounded-xl font-bold text-xs border border-[#0070BA]/30 bg-[#0070BA]/5 text-[#003087] hover:bg-[#0070BA]/10 transition-colors disabled:opacity-60"
+                  >
+                    {busyPaypalTier === tierInfo.tier
+                      ? 'Redirecting to PayPal…'
+                      : `Pay with PayPal (USD) — ${tierInfo.price}`}
+                  </button>
+                )}
               </div>
             );
           })}
@@ -644,7 +726,7 @@ export default function Billing() {
         </div>
         {history.length === 0 ? (
           <div className="px-6 py-10 text-center text-sm text-slate-500">
-            No payments recorded yet. You start with a 30-day free trial for 1 inbox.
+            No payments recorded yet. You start with a 14-day free trial for 2 inboxes.
           </div>
         ) : (
           <>

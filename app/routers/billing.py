@@ -131,6 +131,8 @@ async def billing_status(
         ),
     }
     snapshot["plans"] = catalog
+    from app.paypal import get_public_paypal_status
+    snapshot["paypal"] = get_public_paypal_status()
     await db.commit()
     return snapshot
 
@@ -953,13 +955,17 @@ async def verify_receipt_public(
         "amount_display": format_usd_cents(payment.amount_usd_cents),
         "currency": payment.currency,
         "status": pay_status.upper(),
-        "provider": "Razorpay",
+        "provider": "PayPal" if getattr(payment, "provider", "razorpay") == "paypal" else "Razorpay",
         "payment_date": payment_dt.isoformat() + "Z" if payment_dt else None,
         "issued_at": receipt.issued_at.isoformat() + "Z" if receipt.issued_at else None,
         "refunded_at": payment.refunded_at.isoformat() + "Z" if getattr(payment, "refunded_at", None) else None,
         "billing_period_start": payment.billing_period_start.isoformat() + "Z" if payment.billing_period_start else None,
         "billing_period_end": payment.billing_period_end.isoformat() + "Z" if payment.billing_period_end else None,
-        "transaction_ref": payment.razorpay_payment_id or payment.razorpay_order_id,
+        "transaction_ref": (
+            (payment.paypal_capture_id or payment.paypal_order_id)
+            if getattr(payment, "provider", "razorpay") == "paypal"
+            else (payment.razorpay_payment_id or payment.razorpay_order_id)
+        ),
         "pdf_url": f"/api/billing/receipts/{clean_token}/pdf",
         "qr_data_uri": generate_qr_svg_data_uri(verify_url),
     }
@@ -1207,3 +1213,320 @@ async def admin_run_billing_lifecycle(
 ):
     summary = await run_billing_lifecycle_sweep(db, send_reminders=True)
     return {"ok": True, **summary}
+
+
+# ---------------------------------------------------------------------------
+# PayPal REST API (Orders v2 one-time USD checkout + verified webhooks)
+# Coexists cleanly with Razorpay inside payments / payment_receipts /
+# billing_webhook_events. Gated behind PAYPAL_CHECKOUT_ENABLED=true.
+# ---------------------------------------------------------------------------
+
+class PayPalCreateOrderRequest(BaseModel):
+    plan_tier: str = Field(..., min_length=1, max_length=32)
+
+
+class PayPalOrderIdRequest(BaseModel):
+    paypal_order_id: str = Field(..., min_length=4, max_length=128)
+
+
+@router.post("/paypal/create-order")
+@limiter.limit("20/minute")
+async def paypal_create_billing_order(
+    request: Request,
+    payload: PayPalCreateOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.paypal import (
+        create_paypal_order,
+        is_paypal_checkout_enabled,
+        is_paypal_configured,
+    )
+
+    if not is_paypal_configured():
+        raise HTTPException(503, "PayPal credentials are not configured.")
+    if not is_paypal_checkout_enabled():
+        raise HTTPException(503, "PayPal checkout is currently disabled pending final activation.")
+
+    requested_tier = (payload.plan_tier or "").strip().lower()
+    tier = LEGACY_CHECKOUT_ALIASES.get(requested_tier, requested_tier)
+    if tier not in CHECKOUT_PAID_PLANS:
+        raise HTTPException(400, f"Invalid plan tier '{requested_tier}'")
+    plan = PLAN_CONFIG[tier]
+
+    app_base = (settings.base_url or "https://app.sellgym.in").strip().rstrip("/")
+    return_url = f"{app_base}/billing?paypal=return&tier={tier}"
+    cancel_url = f"{app_base}/billing?paypal=cancel&tier={tier}"
+    req_id = hashlib.sha256(
+        f"pp-create:{user.id}:{tier}:{int(time_provider.utcnow().timestamp() // 30)}".encode("utf-8")
+    ).hexdigest()[:48]
+
+    pp_order = await create_paypal_order(
+        plan_tier=tier,
+        user_id=user.id,
+        return_url=return_url,
+        cancel_url=cancel_url,
+        request_id=req_id,
+    )
+    order_id = pp_order["order_id"]
+
+    # Idempotently record pending Payment in the existing shared payments table
+    existing = (
+        await db.execute(select(Payment).where(Payment.paypal_order_id == order_id))
+    ).scalar_one_or_none()
+    if existing is None:
+        payment = Payment(
+            user_id=user.id,
+            plan_tier=tier,
+            amount_usd_cents=int(plan["amount_usd_cents"]),
+            currency="USD",
+            provider="paypal",
+            paypal_order_id=order_id,
+            razorpay_order_id=f"paypal:{order_id}",
+            status="created",
+        )
+        db.add(payment)
+        await db.commit()
+    else:
+        if existing.user_id != user.id:
+            raise HTTPException(403, "Order ownership mismatch")
+
+    return {
+        "order_id": order_id,
+        "approve_url": pp_order["approve_url"],
+        "plan_tier": tier,
+        "amount_usd_cents": int(plan["amount_usd_cents"]),
+        "amount_display": plan["amount_display"],
+        "currency": "USD",
+    }
+
+
+@router.post("/paypal/capture-order")
+@limiter.limit("20/minute")
+async def paypal_capture_billing_order(
+    request: Request,
+    payload: PayPalOrderIdRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.paypal import (
+        capture_paypal_order,
+        extract_capture_details,
+        get_paypal_order,
+        is_paypal_configured,
+    )
+
+    if not is_paypal_configured():
+        raise HTTPException(503, "PayPal credentials are not configured.")
+
+    order_id = payload.paypal_order_id.strip()
+    payment = (
+        await db.execute(select(Payment).where(Payment.paypal_order_id == order_id))
+    ).scalar_one_or_none()
+    if payment is None:
+        raise HTTPException(404, "PayPal order not found")
+    if payment.user_id != user.id:
+        raise HTTPException(403, "You do not own this PayPal order")
+
+    # Idempotency: already captured -> return existing receipt cleanly
+    if payment.status == "captured":
+        existing_receipt = (
+            await db.execute(select(PaymentReceipt).where(PaymentReceipt.payment_id == payment.id))
+        ).scalar_one_or_none()
+        if existing_receipt is not None:
+            raw_tok = get_receipt_raw_token(existing_receipt)
+            return {
+                "ok": True,
+                "already_captured": True,
+                "provider": "paypal",
+                "receipt_number": existing_receipt.receipt_number,
+                "verify_url": _verify_receipt_url(raw_tok) if raw_tok else None,
+                "pdf_url": f"/api/billing/receipts/{raw_tok}/pdf" if raw_tok else None,
+            }
+
+    if payment.status in ("refunded", "failed"):
+        raise HTTPException(409, f"Cannot capture a {payment.status} payment")
+
+    # Verify order state directly from PayPal API (never trust frontend redirect alone)
+    remote = await get_paypal_order(order_id)
+    details = extract_capture_details(remote)
+    if details["custom_id"] and details["custom_id"] != str(user.id):
+        raise HTTPException(403, "PayPal order user mismatch")
+
+    if details["order_status"] != "COMPLETED":
+        cap_resp = await capture_paypal_order(
+            order_id,
+            request_id=f"pp-cap-{order_id}",
+        )
+        details = extract_capture_details(cap_resp)
+
+    if details["capture_status"] != "COMPLETED" or details["order_status"] != "COMPLETED":
+        await apply_failure_for_payment(
+            db, payment, reason=f"PayPal capture status: {details['capture_status'] or details['order_status']}"
+        )
+        await db.commit()
+        raise HTTPException(402, "PayPal payment was not completed.")
+
+    if details["currency"] != "USD" or int(details["amount_usd_cents"]) != int(payment.amount_usd_cents):
+        raise HTTPException(400, "Captured PayPal amount or currency does not match plan configuration.")
+
+    if details["capture_id"]:
+        payment.paypal_capture_id = details["capture_id"]
+        payment.razorpay_payment_id = f"paypal:{details['capture_id']}"
+
+    receipt, resumed_ids = await activate_paid_plan_for_payment(db, payment)
+    await db.commit()
+
+    raw_tok = get_receipt_raw_token(receipt)
+    try:
+        background_tasks.add_task(send_payment_receipt_email, user, payment, receipt, raw_tok)
+    except Exception:
+        log.exception("Failed scheduling PayPal receipt email for payment_id=%s", payment.id)
+
+    return {
+        "ok": True,
+        "provider": "paypal",
+        "plan_tier": payment.plan_tier,
+        "receipt_number": receipt.receipt_number,
+        "verify_url": _verify_receipt_url(raw_tok) if raw_tok else None,
+        "pdf_url": f"/api/billing/receipts/{raw_tok}/pdf" if raw_tok else None,
+        "resumed_campaigns": len(resumed_ids),
+    }
+
+
+@router.post("/paypal/cancel-order")
+async def paypal_cancel_billing_order(
+    payload: PayPalOrderIdRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    order_id = payload.paypal_order_id.strip()
+    payment = (
+        await db.execute(select(Payment).where(Payment.paypal_order_id == order_id))
+    ).scalar_one_or_none()
+    if payment is None:
+        raise HTTPException(404, "PayPal order not found")
+    if payment.user_id != user.id:
+        raise HTTPException(403, "You do not own this PayPal order")
+    if payment.status == "created":
+        await apply_failure_for_payment(db, payment, reason="Checkout cancelled by user")
+        await db.commit()
+    return {"ok": True, "status": payment.status}
+
+
+@public_router.post("/paypal/webhook")
+@limiter.limit("60/minute")
+async def paypal_billing_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Verified, idempotent PayPal webhook receiver reusing BillingWebhookEvent."""
+    from app.paypal import verify_paypal_webhook_signature
+
+    raw_body = await request.body()
+    payload_hash = hashlib.sha256(raw_body).hexdigest()
+    try:
+        event_body = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload")
+
+    ok_sig = await verify_paypal_webhook_signature(
+        headers=dict(request.headers),
+        event_body=event_body,
+    )
+    if not ok_sig:
+        raise HTTPException(400, "Invalid PayPal webhook signature")
+
+    raw_event_id = str(event_body.get("id") or "").strip()
+    event_type = str(event_body.get("event_type") or "").strip().upper()
+    if not raw_event_id:
+        raise HTTPException(400, "Webhook missing event id")
+
+    event_id = f"paypal:{raw_event_id}"
+    exists = (
+        await db.execute(select(BillingWebhookEvent.id).where(BillingWebhookEvent.event_id == event_id))
+    ).scalar_one_or_none()
+    if exists is not None:
+        return {"ok": True, "duplicate": True, "event_id": event_id}
+
+    resource = event_body.get("resource") or {}
+    rel = (resource.get("supplementary_data") or {}).get("related_ids") or {}
+    order_id = str(rel.get("order_id") or resource.get("id") or "").strip() or None
+    capture_id = str(resource.get("id") or "").strip() if "CAPTURE" in event_type else None
+
+    wh_row = BillingWebhookEvent(
+        event_id=event_id,
+        event_type=f"paypal.{event_type}"[:64],
+        order_id=order_id,
+        payment_id=capture_id,
+        payload_hash=payload_hash,
+        status="received",
+    )
+    db.add(wh_row)
+    await db.flush()
+
+    payment = None
+    if capture_id:
+        payment = (
+            await db.execute(select(Payment).where(Payment.paypal_capture_id == capture_id))
+        ).scalar_one_or_none()
+    if payment is None and order_id:
+        payment = (
+            await db.execute(select(Payment).where(Payment.paypal_order_id == order_id))
+        ).scalar_one_or_none()
+
+    if payment is not None:
+        if event_type == "PAYMENT.CAPTURE.COMPLETED":
+            amt = resource.get("amount") or {}
+            currency = str(amt.get("currency_code") or "").upper()
+            val_str = str(amt.get("value") or "").strip()
+            cents = int(round(float(val_str) * 100)) if val_str else 0
+            custom_id = str(resource.get("custom_id") or "").strip()
+            if custom_id and custom_id != str(payment.user_id):
+                wh_row.status = "rejected_user_mismatch"
+                wh_row.processed_at = time_provider.utcnow()
+                await db.commit()
+                return {"ok": False, "reason": "user_mismatch"}
+            if currency == "USD" and cents == int(payment.amount_usd_cents):
+                if capture_id:
+                    payment.paypal_capture_id = capture_id
+                    payment.razorpay_payment_id = f"paypal:{capture_id}"
+                receipt, _ = await activate_paid_plan_for_payment(db, payment)
+                wh_row.status = "processed"
+                wh_row.processed_at = time_provider.utcnow()
+                await db.commit()
+                owner = await db.get(User, payment.user_id)
+                if owner is not None:
+                    raw_tok = get_receipt_raw_token(receipt)
+                    try:
+                        background_tasks.add_task(send_payment_receipt_email, owner, payment, receipt, raw_tok)
+                    except Exception:
+                        log.exception("Failed scheduling webhook PayPal receipt email payment_id=%s", payment.id)
+                return {"ok": True, "event_type": event_type, "receipt_number": receipt.receipt_number}
+            wh_row.status = "rejected_amount_mismatch"
+            wh_row.processed_at = time_provider.utcnow()
+            await db.commit()
+            return {"ok": False, "reason": "amount_mismatch"}
+
+        if event_type in ("PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.DECLINED"):
+            await apply_failure_for_payment(db, payment, reason=f"PayPal webhook: {event_type}")
+            wh_row.status = "processed"
+            wh_row.processed_at = time_provider.utcnow()
+            await db.commit()
+            return {"ok": True, "event_type": event_type}
+
+        if event_type in ("PAYMENT.CAPTURE.REFUNDED", "PAYMENT.CAPTURE.REVERSED"):
+            refund_id = str(resource.get("id") or "")
+            await apply_refund_for_payment(db, payment, refund_id=f"paypal:{refund_id}" if refund_id else None)
+            wh_row.status = "processed"
+            wh_row.processed_at = time_provider.utcnow()
+            await db.commit()
+            return {"ok": True, "event_type": event_type}
+
+    wh_row.status = "ignored"
+    wh_row.processed_at = time_provider.utcnow()
+    await db.commit()
+    return {"ok": True, "ignored": event_type}
+
