@@ -555,9 +555,13 @@ async def billing_history(
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,
             "status": p.status,
+            "provider": getattr(p, "provider", "razorpay") or "razorpay",
             "verification_status": _verification_status_for_payment(p) if r else "UNVERIFIED",
             "razorpay_order_id": p.razorpay_order_id,
             "razorpay_payment_id": p.razorpay_payment_id,
+            "paypal_order_id": getattr(p, "paypal_order_id", None),
+            "paypal_capture_id": getattr(p, "paypal_capture_id", None),
+            "paypal_subscription_id": getattr(p, "paypal_subscription_id", None),
             "billing_period_start": p.billing_period_start.isoformat() + "Z" if p.billing_period_start else None,
             "billing_period_end": p.billing_period_end.isoformat() + "Z" if p.billing_period_end else None,
             "captured_at": p.captured_at.isoformat() + "Z" if getattr(p, "captured_at", None) else None,
@@ -1144,9 +1148,13 @@ async def admin_billing_overview(
             "amount_display": format_usd_cents(p.amount_usd_cents),
             "currency": p.currency,
             "status": p.status,
+            "provider": getattr(p, "provider", "razorpay") or "razorpay",
             "verification_status": _verification_status_for_payment(p) if r else "UNVERIFIED",
             "razorpay_order_id": p.razorpay_order_id,
             "razorpay_payment_id": p.razorpay_payment_id,
+            "paypal_order_id": getattr(p, "paypal_order_id", None),
+            "paypal_capture_id": getattr(p, "paypal_capture_id", None),
+            "paypal_subscription_id": getattr(p, "paypal_subscription_id", None),
             "receipt_number": r.receipt_number if r else None,
             "verification_token": raw_tok,
             "verify_url": f"/verify/receipt/{raw_tok}" if raw_tok else None,
@@ -1518,15 +1526,251 @@ async def paypal_billing_webhook(
             return {"ok": True, "event_type": event_type}
 
         if event_type in ("PAYMENT.CAPTURE.REFUNDED", "PAYMENT.CAPTURE.REVERSED"):
-            refund_id = str(resource.get("id") or "")
+            from app.paypal import extract_refund_details
+
+            ref_info = extract_refund_details(resource, int(payment.amount_usd_cents or 0))
+            if ref_info["is_partial"]:
+                # Never revoke active access on a partial refund; log for founder review.
+                wh_row.status = "partial_refund_logged"
+                wh_row.processed_at = time_provider.utcnow()
+                payment.failure_reason = (
+                    f"Partial refund recorded ({ref_info['refunded_cents']} / {payment.amount_usd_cents} cents)"
+                )[:500]
+                await db.commit()
+                return {
+                    "ok": True,
+                    "event_type": event_type,
+                    "partial_refund": True,
+                    "refunded_cents": ref_info["refunded_cents"],
+                }
+            refund_id = ref_info["refund_id"]
             await apply_refund_for_payment(db, payment, refund_id=f"paypal:{refund_id}" if refund_id else None)
             wh_row.status = "processed"
             wh_row.processed_at = time_provider.utcnow()
             await db.commit()
-            return {"ok": True, "event_type": event_type}
+            return {"ok": True, "event_type": event_type, "partial_refund": False}
+
+    # PayPal Subscription lifecycle events (active once Plan IDs & recurring approval are live)
+    if event_type.startswith("BILLING.SUBSCRIPTION.") or event_type == "PAYMENT.SALE.COMPLETED":
+        from app.paypal import get_tier_by_paypal_plan_id
+
+        sub_id = str(
+            resource.get("billing_agreement_id")
+            if event_type == "PAYMENT.SALE.COMPLETED"
+            else resource.get("id") or ""
+        ).strip()
+        if sub_id:
+            sub_pay = (
+                await db.execute(
+                    select(Payment)
+                    .where(Payment.paypal_subscription_id == sub_id)
+                    .order_by(desc(Payment.id))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if event_type == "PAYMENT.SALE.COMPLETED" and sub_pay is not None:
+                sale_id = str(resource.get("id") or "").strip()
+                amt = resource.get("amount") or {}
+                currency = str(amt.get("currency") or amt.get("currency_code") or "").upper()
+                val_str = str(amt.get("total") or amt.get("value") or "").strip()
+                cents = int(round(float(val_str) * 100)) if val_str else 0
+                if sale_id and currency == "USD" and cents > 0:
+                    dup_sale = (
+                        await db.execute(select(Payment.id).where(Payment.paypal_capture_id == sale_id))
+                    ).scalar_one_or_none()
+                    if dup_sale is None:
+                        plan_tier = sub_pay.plan_tier
+                        plan = PLAN_CONFIG.get(plan_tier)
+                        if plan and cents == int(plan["amount_usd_cents"]):
+                            renewal_pay = Payment(
+                                user_id=sub_pay.user_id,
+                                plan_tier=plan_tier,
+                                amount_usd_cents=cents,
+                                currency="USD",
+                                provider="paypal",
+                                paypal_order_id=f"sub-sale:{sale_id}",
+                                paypal_capture_id=sale_id,
+                                paypal_subscription_id=sub_id,
+                                razorpay_order_id=f"paypal:sub-sale:{sale_id}",
+                                razorpay_payment_id=f"paypal:{sale_id}",
+                                status="created",
+                            )
+                            db.add(renewal_pay)
+                            await db.flush()
+                            receipt, _ = await activate_paid_plan_for_payment(db, renewal_pay)
+                            wh_row.status = "processed"
+                            wh_row.processed_at = time_provider.utcnow()
+                            await db.commit()
+                            owner = await db.get(User, renewal_pay.user_id)
+                            if owner is not None:
+                                raw_tok = get_receipt_raw_token(receipt)
+                                try:
+                                    background_tasks.add_task(send_payment_receipt_email, owner, renewal_pay, receipt, raw_tok)
+                                except Exception:
+                                    log.exception("Failed scheduling PayPal renewal receipt")
+                            return {"ok": True, "event_type": event_type, "receipt_number": receipt.receipt_number}
+            elif event_type in ("BILLING.SUBSCRIPTION.CANCELLED", "BILLING.SUBSCRIPTION.SUSPENDED", "BILLING.SUBSCRIPTION.EXPIRED"):
+                if sub_pay is not None:
+                    sub_pay.failure_reason = f"PayPal subscription state: {event_type}"
+                wh_row.status = "processed"
+                wh_row.processed_at = time_provider.utcnow()
+                await db.commit()
+                return {"ok": True, "event_type": event_type, "subscription_id": sub_id}
+            elif event_type in ("BILLING.SUBSCRIPTION.CREATED", "BILLING.SUBSCRIPTION.ACTIVATED"):
+                wh_row.status = "processed"
+                wh_row.processed_at = time_provider.utcnow()
+                await db.commit()
+                return {"ok": True, "event_type": event_type, "subscription_id": sub_id}
 
     wh_row.status = "ignored"
     wh_row.processed_at = time_provider.utcnow()
     await db.commit()
     return {"ok": True, "ignored": event_type}
+
+
+@admin_router.get("/paypal/health")
+async def admin_paypal_health(
+    _admin: User = Depends(require_admin),
+):
+    """Read-only admin diagnostic verifying Live OAuth 2.0 & Subscriptions eligibility."""
+    from app.paypal import check_paypal_live_connectivity
+
+    return await check_paypal_live_connectivity()
+
+
+@router.post("/paypal/create-subscription")
+@limiter.limit("20/minute")
+async def paypal_create_billing_subscription(
+    request: Request,
+    payload: PayPalCreateOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.paypal import (
+        create_paypal_subscription,
+        is_paypal_checkout_enabled,
+        is_paypal_configured,
+        is_paypal_subscriptions_enabled,
+    )
+
+    if not is_paypal_configured() or not is_paypal_checkout_enabled():
+        raise HTTPException(503, "PayPal checkout is currently disabled pending final activation.")
+    if not is_paypal_subscriptions_enabled():
+        raise HTTPException(503, "PayPal recurring subscriptions are not configured on this account yet.")
+
+    requested_tier = (payload.plan_tier or "").strip().lower()
+    tier = LEGACY_CHECKOUT_ALIASES.get(requested_tier, requested_tier)
+    if tier not in CHECKOUT_PAID_PLANS:
+        raise HTTPException(400, f"Invalid plan tier '{requested_tier}'")
+    plan = PLAN_CONFIG[tier]
+
+    app_base = (settings.base_url or "https://app.sellgym.in").strip().rstrip("/")
+    req_id = hashlib.sha256(
+        f"pp-sub:{user.id}:{tier}:{int(time_provider.utcnow().timestamp() // 30)}".encode("utf-8")
+    ).hexdigest()[:48]
+    sub = await create_paypal_subscription(
+        plan_tier=tier,
+        user_id=user.id,
+        return_url=f"{app_base}/billing?paypal_sub=return&tier={tier}",
+        cancel_url=f"{app_base}/billing?paypal_sub=cancel&tier={tier}",
+        request_id=req_id,
+    )
+    sub_id = sub["subscription_id"]
+    if not sub_id:
+        raise HTTPException(502, "PayPal subscription ID missing from response.")
+
+    db.add(
+        Payment(
+            user_id=user.id,
+            plan_tier=tier,
+            amount_usd_cents=int(plan["amount_usd_cents"]),
+            currency="USD",
+            provider="paypal",
+            paypal_order_id=f"sub:{sub_id}",
+            paypal_subscription_id=sub_id,
+            razorpay_order_id=f"paypal:sub:{sub_id}",
+            status="created",
+        )
+    )
+    await db.commit()
+    return {"subscription_id": sub_id, "approve_url": sub["approve_url"], "plan_tier": tier}
+
+
+class PayPalSubIdRequest(BaseModel):
+    subscription_id: str = Field(..., min_length=4, max_length=128)
+
+
+@router.post("/paypal/verify-subscription")
+async def paypal_verify_billing_subscription(
+    payload: PayPalSubIdRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.paypal import get_paypal_subscription, get_tier_by_paypal_plan_id
+
+    sub_id = payload.subscription_id.strip()
+    payment = (
+        await db.execute(
+            select(Payment).where(Payment.paypal_subscription_id == sub_id).order_by(desc(Payment.id)).limit(1)
+        )
+    ).scalar_one_or_none()
+    if payment is None:
+        raise HTTPException(404, "PayPal subscription record not found")
+    if payment.user_id != user.id:
+        raise HTTPException(403, "You do not own this PayPal subscription")
+
+    remote = await get_paypal_subscription(sub_id)
+    remote_status = str(remote.get("status") or "").upper()
+    remote_custom = str(remote.get("custom_id") or "").strip()
+    if remote_custom and remote_custom != str(user.id):
+        raise HTTPException(403, "PayPal subscription user mismatch")
+    if remote_status != "ACTIVE":
+        raise HTTPException(402, f"PayPal subscription is not active (status: {remote_status})")
+
+    mapped_tier = get_tier_by_paypal_plan_id(remote.get("plan_id"))
+    if mapped_tier and mapped_tier != payment.plan_tier:
+        raise HTTPException(400, "PayPal subscription plan mismatch")
+
+    receipt, resumed_ids = await activate_paid_plan_for_payment(db, payment)
+    await db.commit()
+    raw_tok = get_receipt_raw_token(receipt)
+    try:
+        background_tasks.add_task(send_payment_receipt_email, user, payment, receipt, raw_tok)
+    except Exception:
+        log.exception("Failed scheduling PayPal subscription receipt")
+    return {
+        "ok": True,
+        "provider": "paypal",
+        "subscription_id": sub_id,
+        "plan_tier": payment.plan_tier,
+        "receipt_number": receipt.receipt_number,
+        "resumed_campaigns": len(resumed_ids),
+    }
+
+
+@router.post("/paypal/cancel-subscription")
+async def paypal_cancel_billing_subscription(
+    payload: PayPalSubIdRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.paypal import cancel_paypal_subscription
+
+    sub_id = payload.subscription_id.strip()
+    payment = (
+        await db.execute(
+            select(Payment).where(Payment.paypal_subscription_id == sub_id).order_by(desc(Payment.id)).limit(1)
+        )
+    ).scalar_one_or_none()
+    if payment is None:
+        raise HTTPException(404, "PayPal subscription not found")
+    if payment.user_id != user.id:
+        raise HTTPException(403, "You do not own this PayPal subscription")
+    ok = await cancel_paypal_subscription(sub_id)
+    if not ok:
+        raise HTTPException(502, "Could not cancel subscription with PayPal.")
+    payment.failure_reason = "Cancelled by customer via sellGym"
+    await db.commit()
+    return {"ok": True, "subscription_id": sub_id, "cancelled": True}
 

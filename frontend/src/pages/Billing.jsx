@@ -166,21 +166,53 @@ export default function Billing() {
     loadBilling();
   }, [loadBilling]);
 
-  // Handle PayPal approval return / cancel callbacks via server-side verification only
+  // Handle PayPal approval return / cancel callbacks (Orders v2 & Subscriptions) via server verification only
   useEffect(() => {
     const ppState = searchParams.get('paypal');
     const ppOrderId = searchParams.get('token');
-    if (!ppState || !ppOrderId || paypalHandledRef.current) return;
+    const ppSubState = searchParams.get('paypal_sub');
+    const ppSubId = searchParams.get('subscription_id');
+    if ((!ppState || !ppOrderId) && (!ppSubState || !ppSubId)) return;
+    if (paypalHandledRef.current) return;
     paypalHandledRef.current = true;
 
     const cleanParams = () => {
       const next = new URLSearchParams(searchParams);
       next.delete('paypal');
+      next.delete('paypal_sub');
       next.delete('token');
+      next.delete('subscription_id');
+      next.delete('ba_token');
       next.delete('PayerID');
       next.delete('tier');
       setSearchParams(next, { replace: true });
     };
+
+    if (ppSubState === 'cancel') {
+      notify({ type: 'info', message: 'PayPal subscription checkout was cancelled. No charge was made.' });
+      cleanParams();
+      return;
+    }
+
+    if (ppSubState === 'return' && ppSubId) {
+      setBusyPaypalTier('capturing');
+      api
+        .post('/billing/paypal/verify-subscription', { subscription_id: ppSubId })
+        .then(async (verified) => {
+          setLastReceipt(verified);
+          notify({ type: 'success', message: 'PayPal recurring subscription active! Receipt emailed.' });
+          await checkSetup();
+          await loadBilling();
+        })
+        .catch((err) => {
+          setErrorMsg(err.message || 'PayPal subscription could not be verified. Contact sellgym.support@gmail.com.');
+        })
+        .finally(() => {
+          setBusyPaypalTier(null);
+          cleanParams();
+        });
+      return;
+    }
 
     if (ppState === 'cancel') {
       api.post('/billing/paypal/cancel-order', { paypal_order_id: ppOrderId }).catch(() => {});
@@ -221,7 +253,9 @@ export default function Billing() {
       setErrorMsg('');
       setBusyPaypalTier(planTier);
       try {
-        const res = await api.post('/billing/paypal/create-order', { plan_tier: planTier });
+        const useSub = Boolean(status?.paypal?.subscriptions_enabled);
+        const endpoint = useSub ? '/billing/paypal/create-subscription' : '/billing/paypal/create-order';
+        const res = await api.post(endpoint, { plan_tier: planTier });
         if (!res?.approve_url) {
           throw new Error('PayPal checkout URL was not returned.');
         }
@@ -231,7 +265,7 @@ export default function Billing() {
         setBusyPaypalTier(null);
       }
     },
-    [busyPaypalTier, busyTier],
+    [busyPaypalTier, busyTier, status],
   );
 
   const startCheckout = useCallback(
@@ -600,11 +634,17 @@ export default function Billing() {
             <p className="text-xs text-slate-500 mt-0.5">Switch anytime. Yearly plans give you 2 months free.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {status && !status.razorpay_configured && (
+            {status && !status.razorpay_configured && !status.paypal?.checkout_enabled && (
               <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1">
                 {status.live_collection_blocked
                   ? 'Live payment collection paused pending payment provider eligibility approval'
                   : 'Checkout keys not configured in environment yet'}
+              </span>
+            )}
+            {status?.paypal?.checkout_enabled && (
+              <span className="text-[11px] font-medium text-[#003087] bg-[#0070BA]/5 border border-[#0070BA]/20 rounded-lg px-3 py-1">
+                PayPal accepts international USD payments
+                {status.paypal.subscriptions_enabled ? ' (auto-renewing)' : ' (one-time 30d / 365d pass)'}
               </span>
             )}
             <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
@@ -708,7 +748,9 @@ export default function Billing() {
                   >
                     {busyPaypalTier === tierInfo.tier
                       ? 'Redirecting to PayPal…'
-                      : `Pay with PayPal (USD) — ${tierInfo.price}`}
+                      : status.paypal.subscriptions_enabled
+                        ? `Subscribe with PayPal (USD) — ${tierInfo.price}`
+                        : `Pay Once with PayPal (USD) — ${tierInfo.price}`}
                   </button>
                 )}
               </div>

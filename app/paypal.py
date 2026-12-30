@@ -360,3 +360,173 @@ async def verify_paypal_webhook_signature(
         return False
     status = str((resp.json() or {}).get("verification_status") or "").upper()
     return status == "SUCCESS"
+
+
+# ---------------------------------------------------------------------------
+# Refund classification (partial vs full) & Subscriptions API (gated)
+# ---------------------------------------------------------------------------
+
+PAYPAL_PLAN_ENV_KEYS: dict[str, str] = {
+    "solo_monthly": "PAYPAL_PLAN_SOLO_MONTHLY",
+    "solo_yearly": "PAYPAL_PLAN_SOLO_YEARLY",
+    "agency_monthly": "PAYPAL_PLAN_AGENCY_MONTHLY",
+    "agency_yearly": "PAYPAL_PLAN_AGENCY_YEARLY",
+}
+
+
+def get_paypal_plan_id(plan_tier: str) -> str:
+    env_name = PAYPAL_PLAN_ENV_KEYS.get((plan_tier or "").strip().lower(), "")
+    return (os.getenv(env_name) or "").strip() if env_name else ""
+
+
+def get_tier_by_paypal_plan_id(plan_id: Optional[str]) -> Optional[str]:
+    target = (plan_id or "").strip()
+    if not target:
+        return None
+    for tier in PAYPAL_PLAN_ENV_KEYS:
+        if get_paypal_plan_id(tier) == target:
+            return tier
+    return None
+
+
+def is_paypal_subscriptions_enabled() -> bool:
+    return all(bool(get_paypal_plan_id(t)) for t in PAYPAL_PLAN_ENV_KEYS)
+
+
+def extract_refund_details(resource: dict[str, Any], expected_cents: int) -> dict[str, Any]:
+    """Classify a PayPal refund/reversal resource as full vs partial.
+
+    A partial refund MUST NOT automatically revoke an active customer's plan.
+    """
+    refund_id = str((resource or {}).get("id") or "").strip()
+    amt = (resource or {}).get("amount") or {}
+    currency = str(amt.get("currency_code") or "").upper()
+    val_str = str(amt.get("value") or "").strip()
+    refunded_cents = 0
+    if val_str:
+        try:
+            refunded_cents = int(round(float(val_str) * 100))
+        except ValueError:
+            refunded_cents = 0
+    is_partial = bool(refunded_cents > 0 and expected_cents > 0 and refunded_cents < expected_cents)
+    return {
+        "refund_id": refund_id,
+        "currency": currency,
+        "refunded_cents": refunded_cents,
+        "is_partial": is_partial,
+    }
+
+
+async def check_paypal_live_connectivity() -> dict[str, Any]:
+    """Read-only diagnostic: verify OAuth 2.0 + Subscriptions API eligibility (zero charges)."""
+    status = get_public_paypal_status()
+    result: dict[str, Any] = {
+        **status,
+        "oauth_ok": False,
+        "oauth_error": None,
+        "subscriptions_api_accessible": False,
+        "subscriptions_probe_status": None,
+        "configured_plans": {t: bool(get_paypal_plan_id(t)) for t in PAYPAL_PLAN_ENV_KEYS},
+    }
+    if not status["configured"]:
+        result["oauth_error"] = "PAYPAL_CLIENT_ID or PAYPAL_CLIENT_SECRET missing"
+        return result
+
+    try:
+        token = await get_paypal_access_token(force_refresh=True)
+        result["oauth_ok"] = True
+    except HTTPException as exc:
+        result["oauth_error"] = str(exc.detail)
+        return result
+    except Exception as exc:
+        result["oauth_error"] = type(exc).__name__
+        return result
+
+    base = get_paypal_api_base()
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                f"{base}/v1/billing/plans?page_size=1&page=1",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        result["subscriptions_probe_status"] = int(resp.status_code)
+        result["subscriptions_api_accessible"] = resp.status_code == 200
+    except Exception as exc:
+        result["subscriptions_probe_status"] = type(exc).__name__
+    return result
+
+
+async def create_paypal_subscription(
+    *,
+    plan_tier: str,
+    user_id: int,
+    return_url: str,
+    cancel_url: str,
+    request_id: str,
+) -> dict[str, Any]:
+    """Create a PayPal Billing Subscription (only when real Plan IDs are configured)."""
+    pp_plan_id = get_paypal_plan_id(plan_tier)
+    if not pp_plan_id:
+        raise HTTPException(503, f"PayPal recurring plan ID is not configured for '{plan_tier}'.")
+
+    token = await get_paypal_access_token()
+    base = get_paypal_api_base()
+    payload = {
+        "plan_id": pp_plan_id,
+        "custom_id": str(int(user_id)),
+        "application_context": {
+            "brand_name": "sellGym",
+            "user_action": "SUBSCRIBE_NOW",
+            "shipping_preference": "NO_SHIPPING",
+            "return_url": return_url,
+            "cancel_url": cancel_url,
+        },
+    }
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        resp = await client.post(
+            f"{base}/v1/billing/subscriptions",
+            json=payload,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "PayPal-Request-Id": request_id[:108],
+            },
+        )
+    if resp.status_code >= 400:
+        log.error("PayPal create subscription failed status=%s plan=%s", resp.status_code, plan_tier)
+        raise HTTPException(502, "PayPal subscription creation failed (verify recurring eligibility on this account).")
+    data = resp.json()
+    sub_id = str(data.get("id") or "").strip()
+    approve_url = ""
+    for link in data.get("links") or []:
+        if link.get("rel") == "approve":
+            approve_url = str(link.get("href") or "")
+            break
+    return {"subscription_id": sub_id, "status": str(data.get("status") or ""), "approve_url": approve_url, "raw": data}
+
+
+async def get_paypal_subscription(subscription_id: str) -> dict[str, Any]:
+    token = await get_paypal_access_token()
+    base = get_paypal_api_base()
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.get(
+            f"{base}/v1/billing/subscriptions/{subscription_id}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    if resp.status_code >= 400:
+        log.error("PayPal get subscription failed status=%s", resp.status_code)
+        raise HTTPException(502, "Could not verify PayPal subscription status.")
+    return resp.json()
+
+
+async def cancel_paypal_subscription(subscription_id: str, reason: str = "Cancelled by customer") -> bool:
+    token = await get_paypal_access_token()
+    base = get_paypal_api_base()
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            f"{base}/v1/billing/subscriptions/{subscription_id}/cancel",
+            json={"reason": reason[:120]},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+    return resp.status_code in (200, 204)
+

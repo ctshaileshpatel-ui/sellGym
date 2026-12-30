@@ -1231,6 +1231,7 @@ class Payment(Base):
     provider = Column(String(32), nullable=False, default="razorpay", server_default="razorpay")  # razorpay | paypal
     paypal_order_id = Column(String(128), unique=True, nullable=True, index=True)
     paypal_capture_id = Column(String(128), unique=True, nullable=True, index=True)
+    paypal_subscription_id = Column(String(128), nullable=True, index=True)
     status = Column(String(32), nullable=False, default="created")  # created | captured | failed | refunded
     billing_period_start = Column(DateTime, nullable=True)
     billing_period_end = Column(DateTime, nullable=True)

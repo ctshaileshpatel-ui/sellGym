@@ -219,3 +219,75 @@ async def test_paypal_full_checkout_ownership_idempotency_webhook_and_refund(mon
             await db.execute(select(BillingWebhookEvent).where(BillingWebhookEvent.event_id == "paypal:EVT-REFUND-1"))
         ).scalars().all()
         assert len(ev_rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_paypal_partial_refund_preserves_plan_and_admin_health_safe(monkeypatch):
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    monkeypatch.setenv("PAYPAL_MODE", "live")
+    monkeypatch.setenv("PAYPAL_CLIENT_ID", "cid-part")
+    monkeypatch.setenv("PAYPAL_CLIENT_SECRET", "sec-part")
+    monkeypatch.setenv("PAYPAL_WEBHOOK_ID", "wh-part")
+
+    async with AsyncSessionLocal() as db:
+        u = User(email="pp-partial@test.io", username="pppartial", role="user", is_active=True, plan_tier="solo_monthly", max_inboxes=5)
+        db.add(u)
+        await db.flush()
+        p = Payment(
+            user_id=u.id,
+            plan_tier="solo_monthly",
+            amount_usd_cents=2099,
+            currency="USD",
+            provider="paypal",
+            paypal_order_id="PP-ORD-PART-1",
+            paypal_capture_id="PP-CAP-PART-1",
+            razorpay_order_id="paypal:PP-ORD-PART-1",
+            razorpay_payment_id="paypal:PP-CAP-PART-1",
+            status="captured",
+            billing_period_end=dt.datetime.utcnow() + dt.timedelta(days=20),
+        )
+        db.add(p)
+        await db.commit()
+        uid = u.id
+
+    app = _make_app(u)
+    partial_evt = {
+        "id": "EVT-PARTIAL-1",
+        "event_type": "PAYMENT.CAPTURE.REFUNDED",
+        "resource": {
+            "id": "PP-REF-PART-1",
+            "amount": {"currency_code": "USD", "value": "5.00"},
+            "supplementary_data": {"related_ids": {"order_id": "PP-ORD-PART-1"}},
+        },
+    }
+    with patch("app.paypal.verify_paypal_webhook_signature", new_callable=AsyncMock, return_value=True):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            r = await ac.post("/api/billing/paypal/webhook", json=partial_evt)
+            assert r.status_code == 200
+            assert r.json()["partial_refund"] is True
+
+    async with AsyncSessionLocal() as db:
+        u_db = await db.get(User, uid)
+        p_db = (await db.execute(select(Payment).where(Payment.paypal_order_id == "PP-ORD-PART-1"))).scalar_one()
+        # Partial refund MUST NOT revoke active access
+        assert u_db.plan_tier == "solo_monthly"
+        assert p_db.status == "captured"
+
+    # Read-only health check leaks zero secrets and reports subscriptions probe
+    mock_tok = MagicMock()
+    mock_tok.status_code = 200
+    mock_tok.json.return_value = {"access_token": "tok-health", "expires_in": 3600}
+    mock_plans = MagicMock()
+    mock_plans.status_code = 200
+    with (
+        patch("app.paypal.get_paypal_access_token", new_callable=AsyncMock, return_value="tok-health"),
+        patch("app.paypal.httpx.AsyncClient.get", new_callable=AsyncMock, return_value=mock_plans),
+    ):
+        health = await pp.check_paypal_live_connectivity()
+        assert health["oauth_ok"] is True
+        assert health["api_base"] == "https://api-m.paypal.com"
+        assert health["subscriptions_api_accessible"] is True
+        assert "client_secret" not in health
+        assert "sec-part" not in json.dumps(health)
