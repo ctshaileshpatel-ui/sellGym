@@ -727,24 +727,37 @@ export default function Billing() {
                   </ul>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={!!busyTier || (status && !status.razorpay_configured)}
-                  onClick={() => startCheckout(tierInfo.tier)}
-                  className={`mt-6 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50 ${
-                    isHighlighted
-                      ? 'bg-[#062056] text-white hover:bg-[#0B2F70]'
-                      : 'bg-slate-900 text-white hover:bg-slate-800'
-                  }`}
-                >
-                  {isBusy ? 'Opening Secure Checkout…' : isCurrent ? `Renew ${plan.title}` : tierInfo.cta}
-                </button>
+                {/* Show Razorpay only when configured on the backend; hide dead button when PayPal is the active provider */}
+                {(!status || status.razorpay_configured || !status?.paypal?.checkout_enabled) && (
+                  <button
+                    type="button"
+                    disabled={!!busyTier || (status && !status.razorpay_configured)}
+                    onClick={() => startCheckout(tierInfo.tier)}
+                    className={`mt-6 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50 ${
+                      isHighlighted
+                        ? 'bg-[#062056] text-white hover:bg-[#0B2F70]'
+                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {isBusy
+                      ? 'Opening Secure Checkout…'
+                      : status?.paypal?.checkout_enabled
+                        ? `${isCurrent ? `Renew ${plan.title}` : tierInfo.cta} (Razorpay)`
+                        : isCurrent
+                          ? `Renew ${plan.title}`
+                          : tierInfo.cta}
+                  </button>
+                )}
                 {status?.paypal?.checkout_enabled && (
                   <button
                     type="button"
                     disabled={Boolean(busyPaypalTier || busyTier)}
                     onClick={() => startPaypalCheckout(tierInfo.tier)}
-                    className="w-full py-2.5 rounded-xl font-bold text-xs border border-[#0070BA]/30 bg-[#0070BA]/5 text-[#003087] hover:bg-[#0070BA]/10 transition-colors disabled:opacity-60"
+                    className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition-all disabled:opacity-60 ${
+                      status?.razorpay_configured
+                        ? 'mt-2 border border-[#0070BA]/30 bg-[#0070BA]/5 text-[#003087] hover:bg-[#0070BA]/10'
+                        : 'mt-6 bg-[#0070BA] text-white hover:bg-[#005EA6] shadow-sm'
+                    }`}
                   >
                     {busyPaypalTier === tierInfo.tier
                       ? 'Redirecting to PayPal…'
