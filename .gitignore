@@ -1,6 +1,10 @@
 # Environment and secrets
 .env
 .env_dev
+*.env.bak
+
+# Separate external project folder (do not commit into sellGym)
+Visoora CyberS/
 
 # Database
 *.db

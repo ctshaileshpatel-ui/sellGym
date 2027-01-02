@@ -394,6 +394,13 @@ export default function EmailHealth() {
                   {label}
                 </button>
               ))}
+              <Link
+                to="/domain-check"
+                className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap bg-white/15 border border-[#84F500]/40 text-[#84F500] hover:bg-white/25 inline-flex items-center justify-center gap-1.5"
+              >
+                <RiShieldCheckLine size={15} />
+                Domain Check &amp; Badge
+              </Link>
             </div>
           </div>
         </div>

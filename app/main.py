@@ -81,6 +81,7 @@ from app.routers import crm_templates as crm_templates_router
 from app.routers import crm_automations as crm_automations_router
 from app.routers import outcomes as outcomes_router
 from app.routers import event_triggers as event_triggers_router
+from app.routers import public_domain_check as public_domain_check_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -547,6 +548,9 @@ app.include_router(outcomes_router.router, dependencies=_auth_deps)
 # Per-Tenant HMAC Inbound Event Triggers (invoice.overdue / payment.succeeded)
 app.include_router(event_triggers_router.public_router)
 app.include_router(event_triggers_router.router, dependencies=_auth_deps)
+
+# Public Domain & Email Health Teaser Scanner + Embeddable SVG Badge (SSRF-safe)
+app.include_router(public_domain_check_router.router)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)
