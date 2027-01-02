@@ -79,6 +79,8 @@ from app.routers import crm as crm_router
 from app.routers import checklists as checklists_router
 from app.routers import crm_templates as crm_templates_router
 from app.routers import crm_automations as crm_automations_router
+from app.routers import outcomes as outcomes_router
+from app.routers import event_triggers as event_triggers_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -537,6 +539,14 @@ app.include_router(crm_templates_router.router, dependencies=_auth_deps)
 
 # Date-Triggered Automations & Annual Recurrence
 app.include_router(crm_automations_router.router, dependencies=_auth_deps)
+
+# One-Click Outcome Buttons (scanner-safe public GET/POST + tenant dashboard)
+app.include_router(outcomes_router.public_router)
+app.include_router(outcomes_router.router, dependencies=_auth_deps)
+
+# Per-Tenant HMAC Inbound Event Triggers (invoice.overdue / payment.succeeded)
+app.include_router(event_triggers_router.public_router)
+app.include_router(event_triggers_router.router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

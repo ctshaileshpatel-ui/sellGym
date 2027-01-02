@@ -586,32 +586,59 @@ async def get_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.delete("/{campaign_id}")
-async def delete_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
+async def delete_campaign(
+    campaign_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     result = await db.execute(select(Campaign).where(Campaign.id == campaign_id))
-    campaign = result.scalar_one_or_none()
-    if not campaign:
-        raise HTTPException(404, "Campaign not found")
-    # gather lead IDs so we can decide whether any should also be removed
+    campaign = ensure_owner(result.scalar_one_or_none(), user, "Campaign not found")
+
+    # Gather lead IDs belonging to this campaign (scoped to campaign owner)
     cl_res = await db.execute(
-        select(CampaignLead.lead_id).where(CampaignLead.campaign_id == campaign_id)
+        select(CampaignLead.id, CampaignLead.lead_id).where(CampaignLead.campaign_id == campaign_id)
     )
-    lead_ids = [r[0] for r in cl_res.all()]
+    cl_pairs = cl_res.all()
+    cl_ids = [r[0] for r in cl_pairs]
+    lead_ids = [r[1] for r in cl_pairs]
 
-    # delete any unsubscribe tokens belonging to this campaign before we
-    # remove the campaign itself; the FK constraint otherwise trips during
-    # the flush when SQLAlchemy issues the DELETE on campaign.
+    # Explicitly clear child tables lacking ON DELETE CASCADE on PostgreSQL so
+    # deleting a campaign with historical sends, opens, clicks, overrides, or
+    # queued slots succeeds reliably without FK violations.
+    from app.models import EmailClick, EmailOpen, TrackedLink
+
+    if cl_ids:
+        await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(cl_ids)))
+
+    log_ids = list(
+        (await db.execute(select(EmailLog.id).where(EmailLog.campaign_id == campaign_id))).scalars().all()
+    )
+    if log_ids:
+        await db.execute(delete(EmailOpen).where(EmailOpen.email_log_id.in_(log_ids)))
+        await db.execute(delete(EmailClick).where(EmailClick.email_log_id.in_(log_ids)))
+        await db.execute(delete(TrackedLink).where(TrackedLink.email_log_id.in_(log_ids)))
+
+    seq_ids = list(
+        (await db.execute(select(Sequence.id).where(Sequence.campaign_id == campaign_id))).scalars().all()
+    )
+    if seq_ids:
+        await db.execute(delete(CustomEmailOverride).where(CustomEmailOverride.sequence_id.in_(seq_ids)))
+        await db.execute(delete(SequenceVariant).where(SequenceVariant.sequence_id.in_(seq_ids)))
+
     await db.execute(delete(LeadUnsubscribeToken).where(LeadUnsubscribeToken.campaign_id == campaign_id))
+    await db.execute(delete(LeadReply).where(LeadReply.campaign_id == campaign_id))
+    await db.execute(delete(EmailLog).where(EmailLog.campaign_id == campaign_id))
+    await db.execute(delete(Sequence).where(Sequence.campaign_id == campaign_id))
+    await db.execute(delete(CampaignInbox).where(CampaignInbox.campaign_id == campaign_id))
+    await db.execute(delete(CampaignLead).where(CampaignLead.campaign_id == campaign_id))
 
-    # Cascade handles sequences, campaign_leads (and their queue_slots),
-    # campaign_inboxes, etc.  after flushing we can inspect which of the
-    # previously-associated leads are now orphans and delete them as well.
+    camp_name = campaign.name
+    camp_owner = campaign.owner_id
     await db.delete(campaign)
     await db.flush()
 
     orphan_ids: list[int] = []
     if lead_ids:
-        # any remaining CampaignLead rows for these leads? if not, the lead
-        # belonged exclusively to the deleted campaign and can be removed.
         res2 = await db.execute(
             select(CampaignLead.lead_id)
             .where(CampaignLead.lead_id.in_(lead_ids))
@@ -621,13 +648,41 @@ async def delete_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
         orphan_ids = [lid for lid in lead_ids if lid not in remaining]
 
     if orphan_ids:
-        # mirror the logic in delete_lead to clean up associated logs/replies
-        await db.execute(delete(EmailLog).where(EmailLog.lead_id.in_(orphan_ids)))
-        await db.execute(delete(LeadReply).where(LeadReply.lead_id.in_(orphan_ids)))
-        await db.execute(delete(Lead).where(Lead.id.in_(orphan_ids)))
-        log.info("delete_campaign: also removed %s orphan leads", len(orphan_ids))
+        # Preserve unsubscribed/bounced suppression contacts AND their audit history;
+        # only delete orphan non-suppressed leads owned by this tenant.
+        deletable_orphan_ids = list(
+            (
+                await db.execute(
+                    select(Lead.id).where(
+                        Lead.id.in_(orphan_ids),
+                        Lead.owner_id == camp_owner,
+                        Lead.status.notin_(("unsubscribed", "bounced")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if deletable_orphan_ids:
+            orphan_log_ids = list(
+                (await db.execute(select(EmailLog.id).where(EmailLog.lead_id.in_(deletable_orphan_ids)))).scalars().all()
+            )
+            if orphan_log_ids:
+                await db.execute(delete(EmailOpen).where(EmailOpen.email_log_id.in_(orphan_log_ids)))
+                await db.execute(delete(EmailClick).where(EmailClick.email_log_id.in_(orphan_log_ids)))
+                await db.execute(delete(TrackedLink).where(TrackedLink.email_log_id.in_(orphan_log_ids)))
+                await db.execute(delete(EmailLog).where(EmailLog.id.in_(orphan_log_ids)))
+            await db.execute(delete(LeadReply).where(LeadReply.lead_id.in_(deletable_orphan_ids)))
+            await db.execute(delete(LeadUnsubscribeToken).where(LeadUnsubscribeToken.lead_id.in_(deletable_orphan_ids)))
+            await db.execute(
+                delete(Lead).where(
+                    Lead.id.in_(deletable_orphan_ids),
+                    Lead.owner_id == camp_owner,
+                )
+            )
+            log.info("delete_campaign: cleaned up orphan non-suppressed leads (count=%s)", len(deletable_orphan_ids))
 
-    log.info("delete_campaign: deleted campaign %s (%s)", campaign_id, campaign.name)
+    log.info("delete_campaign: deleted campaign id=%s (%s)", campaign_id, camp_name)
     return {"ok": True}
 
 
@@ -3258,7 +3313,7 @@ async def bulk_add_leads_to_campaign(
                 )
                 db.add(lead)
                 await db.flush()  # Assigns lead.id
-                log.info("bulk_add_leads: created new lead %s (email=%s)", lead.id, email)
+                log.info("bulk_add_leads: created new lead id=%s", lead.id)
             else:
                 # Update name/custom_data if supplied and lead has no existing values
                 changed = False
@@ -3358,7 +3413,7 @@ async def bulk_add_leads_to_campaign(
                         lead_obj = lr.scalar_one_or_none()
                         if lead_obj and lead_obj.provider != provider:
                             lead_obj.provider = provider
-                            log.info("Provider detected for lead %s (%s): %s", lead_id, email, provider)
+                            log.info("Provider detected for lead %s: %s", lead_id, provider)
                 except Exception as exc:
                     log.debug("Provider detection failed for lead %s %s: %s", lead_id, email, exc)
             if needs_detection:
@@ -3447,7 +3502,7 @@ async def _detect_providers_background(lead_email_pairs: list[tuple[int, str]]) 
                     if lead and lead.provider != provider:
                         lead.provider = provider
                         await db.flush()
-                        log.info("Provider detected for lead %s (%s): %s", lead_id, email, provider)
+                        log.info("Provider detected for lead %s: %s", lead_id, provider)
             except Exception as exc:
                 log.debug("Provider detection failed for lead %s %s: %s", lead_id, email, exc)
         await db.commit()
@@ -3602,7 +3657,7 @@ async def _run_background_verification(lead_ids: list[int], *, reverify: bool = 
                             except Exception:
                                 pass
 
-                    log.info("Verified lead %s (%s): %s - %s", lead.id, lead.email, vr.status, vr.message)
+                    log.info("Verified lead %s: %s - %s", lead.id, vr.status, vr.message)
                 except Exception as exc:
                     log.exception("Failed to verify lead %s (%s): %s", lead.id, lead.email, exc)
 

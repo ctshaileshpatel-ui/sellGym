@@ -2317,4 +2317,146 @@ class InboxQuotaReservation(Base):
     completed_at = Column(DateTime, nullable=True, default=None)
 
 
+# ---------------------------------------------------------------------------
+# Prompt 2: One-Click Outcome Buttons (hash-only tokens, full history)
+# ---------------------------------------------------------------------------
+
+class OutcomeToken(Base):
+    """Hash-only expiring token bound to (tenant, contact, campaign, message, action)."""
+
+    __tablename__ = "outcome_token"
+    __table_args__ = (
+        Index("ix_outcome_tok_owner_lead", "owner_id", "lead_id"),
+        Index("ix_outcome_tok_expires", "expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="CASCADE"), nullable=False, index=True)
+    email_log_id = Column(Integer, nullable=True, index=True)
+    action_set = Column(String(32), nullable=False)   # payment | proposal | sales
+    action_key = Column(String(40), nullable=False)   # reported_paid | pay_next_week | ...
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class OutcomeEvent(Base):
+    """Immutable outcome history (never treats reported_paid as verified revenue)."""
+
+    __tablename__ = "outcome_event"
+    __table_args__ = (
+        Index("ix_outcome_ev_owner_action", "owner_id", "action_key"),
+        Index("ix_outcome_ev_lead_camp", "lead_id", "campaign_id"),
+        UniqueConstraint("token_hash", name="uq_outcome_event_token_hash"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    token_hash = Column(String(64), nullable=False)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="CASCADE"), nullable=False, index=True)
+    email_log_id = Column(Integer, nullable=True)
+    action_set = Column(String(32), nullable=False)
+    action_key = Column(String(40), nullable=False)
+    # reported | confirmed | rejected
+    verification_state = Column(String(24), nullable=False, default="reported")
+    note = Column(String(500), nullable=True)
+    scheduled_draft_date = Column(String(10), nullable=True)  # YYYY-MM-DD for snooze/check-back
+    owner_reviewed_at = Column(DateTime, nullable=True)
+    owner_reviewed_by_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class OwnerFollowUpTask(Base):
+    """Draft follow-up or owner action task triggered by outcomes or webhooks."""
+
+    __tablename__ = "owner_followup_task"
+    __table_args__ = (
+        Index("ix_owner_task_owner_status", "owner_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_type = Column(String(40), nullable=False)   # resend_invoice | ask_question | draft_followup | draft_enrolment
+    status = Column(String(24), nullable=False, default="draft")  # draft | open | completed | dismissed
+    title = Column(String(200), nullable=False)
+    details = Column(Text, nullable=True)
+    due_date = Column(String(10), nullable=True)  # YYYY-MM-DD
+    timezone = Column(String(64), nullable=True)
+    invoice_ref = Column(String(128), nullable=True, index=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Prompt 1: Per-Inbox Circuit Breaker Audit Log
+# ---------------------------------------------------------------------------
+
+class CircuitBreakerEvent(Base):
+    """Audit trail for circuit-breaker evaluations, trips, and manual resumes."""
+
+    __tablename__ = "circuit_breaker_event"
+    __table_args__ = (
+        Index("ix_cb_ev_owner_inbox", "owner_id", "inbox_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    inbox_id = Column(Integer, ForeignKey("inbox.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type = Column(String(32), nullable=False)  # would_trip_log_only | tripped | manual_resume
+    reason = Column(String(500), nullable=False)
+    hard_bounces = Column(Integer, nullable=False, default=0)
+    sample_size = Column(Integer, nullable=False, default=0)
+    limit_errors_60m = Column(Integer, nullable=False, default=0)
+    actor_user_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Prompt 4: Inbound Event Triggers (per-tenant HMAC + idempotency + log)
+# ---------------------------------------------------------------------------
+
+class TenantWebhookSecret(Base):
+    """Per-tenant HMAC-SHA256 signing secret for inbound event triggers."""
+
+    __tablename__ = "tenant_webhook_secret"
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    secret_enc = Column(EncryptedText, nullable=False)
+    secret_prefix = Column(String(16), nullable=False, default="whsec_")
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    rotated_at = Column(DateTime, nullable=True)
+
+
+class InboundTriggerEvent(Base):
+    """Idempotent delivery log for inbound webhooks (invoice.overdue / payment.succeeded)."""
+
+    __tablename__ = "inbound_trigger_event"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "event_id", name="uq_inbound_trig_owner_event"),
+        Index("ix_inbound_trig_owner_invoice", "owner_id", "invoice_ref"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_id = Column(String(128), nullable=False)
+    event_type = Column(String(64), nullable=False)  # invoice.overdue | payment.succeeded
+    invoice_ref = Column(String(128), nullable=False, index=True)
+    contact_email = Column(String(255), nullable=False)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="SET NULL"), nullable=True)
+    lead_id = Column(Integer, ForeignKey("lead.id", ondelete="SET NULL"), nullable=True)
+    # processed | duplicate | ignored_already_paid | rejected_signature | rejected_stale | invalid_schema
+    status = Column(String(40), nullable=False, default="processed")
+    reason = Column(String(500), nullable=True)
+    occurred_at = Column(DateTime, nullable=True)
+    received_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+
 

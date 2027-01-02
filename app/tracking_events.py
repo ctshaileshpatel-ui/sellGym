@@ -320,7 +320,14 @@ async def record_email_click(db: AsyncSession, token: str, ip: str | None) -> bo
 
 
 async def process_unsubscribe(db: AsyncSession, token: str) -> tuple[str, int]:
-    """Run unsubscribe flow; return (html_body, http_status)."""
+    """Run global, idempotent unsubscribe flow; return (html_body, http_status).
+
+    - Marks ``Lead.status = 'unsubscribed'`` globally (cannot be undone by outcome buttons).
+    - Marks ALL CampaignLead enrollments for this lead as ``'unsubscribed'``.
+    - Deletes ALL remaining QueueSlots across every campaign for this lead.
+    - Upserts ``EmailValidationRecord(status='UNSUBSCRIBED', send_eligibility='blocked')``.
+    - Never logs raw unsubscribe tokens.
+    """
     result = await db.execute(select(LeadUnsubscribeToken).where(LeadUnsubscribeToken.token == token))
     row = result.scalar_one_or_none()
     if not row:
@@ -330,32 +337,78 @@ async def process_unsubscribe(db: AsyncSession, token: str) -> tuple[str, int]:
     lead = lead_res.scalar_one_or_none()
 
     already_done = False
-    cl_res = await db.execute(
-        select(CampaignLead).where(
-            CampaignLead.lead_id == row.lead_id,
-            CampaignLead.campaign_id == row.campaign_id,
-        )
+    all_cl_res = await db.execute(
+        select(CampaignLead).where(CampaignLead.lead_id == row.lead_id)
     )
-    cl = cl_res.scalar_one_or_none()
-    if not cl:
+    all_cls = list(all_cl_res.scalars().all())
+    cl = next((c for c in all_cls if c.campaign_id == row.campaign_id), None)
+
+    if lead is not None and (lead.status or "").lower() == "unsubscribed" and (cl is None or cl.enrollment_status == "unsubscribed"):
         already_done = True
-    else:
-        if cl.enrollment_status == "unsubscribed":
-            already_done = True
-        else:
-            cl.enrollment_status = "unsubscribed"
-            cl.interest_status = None
-            log.info(
-                "Unsubscribed lead_id=%s via campaign_id=%s token=%s",
-                row.lead_id,
-                row.campaign_id,
-                token,
-            )
-        await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id == cl.id))
+
+    if lead is not None:
+        lead.status = "unsubscribed"
+
+    for c_row in all_cls:
+        if c_row.enrollment_status != "unsubscribed":
+            c_row.enrollment_status = "unsubscribed"
+            c_row.interest_status = None
+
+    all_cl_ids = [c.id for c in all_cls]
+    if all_cl_ids:
+        await db.execute(delete(QueueSlot).where(QueueSlot.campaign_lead_id.in_(all_cl_ids)))
+
+    if lead is not None and getattr(lead, "owner_id", None) is not None and lead.email:
+        try:
+            from app.models import EmailValidationRecord
+
+            norm_email = lead.email.strip().lower()
+            domain = norm_email.split("@", 1)[1] if "@" in norm_email else ""
+            now_utc = time_provider.utcnow()
+            existing_val = (
+                await db.execute(
+                    select(EmailValidationRecord).where(
+                        EmailValidationRecord.owner_id == lead.owner_id,
+                        EmailValidationRecord.email_normalized == norm_email,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_val is None:
+                db.add(
+                    EmailValidationRecord(
+                        owner_id=lead.owner_id,
+                        email_normalized=norm_email,
+                        domain=domain[:255],
+                        status="UNSUBSCRIBED",
+                        confidence="high",
+                        send_eligibility="blocked",
+                        evidence_source="unsubscribe_link",
+                        failure_reason="Recipient unsubscribed via opt-out link",
+                        last_validated_at=now_utc,
+                        expires_at=None,
+                    )
+                )
+            else:
+                existing_val.status = "UNSUBSCRIBED"
+                existing_val.confidence = "high"
+                existing_val.send_eligibility = "blocked"
+                existing_val.evidence_source = "unsubscribe_link"
+                existing_val.failure_reason = "Recipient unsubscribed via opt-out link"
+                existing_val.last_validated_at = now_utc
+                existing_val.expires_at = None
+        except Exception as exc:
+            log.debug("Could not upsert UNSUBSCRIBED validation record for lead_id=%s: %s", lead.id, exc)
+
+    if not already_done:
+        log.info(
+            "Unsubscribed lead_id=%s globally (triggered by campaign_id=%s)",
+            row.lead_id,
+            row.campaign_id,
+        )
 
     await db.commit()
 
-    if not already_done and lead and cl:
+    if not already_done and lead:
         await fire_webhook_event(
             db,
             "lead.unsubscribed",
@@ -363,6 +416,7 @@ async def process_unsubscribe(db: AsyncSession, token: str) -> tuple[str, int]:
                 "lead_id": row.lead_id,
                 "lead_email": lead.email if lead else "",
                 "campaign_id": row.campaign_id,
+                "scope": "global",
                 "timestamp": time_provider.utcnow().isoformat() + "Z",
             },
         )

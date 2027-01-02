@@ -36,6 +36,8 @@ from app.tracking_events import (
     resolve_click_redirect_url,
 )
 from app.client_ip import client_ip_from_request
+from app.rate_limit import limiter
+import html as _html
 
 log = logging.getLogger("quickly.tracking")
 
@@ -99,25 +101,55 @@ async def click_redirect(
     return RedirectResponse(url=dest, status_code=302)
 
 
-@router.api_route("/u/{token}", methods=["GET", "POST"], include_in_schema=False)
-async def unsubscribe(
+@router.get("/u/{token}", include_in_schema=False)
+@limiter.limit("30/minute")
+async def unsubscribe_confirm_page(
+    request: Request,
     token: str,
     db: AsyncSession = Depends(get_db),
 ):
-    """Process an unsubscribe request.
+    """Scanner-safe GET confirmation page — changes NOTHING on GET.
 
-    Works both as a one-click server-side action (no browser needed – the
-    email client just fires a POST/GET) and as a human-readable page when
-    opened in a browser.  The token encodes the (lead, campaign) pair so we
-    know exactly which campaign to stop.
-
-    Actions:
-      1. Mark this lead's **enrollment** in that campaign as ``unsubscribed``.
-      2. Delete remaining ``QueueSlot`` rows for this lead+campaign so no
-         further emails are dispatched.
+    Corporate email security scanners pre-fetch links via GET. Real recipients
+    click the button (which submits POST /u/{token}). RFC 8058 one-click email
+    clients continue to send POST /u/{token} directly.
     """
+    from app.models import LeadUnsubscribeToken
+    row = (
+        await db.execute(select(LeadUnsubscribeToken.id).where(LeadUnsubscribeToken.token == token))
+    ).scalar_one_or_none()
+    if row is None:
+        return Response(content="<h2>Invalid or expired unsubscribe link.</h2>", media_type="text/html", status_code=404)
+    safe_tok = _html.escape(token, quote=True)
+    page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Confirm Unsubscribe</title></head>
+<body style="font-family:Arial,Helvetica,sans-serif;background:#F4F6FB;margin:0;padding:32px 16px;color:#0F172A;">
+  <div style="max-width:440px;margin:0 auto;background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:28px 24px;text-align:center;">
+    <h1 style="font-size:20px;color:#062056;margin:0 0 10px;">Confirm unsubscribe</h1>
+    <p style="font-size:14px;line-height:1.5;color:#475569;margin:0 0 22px;">
+      Click the button below to stop receiving future emails from this sender.
+    </p>
+    <form method="POST" action="/u/{safe_tok}">
+      <button type="submit" style="width:100%;padding:12px 18px;border:0;border-radius:10px;background:#062056;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">
+        Unsubscribe Me
+      </button>
+    </form>
+  </div>
+</body></html>"""
+    return Response(content=page, media_type="text/html", status_code=200, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/u/{token}", include_in_schema=False)
+@limiter.limit("30/minute")
+async def unsubscribe(
+    request: Request,
+    token: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Process an explicit or RFC 8058 one-click POST unsubscribe request."""
     html, status = await process_unsubscribe(db, token)
-    return Response(content=html, media_type="text/html", status_code=status)
+    return Response(content=html, media_type="text/html", status_code=status, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/caddy/ask", include_in_schema=False)

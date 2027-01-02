@@ -1147,3 +1147,85 @@ async def get_recommendations(
 ):
     overview = await get_email_health_overview(days=days, skip_dns=skip_dns, db=db, user=user)
     return {"items": overview["recommendations"]}
+
+
+# ---------------------------------------------------------------------------
+# Prompt 1: Pre-Flight Launch Gate & Per-Inbox Circuit Breaker
+# ---------------------------------------------------------------------------
+
+@router.get("/campaigns/{campaign_id}/preflight")
+async def get_campaign_preflight(
+    campaign_id: int,
+    skip_dns: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.email_health.preflight import run_campaign_preflight
+
+    camp = (
+        await db.execute(select(Campaign).where(Campaign.id == campaign_id, Campaign.owner_id == user.id))
+    ).scalar_one_or_none()
+    if camp is None:
+        raise HTTPException(404, "Campaign not found")
+    return await run_campaign_preflight(db, camp, skip_dns=skip_dns)
+
+
+@router.get("/inboxes/{inbox_id}/circuit-breaker")
+async def get_inbox_circuit_breaker_status(
+    inbox_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.email_health.circuit_breaker import evaluate_inbox_circuit_breaker
+    from app.models import CircuitBreakerEvent
+
+    inb = (
+        await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.owner_id == user.id))
+    ).scalar_one_or_none()
+    if inb is None:
+        raise HTTPException(404, "Inbox not found")
+    status = await evaluate_inbox_circuit_breaker(db, inb, apply_action=False)
+    events = (
+        await db.execute(
+            select(CircuitBreakerEvent)
+            .where(CircuitBreakerEvent.owner_id == user.id, CircuitBreakerEvent.inbox_id == inbox_id)
+            .order_by(CircuitBreakerEvent.created_at.desc())
+            .limit(20)
+        )
+    ).scalars().all()
+    status["history"] = [
+        {
+            "id": e.id,
+            "event_type": e.event_type,
+            "reason": e.reason,
+            "hard_bounces": e.hard_bounces,
+            "sample_size": e.sample_size,
+            "limit_errors_60m": e.limit_errors_60m,
+            "created_at": e.created_at.isoformat() + "Z" if e.created_at else None,
+        }
+        for e in events
+    ]
+    return status
+
+
+class BreakerResumePayload(BaseModel):
+    note: Optional[str] = None
+
+
+@router.post("/inboxes/{inbox_id}/resume-breaker")
+async def resume_inbox_circuit_breaker(
+    inbox_id: int,
+    payload: BreakerResumePayload = BreakerResumePayload(),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.email_health.circuit_breaker import resume_inbox_breaker_manual
+
+    inb = (
+        await db.execute(select(Inbox).where(Inbox.id == inbox_id, Inbox.owner_id == user.id))
+    ).scalar_one_or_none()
+    if inb is None:
+        raise HTTPException(404, "Inbox not found")
+    ev = await resume_inbox_breaker_manual(db, inbox=inb, actor_user_id=user.id, note=payload.note or "")
+    await db.commit()
+    return {"ok": True, "inbox_id": inb.id, "paused": False, "audit_event_id": ev.id}
