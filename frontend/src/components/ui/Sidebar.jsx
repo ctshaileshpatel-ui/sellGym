@@ -334,6 +334,17 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen = false, onMob
                   Deliverability Tips
                 </NavLink>
                 <div className="border-t border-white/10" />
+                <NavLink
+                  to="/support"
+                  onClick={() => {
+                    setHelpOpen(false);
+                    onMobileClose?.();
+                  }}
+                  className="block px-3.5 py-2.5 text-sm font-semibold text-[#84F500] hover:bg-white/10 !no-underline"
+                >
+                  Contact, Support &amp; Feedback
+                </NavLink>
+                <div className="border-t border-white/10" />
                 <a
                   href={buildBugUrl(appVersion)}
                   target="_blank"

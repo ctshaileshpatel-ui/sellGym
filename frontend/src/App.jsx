@@ -45,6 +45,7 @@ const AdminEmailMarketing = lazyWithRetry(() => import('./pages/AdminEmailMarket
 const AdminMarketingTemplates = lazyWithRetry(() => import('./pages/AdminMarketingTemplates'));
 const VerifyReceipt = lazyWithRetry(() => import('./pages/VerifyReceipt'));
 const DomainCheck = lazyWithRetry(() => import('./pages/DomainCheck'));
+const SupportFeedback = lazyWithRetry(() => import('./pages/SupportFeedback'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -100,6 +101,7 @@ function AppRoutes() {
         <Route path="/verify/receipt/:token" element={<VerifyReceipt />} />
         <Route path="/verify-receipt/:token" element={<VerifyReceipt />} />
         <Route path="/domain-check" element={<DomainCheck />} />
+        <Route path="/support" element={<SupportFeedback />} />
         <Route path="/*" element={
           <ProtectedRoute>
             <Layout>

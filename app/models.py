@@ -2458,5 +2458,32 @@ class InboundTriggerEvent(Base):
     received_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
+# ---------------------------------------------------------------------------
+# All-in-One Contact, Support & Feedback Submissions
+# ---------------------------------------------------------------------------
+
+class SupportSubmission(Base):
+    """Stores contact, support, bug report, billing, and product feedback submissions."""
+
+    __tablename__ = "support_submission"
+
+    id = Column(Integer, primary_key=True, index=True)
+    reference_code = Column(String(32), unique=True, nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True, index=True)
+    category = Column(String(32), nullable=False, index=True)  # contact | support | feedback | bug | billing | security
+    name = Column(String(120), nullable=False)
+    email = Column(String(255), nullable=False, index=True)
+    company = Column(String(120), nullable=True)
+    subject = Column(String(200), nullable=False)
+    message = Column(Text, nullable=False)
+    rating = Column(Integer, nullable=True)  # Optional 1-5 satisfaction score
+    improve_areas = Column(JSON, nullable=True)  # List of quick-pick tags
+    priority = Column(String(16), nullable=False, default="normal")  # low | normal | high
+    page_url = Column(String(500), nullable=True)
+    source = Column(String(24), nullable=False, default="marketing")  # marketing | app
+    email_delivered = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+
+
 
 
