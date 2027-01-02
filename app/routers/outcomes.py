@@ -40,6 +40,9 @@ def _page_shell(title: str, body_html: str) -> str:
   <div style="max-width:440px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;padding:28px 24px;box-shadow:0 4px 16px rgba(6,32,86,0.06);text-align:center;">
     {body_html}
   </div>
+  <p style="max-width:440px;margin:14px auto 0;text-align:center;font-size:11px;color:#64748B;">
+    Want one-click follow-ups for your own clients? <a href="https://www.sellgym.in/?utm_source=outcome_page" target="_blank" rel="noopener noreferrer" style="color:#062056;font-weight:700;text-decoration:underline;">Try sellGym free</a>
+  </p>
 </body>
 </html>"""
 

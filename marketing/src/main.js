@@ -625,3 +625,34 @@ if ('IntersectionObserver' in window && animatedBrandEls.length > 0) {
     }, 8000);
   }, 4000);
 })();
+
+// 11. Referral Code Capture & Auto-Forwarding to app.sellgym.in/signup
+(function initReferralTracking() {
+  const REF_KEY = 'sg_ref_code_v1';
+  let ref = '';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlRef = (params.get('ref') || '').trim().toUpperCase();
+    if (/^[A-Z0-9-]{4,32}$/.test(urlRef)) {
+      localStorage.setItem(REF_KEY, urlRef);
+      ref = urlRef;
+    } else {
+      ref = (localStorage.getItem(REF_KEY) || '').trim().toUpperCase();
+    }
+  } catch {}
+  if (!ref) return;
+
+  function tagLinks() {
+    document.querySelectorAll('a[href*="app.sellgym.in"]').forEach((a) => {
+      try {
+        const u = new URL(a.href);
+        if (!u.searchParams.has('ref')) {
+          u.searchParams.set('ref', ref);
+          a.href = u.toString();
+        }
+      } catch {}
+    });
+  }
+  tagLinks();
+  setTimeout(tagLinks, 1000);
+})();

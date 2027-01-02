@@ -2485,5 +2485,54 @@ class SupportSubmission(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
 
 
+# ---------------------------------------------------------------------------
+# Referral, Partner & Shareable Client Report Loops (Additive)
+# ---------------------------------------------------------------------------
+
+class ReferralProfile(Base):
+    """Per-user unique referral code, powered-by footer preference & partner flag."""
+
+    __tablename__ = "referral_profile"
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    code = Column(String(32), nullable=False, unique=True, index=True)
+    show_powered_by = Column(Boolean, nullable=False, default=True)
+    is_partner = Column(Boolean, nullable=False, default=False)
+    partner_commission_pct = Column(Integer, nullable=False, default=20)
+    paypal_payout_email = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class ReferralEvent(Base):
+    """Tracks one referred user -> referrer relationship and verified reward grant."""
+
+    __tablename__ = "referral_event"
+
+    id = Column(Integer, primary_key=True, index=True)
+    referrer_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    referred_user_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    referral_code = Column(String(32), nullable=False, index=True)
+    # signed_up | qualified_paid | rewarded | voided
+    status = Column(String(24), nullable=False, default="signed_up", index=True)
+    reward_note = Column(String(300), nullable=True)
+    reward_granted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class SharedCampaignReport(Base):
+    """Read-only shareable aggregate campaign report link (ZERO lead PII exposed)."""
+
+    __tablename__ = "shared_campaign_report"
+
+    id = Column(Integer, primary_key=True, index=True)
+    token = Column(String(64), nullable=False, unique=True, index=True)
+    owner_id = Column(Integer, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaign.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
 
 

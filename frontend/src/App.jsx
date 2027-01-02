@@ -46,6 +46,8 @@ const AdminMarketingTemplates = lazyWithRetry(() => import('./pages/AdminMarketi
 const VerifyReceipt = lazyWithRetry(() => import('./pages/VerifyReceipt'));
 const DomainCheck = lazyWithRetry(() => import('./pages/DomainCheck'));
 const SupportFeedback = lazyWithRetry(() => import('./pages/SupportFeedback'));
+const Referrals = lazyWithRetry(() => import('./pages/Referrals'));
+const SharedReport = lazyWithRetry(() => import('./pages/SharedReport'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -76,10 +78,30 @@ function AppRoutes() {
   const { user, loading } = useAuth();
   const location = useLocation();
 
+  // Capture ?ref=<code> on arrival and auto-attribute once authenticated
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(location.search);
+      const refCode = (params.get('ref') || '').trim().toUpperCase();
+      if (refCode && refCode.length >= 4 && refCode.length <= 32) {
+        localStorage.setItem('sg_pending_ref', refCode);
+      }
+    } catch {}
+  }, [location.search]);
+
   // Register this browser's IP as a known IP (auto-expires after 1 week)
   useEffect(() => {
     if (user) {
       api.post('/settings/known-ips/heartbeat', {}).catch(() => {});
+      try {
+        const pendingRef = localStorage.getItem('sg_pending_ref');
+        if (pendingRef) {
+          api
+            .post('/referrals/claim', { code: pendingRef })
+            .then(() => localStorage.removeItem('sg_pending_ref'))
+            .catch(() => localStorage.removeItem('sg_pending_ref'));
+        }
+      } catch {}
     }
   }, [user]);
 
@@ -102,6 +124,7 @@ function AppRoutes() {
         <Route path="/verify-receipt/:token" element={<VerifyReceipt />} />
         <Route path="/domain-check" element={<DomainCheck />} />
         <Route path="/support" element={<SupportFeedback />} />
+        <Route path="/report/:token" element={<SharedReport />} />
         <Route path="/*" element={
           <ProtectedRoute>
             <Layout>
@@ -132,6 +155,7 @@ function AppRoutes() {
                     <Route path="/deliverability-tips" element={<DeliverabilityTips />} />
                     <Route path="/system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
                     <Route path="/notifications" element={<Notifications />} />
+                    <Route path="/referrals" element={<Referrals />} />
                     <Route path="/billing" element={<Billing />} />
                     <Route path="/admin/customers" element={<AdminRoute><AdminCustomers /></AdminRoute>} />
                     <Route path="/admin/customers/:id" element={<AdminRoute><AdminCustomerDetail /></AdminRoute>} />

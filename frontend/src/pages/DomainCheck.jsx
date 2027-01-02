@@ -275,6 +275,12 @@ export default function DomainCheck() {
                       className="h-7 w-auto"
                     />
                   </div>
+                  {result.score >= 80 && (
+                    <p className="text-xs font-semibold text-emerald-800">
+                      Great score ({result.grade})! Share this badge to earn <strong>+1 free month</strong> for every paying team that joins via your{' '}
+                      <Link to="/referrals" className="underline text-[#062056]">Refer &amp; Earn link</Link>.
+                    </p>
+                  )}
                   <div className="flex items-center gap-2">
                     <code className="flex-1 text-[11px] bg-white border border-slate-200 rounded-lg px-3 py-2 overflow-x-auto text-slate-700 font-mono">
                       {result.badge.embed_html}

@@ -25,6 +25,7 @@ import {
   RiCheckboxCircleLine,
   RiTimerFlashLine,
   RiSunLine,
+  RiGiftLine,
 } from 'react-icons/ri';
 import { useAuth } from '../../context/AuthContext';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
@@ -46,6 +47,7 @@ const links = [
   { to: '/checklists', label: 'Checklists', icon: <RiCheckboxCircleLine size={19} /> },
   { to: '/schedule', label: 'Schedule', icon: <RiCalendarScheduleLine size={19} /> },
   { to: '/notifications', label: 'Notifications', icon: <RiNotification3Line size={19} /> },
+  { to: '/referrals', label: 'Refer & Earn', icon: <RiGiftLine size={19} /> },
   { to: '/billing', label: 'Billing', icon: <RiBankCardLine size={19} /> },
   { to: '/settings#general', label: 'Settings', icon: <RiSettingsLine size={19} /> },
 ];

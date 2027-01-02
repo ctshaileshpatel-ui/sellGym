@@ -1224,8 +1224,14 @@ async def run_send_job():
                 include_unsub = bool(getattr(campaign, 'add_unsubscribe_header', True))
                 if include_unsub and unsub_url:
                     from app.unsubscribe_footer import ensure_visible_unsubscribe_footer
+                    _powered_by_url = None
+                    try:
+                        from app.routers.referrals import get_powered_by_url_for_owner
+                        _powered_by_url = await get_powered_by_url_for_owner(db, getattr(campaign, "owner_id", None))
+                    except Exception:
+                        _powered_by_url = None
                     send_body = ensure_visible_unsubscribe_footer(
-                        send_body, unsub_url, is_html=is_html
+                        send_body, unsub_url, is_html=is_html, powered_by_url=_powered_by_url
                     )
                 list_unsub_url = unsub_url if include_unsub else None
                 list_unsub_one_click = bool(getattr(campaign, "add_one_click_unsubscribe", True))
@@ -2445,8 +2451,14 @@ async def _send_slot_job_unlocked(slot_id: int) -> None:
         include_unsub = bool(getattr(campaign, "add_unsubscribe_header", True))
         if include_unsub and unsub_url:
             from app.unsubscribe_footer import ensure_visible_unsubscribe_footer
+            _powered_by_url = None
+            try:
+                from app.routers.referrals import get_powered_by_url_for_owner
+                _powered_by_url = await get_powered_by_url_for_owner(db, getattr(campaign, "owner_id", None))
+            except Exception:
+                _powered_by_url = None
             send_body = ensure_visible_unsubscribe_footer(
-                send_body, unsub_url, is_html=is_html
+                send_body, unsub_url, is_html=is_html, powered_by_url=_powered_by_url
             )
         list_unsub_url = unsub_url if include_unsub else None
         list_unsub_one_click = bool(getattr(campaign, "add_one_click_unsubscribe", True))

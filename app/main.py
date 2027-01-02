@@ -83,6 +83,7 @@ from app.routers import outcomes as outcomes_router
 from app.routers import event_triggers as event_triggers_router
 from app.routers import public_domain_check as public_domain_check_router
 from app.routers import support as support_router
+from app.routers import referrals as referrals_router
 from app.jobs import (
     run_send_job,
     run_slot_scan_job,
@@ -556,6 +557,11 @@ app.include_router(public_domain_check_router.router)
 # All-in-One Contact, Support & Feedback Hub (public POST + admin inbox)
 app.include_router(support_router.public_router)
 app.include_router(support_router.admin_router, dependencies=_auth_deps)
+
+# Word-of-Mouth Referral, Partner & Shareable Client Report Engine
+app.include_router(referrals_router.public_router)
+app.include_router(referrals_router.router, dependencies=_auth_deps)
+app.include_router(referrals_router.admin_router, dependencies=_auth_deps)
 
 # ---------------------------------------------------------------------------
 # Public health check endpoints (must precede SPA fallback & exempt from auth/rate-limit)

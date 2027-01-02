@@ -29,22 +29,33 @@ def ensure_visible_unsubscribe_footer(
     unsub_url: str,
     *,
     is_html: bool = False,
+    powered_by_url: str | None = None,
 ) -> str:
-    """Append a subtle, compliant opt-out footer if *body* lacks one."""
+    """Append a subtle, compliant opt-out footer (and optional sellGym badge) if *body* lacks one."""
     if not unsub_url or not str(unsub_url).strip():
         return body
     url = str(unsub_url).strip()
     if has_visible_unsubscribe(body or "", url):
         return body
 
+    p_url = (powered_by_url or "").strip()
+
     if is_html:
         safe_url = _html.escape(url, quote=True)
+        powered_html = ""
+        if p_url:
+            safe_p = _html.escape(p_url, quote=True)
+            powered_html = (
+                f' &middot; <a href="{safe_p}" style="color:#64748b;text-decoration:none;">'
+                'Sent safely with <strong style="color:#062056;">sellGym</strong></a>'
+            )
         footer_html = (
             '\n<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;'
             'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Arial,sans-serif;'
             'font-size:11px;line-height:1.5;color:#64748b;text-align:center;">'
             'Don&#39;t want to receive future emails from us? '
             f'<a href="{safe_url}" style="color:#475569;text-decoration:underline;">Unsubscribe</a>'
+            f'{powered_html}'
             '</div>\n'
         )
         m = _BODY_CLOSE_RE.search(body or "")
@@ -55,4 +66,5 @@ def ensure_visible_unsubscribe_footer(
 
     # Plain text email
     sep = "\n\n" if (body or "").strip() else ""
-    return f"{(body or '').rstrip()}{sep}---\nDon't want these emails? Unsubscribe: {url}"
+    powered_txt = f"\nSent safely with sellGym: {p_url}" if p_url else ""
+    return f"{(body or '').rstrip()}{sep}---\nDon't want these emails? Unsubscribe: {url}{powered_txt}"
