@@ -473,3 +473,155 @@ if ('IntersectionObserver' in window && animatedBrandEls.length > 0) {
   );
   animatedBrandEls.forEach(el => animObserver.observe(el));
 }
+
+// 10. Smart High-CTR Conversion Modal (single-fire: 18s delay OR exit intent)
+//     + subtle rotating value toast (non-intrusive, honest product facts only).
+(function initConversionPrompts() {
+  const MODAL_KEY = 'sg_trial_modal_dismissed_v1';
+  const TOAST_KEY = 'sg_value_toast_dismissed_v1';
+
+  let modalShown = false;
+  let modalEl = null;
+
+  function dismissModal() {
+    if (!modalEl) return;
+    modalEl.classList.add('hidden');
+    try {
+      sessionStorage.setItem(MODAL_KEY, '1');
+    } catch {}
+  }
+
+  function showTrialModal() {
+    if (modalShown) return;
+    try {
+      if (sessionStorage.getItem(MODAL_KEY) === '1') return;
+    } catch {}
+    modalShown = true;
+
+    modalEl = document.createElement('div');
+    modalEl.id = 'sg-trial-modal';
+    modalEl.setAttribute('role', 'dialog');
+    modalEl.setAttribute('aria-modal', 'true');
+    modalEl.setAttribute('aria-label', 'Start your 14-day free sellGym trial');
+    modalEl.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#041438]/65 backdrop-blur-sm';
+    modalEl.innerHTML = `
+      <div class="relative w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 text-center space-y-5">
+        <button
+          type="button"
+          data-sg-modal-close
+          aria-label="Close popup"
+          class="absolute right-4 top-4 h-8 w-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-lg leading-none flex items-center justify-center"
+        >&times;</button>
+        <div class="inline-flex items-center gap-1.5 rounded-full bg-[#84F500]/20 border border-[#69C700]/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#062056]">
+          No Credit Card Required
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#062056] leading-tight">
+          Stop losing replies &amp; unpaid invoices.
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          Launch your first branded follow-up sequence in 60 seconds with <strong>14 days free</strong> — 2 inboxes, 500 emails &amp; 500 contacts included.
+        </p>
+        <div class="space-y-2.5 pt-1">
+          <a
+            href="https://app.sellgym.in/signup"
+            class="block w-full rounded-2xl bg-[#84F500] hover:bg-[#76dc00] text-[#062056] font-extrabold text-sm py-3.5 px-5 transition-colors shadow-sm"
+          >
+            Start Free 14-Day Trial →
+          </a>
+          <a
+            href="https://app.sellgym.in/domain-check"
+            class="block w-full rounded-2xl border border-slate-200 hover:bg-slate-50 text-[#062056] font-bold text-xs py-3 px-5 transition-colors"
+          >
+            Or run a free SPF / DMARC / TLS domain check
+          </a>
+        </div>
+        <button
+          type="button"
+          data-sg-modal-close
+          class="text-xs font-semibold text-slate-400 hover:text-slate-600"
+        >
+          No thanks, I'll keep browsing
+        </button>
+      </div>
+    `;
+    modalEl.addEventListener('click', (e) => {
+      if (e.target === modalEl || e.target.closest('[data-sg-modal-close]')) {
+        dismissModal();
+      }
+    });
+    document.body.appendChild(modalEl);
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalEl && !modalEl.classList.contains('hidden')) {
+      dismissModal();
+    }
+  });
+
+  // Trigger once after 18s of reading OR desktop exit intent (never spams every second)
+  setTimeout(showTrialModal, 18000);
+  document.addEventListener('mouseout', (e) => {
+    if (!e.relatedTarget && e.clientY <= 4) {
+      showTrialModal();
+    }
+  });
+
+  // Subtle bottom-left rotating product highlight toast (desktop/tablet, dismissible)
+  try {
+    if (sessionStorage.getItem(TOAST_KEY) === '1') return;
+  } catch {}
+
+  const highlights = [
+    { badge: '14-Day Trial', text: '2 inboxes & 500 emails free — no card needed.' },
+    { badge: 'Auto-Stop', text: 'Follow-ups stop the moment a real human replies.' },
+    { badge: 'Free Tool', text: 'Check SPF, DMARC, TLS & headers in 5 seconds.', href: 'https://app.sellgym.in/domain-check', cta: 'Check →' },
+    { badge: 'Compliant', text: 'Visible CAN-SPAM unsubscribe link on every send.' },
+  ];
+
+  const toast = document.createElement('div');
+  toast.id = 'sg-value-toast';
+  toast.className = 'hidden sm:flex fixed left-4 bottom-4 z-40 max-w-xs items-start gap-2.5 rounded-2xl bg-white/95 backdrop-blur border border-slate-200 shadow-lg p-3.5 text-left transition-all';
+  toast.innerHTML = `
+    <div class="flex-1 min-w-0">
+      <div class="flex items-center gap-1.5">
+        <span class="h-2 w-2 rounded-full bg-[#69C700]"></span>
+        <span data-sg-toast-badge class="text-[10px] font-extrabold uppercase tracking-wider text-[#062056]"></span>
+      </div>
+      <p data-sg-toast-text class="text-xs text-slate-700 mt-1 leading-snug"></p>
+      <a data-sg-toast-link href="https://app.sellgym.in/signup" class="inline-block text-xs font-extrabold text-[#062056] hover:text-[#0B2F70] underline mt-1.5">Start Free →</a>
+    </div>
+    <button type="button" data-sg-toast-close aria-label="Dismiss tip" class="text-slate-400 hover:text-slate-700 text-base leading-none px-1">&times;</button>
+  `;
+  const badgeEl = toast.querySelector('[data-sg-toast-badge]');
+  const textEl = toast.querySelector('[data-sg-toast-text]');
+  const linkEl = toast.querySelector('[data-sg-toast-link]');
+  let idx = 0;
+
+  function renderToast() {
+    const h = highlights[idx % highlights.length];
+    badgeEl.textContent = h.badge;
+    textEl.textContent = h.text;
+    linkEl.href = h.href || 'https://app.sellgym.in/signup';
+    linkEl.textContent = h.cta || 'Start Free →';
+    idx += 1;
+  }
+
+  toast.querySelector('[data-sg-toast-close]').addEventListener('click', () => {
+    toast.remove();
+    try {
+      sessionStorage.setItem(TOAST_KEY, '1');
+    } catch {}
+  });
+
+  setTimeout(() => {
+    renderToast();
+    document.body.appendChild(toast);
+    const timer = setInterval(() => {
+      if (!document.body.contains(toast)) {
+        clearInterval(timer);
+        return;
+      }
+      renderToast();
+    }, 8000);
+  }, 4000);
+})();
